@@ -4,17 +4,66 @@
         if(config.archive_path.empty() && !file_path.empty()) {
             auto const config_file=fs::absolute(file_path).parent_path()/
                 "assets/streaming/procedural_terrain.json";
+            terrain_file_poll_s+=std::clamp(seconds,0.f,.1f);
+            auto asset_stamp=[](fs::path const& path) {
+                std::error_code ec;
+                auto value=fs::last_write_time(path,ec);
+                return ec?fs::file_time_type{}:value;
+            };
+            if(!terrain_config_checked || terrain_config_path!=config_file ||
+               terrain_file_poll_s>=.35f) {
+                terrain_file_poll_s=0.f;
+                auto cfg_stamp=asset_stamp(config_file);
+                auto edit_stamp=asset_stamp(terrain_edit_path);
+                if(terrain_config_checked && terrain_config_path==config_file) {
+                    if(cfg_stamp!=terrain_config_stamp)
+                        terrain_config_checked=false;
+                    else if(edit_stamp!=terrain_edit_stamp) {
+                        // Only authored samples overlapping resident chunk bounds
+                        // are regenerated. Keep last-known-good XML on failure.
+                        try {
+                            auto fresh=std::make_shared<world::TerrainEditDocument>(
+                                world::TerrainEditDocument::load(terrain_edit_path));
+                            auto const dirty=fresh->changed_from(*terrain_authoring_asset);
+                            auto checked=std::make_unique<world::TerrainProvider>(
+                                terrain_settings,fresh);
+                            if(terrain_editor_streamer)
+                                terrain_editor_streamer->replace_edits(fresh,dirty);
+                            if(terrain_async_streamer)
+                                terrain_async_streamer->replace_edits(fresh,dirty);
+                            terrain_contact_provider=std::move(checked);
+                            terrain_authoring_asset=std::move(fresh);
+                            terrain_edit_stamp=edit_stamp;
+                            std::fprintf(stderr,
+                                "[INFO] [terrain.authoring] revision swap dirty_height=%d dirty_paint=%d\n",
+                                int(dirty.heights),int(dirty.weights));
+                        } catch(std::exception const& e) {
+                            std::fprintf(stderr,
+                                "[WARN] [terrain.authoring] keeping last valid XML: %s\n",
+                                e.what());
+                        }
+                    }
+                }
+                terrain_config_stamp=cfg_stamp;
+            }
             if(!terrain_config_checked || terrain_config_path!=config_file) {
+                if(terrain_physics_bridge && preview &&
+                   terrain_attached_preview==preview.get())
+                    terrain_physics_bridge->unload(*preview);
                 terrain_config_checked=true;
                 terrain_config_path=config_file;
                 terrain_config_enabled=false;
                 terrain_physics_bridge.reset();
                 terrain_async_streamer.reset();
                 terrain_contact_provider.reset();
+                terrain_authoring_asset.reset();
+                terrain_edit_path.clear();
+                terrain_edit_stamp={};
                 terrain_editor_streamer.reset();
                 terrain_visual_chunks.clear();
                 terrain_attached_preview=nullptr;
                 if(fs::is_regular_file(config_file)) {
+                  try {
                     boost::property_tree::ptree source;
                     boost::property_tree::read_json(config_file.string(),source);
                     auto const enabled=source.get<bool>("enabled",false);
@@ -31,12 +80,34 @@
                             "radius_chunks",4u);
                         terrain_settings.quads_per_axis=source.get<std::uint32_t>(
                             "render_quads",32u);
+                        terrain_settings.sections_per_axis=source.get<std::uint32_t>("sections_per_axis",1u);
                         terrain_settings.collision_quads=source.get<std::uint32_t>(
                             "collision_quads",16u);
                         terrain_settings.max_lod=source.get<std::uint32_t>(
                             "max_lod",3u);
+                        terrain_settings.finite=source.get<bool>("finite",false);
+                        terrain_settings.components_x=source.get<std::uint32_t>("components_x",0);
+                        terrain_settings.components_z=source.get<std::uint32_t>("components_z",0);
+                        terrain_settings.origin_x=source.get<double>("origin_x",0.);
+                        terrain_settings.origin_y=source.get<double>("origin_y",0.);
+                        terrain_settings.origin_z=source.get<double>("origin_z",0.);
+                        terrain_settings.yaw_degrees=source.get<double>("yaw_degrees",0.);
                         terrain_settings.validate();
-                        terrain_contact_provider=std::make_unique<world::TerrainProvider>(terrain_settings);
+                        auto edit_reference=source.get<std::string>("edit_asset","");
+                        if(!edit_reference.empty()) {
+                            if(edit_reference.size()>300 || edit_reference.rfind("assets/",0)!=0 ||
+                               edit_reference.find("..")!=std::string::npos ||
+                               edit_reference.find('\\')!=std::string::npos ||
+                               edit_reference.find(':')!=std::string::npos)
+                                throw std::invalid_argument("Invalid project terrain edit asset path");
+                            auto edit_file=fs::absolute(file_path).parent_path()/edit_reference;
+                            terrain_edit_path=edit_file;
+                            terrain_edit_stamp=asset_stamp(edit_file);
+                            terrain_authoring_asset=std::make_shared<world::TerrainEditDocument>(
+                                world::TerrainEditDocument::load(edit_file));
+                        }
+                        terrain_contact_provider=std::make_unique<world::TerrainProvider>(
+                            terrain_settings,terrain_authoring_asset);
                         terrain_follow_entity=source.get<std::string>(
                             "follow_entity","");
                         terrain_material=source.get<std::string>(
@@ -51,6 +122,53 @@
                             terrain_settings.seed,terrain_settings.width_m,
                             terrain_settings.radius,terrain_settings.vertical_scale_m);
                     }
+                  } catch(std::exception const& error) {
+                    terrain_config_enabled=false;
+                    std::fprintf(stderr,
+                        "[WARN] [terrain.authoring] invalid config ignored: %s\n", error.what());
+                  }
+                }
+                // Scene V3 Landscape component owns placement and finite bounds.
+                try {
+                    auto authored=document.snapshot();
+                    world::LandscapeDefinition spec;
+                    SceneObject const* owner=nullptr;
+                    for(auto const& part:authored.components) {
+                        if(part.type!=world::landscape_component_type)continue;
+                        if(owner)throw std::runtime_error(
+                            "Player currently supports one Landscape Entity per scene");
+                        spec=world::decode_landscape_component(part);
+                        auto found=std::find_if(authored.objects.begin(),authored.objects.end(),
+                            [&](auto const& a){return a.node.id==part.entity_id;});
+                        if(found==authored.objects.end())
+                            throw std::runtime_error("Orphan Landscape component");
+                        owner=&*found;
+                    }
+                    if(owner) {
+                        terrain_settings=spec.terrain;
+                        terrain_settings.finite=true;
+                        terrain_settings.components_x=spec.components_x;
+                        terrain_settings.components_z=spec.components_z;
+                        terrain_settings.origin_x=owner->position.x;
+                        terrain_settings.origin_y=owner->position.y;
+                        terrain_settings.origin_z=owner->position.z;
+                        terrain_settings.yaw_degrees=owner->node.rotation.y;
+                        terrain_settings.validate();
+                        terrain_edit_path=fs::absolute(file_path).parent_path()/spec.asset;
+                        terrain_edit_stamp=asset_stamp(terrain_edit_path);
+                        terrain_authoring_asset=std::make_shared<world::TerrainEditDocument>(
+                            world::TerrainEditDocument::load(terrain_edit_path));
+                        terrain_material=spec.material;
+                        terrain_follow_entity=owner->name;
+                        terrain_contact_provider=std::make_unique<world::TerrainProvider>(
+                            terrain_settings,terrain_authoring_asset);
+                        terrain_config_enabled=true;
+                    }
+                } catch(std::exception const& e) {
+                    terrain_config_enabled=false;
+                    std::fprintf(stderr,
+                        "[WARN] [terrain.entity] invalid scene landscape: %s\n",
+                        e.what());
                 }
             }
         }
@@ -66,7 +184,8 @@
             }
             if(!terrain_editor_streamer) {
                 terrain_editor_streamer=
-                    std::make_unique<world::TerrainStreamer>(terrain_settings);
+                    std::make_unique<world::TerrainStreamer>(
+                        terrain_settings,terrain_authoring_asset);
                 terrain_visual_chunks.clear();
             }
             auto const& camera=editor_camera.pose.position;
@@ -90,9 +209,9 @@
                 throw std::runtime_error(
                     "Selected physics provider lacks streamed terrain ABI");
             terrain_physics_bridge=std::make_unique<TerrainPhysicsBridge>(
-                terrain_settings);
+                terrain_settings,terrain_authoring_asset);
             terrain_async_streamer=std::make_unique<world::TerrainAsyncStreamer>(
-                terrain_settings);
+                terrain_settings,terrain_authoring_asset);
             terrain_attached_preview=preview.get();
             terrain_last_focus={};
             terrain_have_focus=false;
@@ -113,6 +232,16 @@
             throw std::runtime_error("Streamed terrain lost tracked city root");
         auto const& pos=objects[terrain_follow_index].position;
         world::Vec3d focus{pos.x,pos.y,pos.z};
+        if(terrain_settings.finite) {
+            // The Landscape actor is stationary; its streaming focus must
+            // follow the actually possessed Pawn when present.
+            if(auto controlled=preview->controlled_index()) {
+                if(*controlled<objects.size()) {
+                    auto const& pawn=objects[*controlled].position;
+                    focus={pawn.x,pawn.y,pawn.z};
+                }
+            }
+        }
         world::Vec3d velocity{};
         if(terrain_have_focus && seconds>1.e-5f) {
             velocity.x=std::clamp(
@@ -153,7 +282,9 @@ public:
         update_procedural_terrain(1.f/60.f);
         if(terrain_config_enabled) {
             auto const side=2u*terrain_settings.radius+1u;
-            auto const expected=side*side;
+            auto const expected=terrain_settings.finite ?
+                std::min(side,terrain_settings.components_x)*
+                std::min(side,terrain_settings.components_z) : side*side;
             if(terrain_visual_chunks.size()!=expected ||
                preview->terrain_resident_count()!=expected)
                 throw std::runtime_error(

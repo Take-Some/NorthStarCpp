@@ -1,4 +1,6 @@
 #include "qt_editor_window.hpp"
+#include "qt_terrain_studio.hpp"
+#include <QActionGroup>
 #include "qt_editor_keyboard_shortcuts.hpp"
 #include "qt_editor_command_palette.hpp"
 #include "qt_editor_theme.hpp"
@@ -227,6 +229,152 @@ void QtEditorWindow::setupUi() {
     assetMenu->addAction("Scene Sky...",this,[this] {browser_->editSceneSky();});
     auto* toolsMenu=menuBar()->addMenu("&Tools");
     auto* gameMenu=menuBar()->addMenu("&Play");
+    auto* modeMenu=viewMenu->addMenu("Editor Mode");
+    auto* modeGroup=new QActionGroup(this);
+    auto* selectMode=modeMenu->addAction("Select");
+    selectMode->setObjectName("selectEditorModeAction");
+    selectMode->setCheckable(true);
+    selectMode->setShortcut(QKeySequence("Shift+1"));
+    modeGroup->addAction(selectMode);
+    selectMode->setChecked(true);
+    auto* modes=new QToolButton(toolbar);
+    modes->setObjectName("editorModeButton");
+    modes->setText("Select");
+    modes->setAccessibleName("Editor mode");
+    modes->setToolTip("Switch between Select and Landscape modes");
+    modes->setPopupMode(QToolButton::InstantPopup);
+    modes->setMenu(modeMenu);
+    toolbar->addWidget(modes);
+    const auto updateMode=[selectMode,modes](bool landscape) {
+        if(landscape) {
+            modes->setText("Landscape");
+        } else {
+            selectMode->setChecked(true);
+            modes->setText("Select");
+        }
+    };
+    connect(selectMode,&QAction::triggered,this,[this,updateMode] {
+        if(embeddedPlay_)return;
+        if(auto* dock=findChild<QDockWidget*>("northstarLandscapeDock",
+                                            Qt::FindDirectChildrenOnly))
+            dock->hide();
+        updateMode(false);
+        viewport_->setFocus(Qt::ShortcutFocusReason);
+    });
+    auto* landscapeMode=modeMenu->addAction("Landscape");
+    landscapeMode->setObjectName("landscapeEditorModeAction");
+    landscapeMode->setCheckable(true);
+    modeGroup->addAction(landscapeMode);
+    const auto syncLandscapeMode=[landscapeMode,updateMode](bool active) {
+        if(active)landscapeMode->setChecked(true);
+        updateMode(active);
+    };
+    connect(landscapeMode,&QAction::triggered,this,[this,syncLandscapeMode] {
+        if(embeddedPlay_) {
+            syncLandscapeMode(false);
+            return;
+        }
+        if(immersiveViewport_)toggleImmersiveViewport();
+        if(auto* dock=findChild<QDockWidget*>("northstarLandscapeDock",
+                                            Qt::FindDirectChildrenOnly)) {
+            dock->show();
+            dock->raise();
+            syncLandscapeMode(true);
+            return;
+        }
+        syncLandscapeMode(false);
+        std::string follow;
+        std::optional<LandscapeCreateRequest> selectedLandscape;
+        double x=0,z=0;
+        if(selection_>=0 && std::size_t(selection_)<scene_.objects.size()) {
+            auto const& actor=scene_.objects[std::size_t(selection_)];
+            follow=actor.name;
+            x=actor.position.x;
+            z=actor.position.z;
+        }
+        const auto landscape=std::find_if(scene_.components.begin(),scene_.components.end(),
+            [](SceneComponentBlob const& component) {
+                return component.type==world::landscape_component_type;
+            });
+        if(landscape!=scene_.components.end()) {
+            const auto actor=std::find_if(scene_.objects.begin(),scene_.objects.end(),
+                [&](SceneObject const& object) { return object.node.id==landscape->entity_id; });
+            if(actor==scene_.objects.end()) {
+                log("Landscape component has no scene actor.");
+                return;
+            }
+            try {
+                LandscapeCreateRequest target;
+                target.name=actor->name;
+                target.position=actor->position;
+                target.yaw_degrees=actor->node.rotation.y;
+                target.definition=world::decode_landscape_component(*landscape);
+                selectedLandscape=std::move(target);
+                x=actor->position.x;
+                z=actor->position.z;
+            } catch(std::exception const& error) {
+                log("Landscape could not be opened: "+from8(error.what()));
+                return;
+            }
+        }
+        openTerrainStudio(this,file_,follow,x,z,viewport_,
+            [this](LandscapeCreateRequest const& request)->bool {
+                if(file_.empty() || scene_.version!=3) {
+                    log("Save a Scene V3 project before creating Landscape.");
+                    return false;
+                }
+                try {
+                    if(std::any_of(scene_.components.begin(),scene_.components.end(),
+                        [](SceneComponentBlob const& c) {
+                            return c.type==world::landscape_component_type;
+                        }))
+                        throw std::runtime_error(
+                            "This Player currently supports one Landscape per scene");
+                    std::uint64_t id=0;
+                    for(auto const& object:scene_.objects)
+                        id=std::max(id,object.node.id);
+                    if(id==std::numeric_limits<std::uint64_t>::max())
+                        throw std::overflow_error("Scene entity IDs exhausted");
+                    ++id;
+                    SceneObject actor;
+                    actor.name=request.name;
+                    actor.position=request.position;
+                    actor.size=.01f; // landscape geometry comes from native TerrainStreamer
+                    actor.mass=0.f;
+                    actor.node.id=id;
+                    actor.node.rotation.y=request.yaw_degrees;
+                    actor.node.collision=false;
+                    actor.node.visible=true;
+                    auto blob=world::encode_landscape_component(id,request.definition);
+                    auto const nextSelection=int(scene_.objects.size());
+                    editScene([&](Scene& scene) {
+                        scene.objects.push_back(std::move(actor));
+                        scene.components.push_back(std::move(blob));
+                    },nextSelection);
+                    if(scene_.objects.size()!=std::size_t(nextSelection)+1 ||
+                       scene_.objects.back().node.id!=id)return false;
+                    chooseObject(nextSelection);
+                    log(QString("Landscape created: %1 (%2 x %3 chunks)")
+                        .arg(QString::fromStdString(request.name))
+                        .arg(request.definition.components_x)
+                        .arg(request.definition.components_z));
+                    return true;
+                } catch(std::exception const& e) {
+                    log("Landscape creation rejected: "+from8(e.what()));
+                    return false;
+                }
+            },std::move(selectedLandscape));
+        if(auto* dock=findChild<QDockWidget*>("northstarLandscapeDock",
+                                            Qt::FindDirectChildrenOnly)) {
+            connect(dock,&QDockWidget::visibilityChanged,this,syncLandscapeMode);
+            connect(dock,&QObject::destroyed,this,[syncLandscapeMode] {
+                syncLandscapeMode(false);
+            });
+            syncLandscapeMode(!dock->isHidden());
+        }
+    });
+    landscapeMode->setShortcut(QKeySequence("Shift+2"));
+    landscapeMode->setToolTip("Manage, Sculpt, Paint and Foliage on Landscape entities");
     auto* newScene=fileMenu->addAction("&New Scene",QKeySequence::New,[this]{
         if(!confirmDiscard())return;
         if(!file_.empty()) {
@@ -234,6 +382,7 @@ void QtEditorWindow::setupUi() {
             settings.setValue(sceneCameraKey(file_)+"/LastCamera",
                               cameraValues(viewport_->camera()));
         }
+        resetLandscapeMode();
         file_.clear();scene_=make_startup_scene();
         editor_tools::promote_to_v3(scene_);
         history_.clear();selection_=-1;dirty_=false;

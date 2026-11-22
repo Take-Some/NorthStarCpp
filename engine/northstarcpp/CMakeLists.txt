@@ -124,8 +124,12 @@ endif()
 # Native, provider-neutral Terrain streaming / CityRoot foundations.
 # Renderer/physics adapters consume generated meshes and dirty transforms.
 add_library(northstarcpp_world_foundation STATIC
-    modules/world/world_foundation.cpp)
+    modules/world/world_foundation.cpp
+    modules/world/terrain_authoring.cpp
+    modules/world/landscape_entity.cpp)
 target_link_libraries(northstarcpp_world_foundation PUBLIC northstarcpp_api)
+target_include_directories(northstarcpp_world_foundation SYSTEM PRIVATE
+    "${NORTHSTARCPP_VENDOR_INCLUDE_DIR}")
 target_compile_features(northstarcpp_world_foundation PUBLIC cxx_std_17)
 if(BUILD_TESTING)
     add_executable(northstarcpp_world_foundation_smoke
@@ -134,6 +138,12 @@ if(BUILD_TESTING)
         northstarcpp_world_foundation)
     add_test(NAME northstarcpp_world_foundation
         COMMAND "$<TARGET_FILE:northstarcpp_world_foundation_smoke>")
+    add_executable(northstarcpp_terrain_authoring_smoke
+        "${PROJECT_SOURCE_DIR}/tests/world/terrain_authoring_smoke.cpp")
+    target_link_libraries(northstarcpp_terrain_authoring_smoke PRIVATE
+        northstarcpp_world_foundation)
+    add_test(NAME northstarcpp_terrain_authoring
+        COMMAND "$<TARGET_FILE:northstarcpp_terrain_authoring_smoke>")
 endif()
 
 # First-party UI geometry is shared by the D3D11 and D3D12 backends.
@@ -2632,6 +2642,8 @@ add_executable(northstarcpp_editor_qt WIN32
     modules/editor/qt_editor_window_project_thumbnail.cpp
     modules/editor/qt_editor_window_play.cpp
     modules/editor/qt_editor_window_setup.cpp
+    modules/editor/qt_terrain_studio.hpp
+    modules/editor/qt_terrain_studio.cpp
     modules/editor/qt_editor_window_outliner.cpp
     modules/editor/qt_editor_window_inspector_workspace.cpp
     modules/editor/qt_editor_window_workspace_signals.cpp
@@ -2667,6 +2679,21 @@ if(WIN32)
         northstarcpp_render_d3d11 northstarcpp_assets_directory)
 endif()
 target_link_options(northstarcpp_editor_qt PRIVATE -static)
+if(BUILD_TESTING)
+    # Isolated Qt Landscape Studio workflow: mouse stroke, undoable asset
+    # creation and runtime project manifest, without starting game renderer.
+    add_executable(northstarcpp_qt_terrain_studio_smoke
+        "${PROJECT_SOURCE_DIR}/tests/world/qt_terrain_studio_smoke.cpp"
+        modules/editor/qt_terrain_studio.cpp)
+    target_link_libraries(northstarcpp_qt_terrain_studio_smoke PRIVATE
+        northstarcpp_world_foundation northstarcpp_qt_editor_viewport
+        northstarcpp_content_browser_qt Qt6::Widgets)
+    target_compile_features(northstarcpp_qt_terrain_studio_smoke PRIVATE cxx_std_17)
+    add_test(NAME northstarcpp_qt_terrain_studio
+        COMMAND "$<TARGET_FILE:northstarcpp_qt_terrain_studio_smoke>")
+    set_tests_properties(northstarcpp_qt_terrain_studio PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+endif()
 # Qt editor links the Content Browser library and does not need a running
 # standalone Asset Browser executable to be rebuilt or replaced.
 install(TARGETS northstarcpp_editor_qt RUNTIME DESTINATION bin COMPONENT Runtime)

@@ -1641,6 +1641,7 @@ bool QtEditorWindow::openScene(QString const& file) {
             settings.setValue(sceneCameraKey(file_)+"/LastCamera",
                               cameraValues(viewport_->camera()));
         }
+        resetLandscapeMode();
         scene_=std::move(next);
         file_=fs::absolute(path);
         history_.clear();dirty_=false;selection_=-1;
@@ -1699,6 +1700,7 @@ bool QtEditorWindow::saveScene(QString path) {
             target+=fs::path(".nscn");
         save_scene(scene_,target);
         bool changed=file_!=target;
+        if(file_.parent_path()!=target.parent_path())resetLandscapeMode();
         file_=target;
         dirty_=false;
         if(changed) {
@@ -1790,6 +1792,12 @@ void QtEditorWindow::showContentBrowser(QString const& virtualReference) {
     else browser_->focusSearch();
 }
 
+QtEditorWindow::~QtEditorWindow() {
+    resetLandscapeMode();
+}
+void QtEditorWindow::resetLandscapeMode() {
+    delete findChild<QDockWidget*>("northstarLandscapeDock",Qt::FindDirectChildrenOnly);
+}
 void QtEditorWindow::applyDefaultEditorLayout() {
     if(immersiveViewport_)toggleImmersiveViewport();
     auto dockTo=[this](QDockWidget* dock,Qt::DockWidgetArea area) {
@@ -1825,6 +1833,8 @@ void QtEditorWindow::applyDefaultEditorLayout() {
 }
 void QtEditorWindow::applyAssetEditorLayout() {
     if(immersiveViewport_)toggleImmersiveViewport();
+    if(auto* dock=findChild<QDockWidget*>("northstarLandscapeDock",Qt::FindDirectChildrenOnly))
+        dock->hide();
     if(outlinerDock_)outlinerDock_->hide();
     if(placeActorsDock_)placeActorsDock_->hide();
     if(dependencyDock_)dependencyDock_->hide();

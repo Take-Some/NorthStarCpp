@@ -170,9 +170,12 @@ struct AppRuntimeState {
     PhysicsScene* terrain_attached_preview=nullptr;
     std::map<world::ChunkKey,world::TerrainChunk> terrain_visual_chunks;
     world::TerrainConfig terrain_settings{};
+    std::shared_ptr<const world::TerrainEditDocument> terrain_authoring_asset;
     world::Vec3d terrain_last_focus{};
     std::string terrain_follow_entity,terrain_material;
-    fs::path terrain_config_path;
+    fs::path terrain_config_path,terrain_edit_path;
+    fs::file_time_type terrain_config_stamp{},terrain_edit_stamp{};
+    float terrain_file_poll_s=0.f;
     std::size_t terrain_follow_index=std::numeric_limits<std::size_t>::max();
     bool terrain_config_checked=false,terrain_config_enabled=false;
     bool terrain_have_focus=false;

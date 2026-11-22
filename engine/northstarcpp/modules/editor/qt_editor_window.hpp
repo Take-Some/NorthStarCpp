@@ -41,6 +41,7 @@ class QtEditorWindow final : public QMainWindow {
     Q_OBJECT
 public:
     explicit QtEditorWindow(QWidget* parent=nullptr);
+    ~QtEditorWindow() override;
     bool openScene(QString const& file);
     bool saveScene(QString file={});
     // Store a real viewport GPU frame beside the project's manifest.
@@ -163,6 +164,7 @@ private:
     void restoreEditorChromeAfterPlay(bool clearSnapshot);
     QtPlaySurface* beginPlayOverlay();
     void endPlayOverlay();
+    void resetLandscapeMode();
     void applyDefaultEditorLayout();
     void applyAssetEditorLayout();
     void toggleImmersiveViewport();

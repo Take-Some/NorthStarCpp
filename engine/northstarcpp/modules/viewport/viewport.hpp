@@ -187,7 +187,8 @@ public:
         ViewportGizmo const* gizmo = nullptr,
         FpsWeaponEffects const* weapon_fx = nullptr,
         std::map<world::ChunkKey,world::TerrainChunk> const* terrain_chunks = nullptr,
-        std::string const& terrain_material = {});
+        std::string const& terrain_material = {},
+        std::array<std::string,4> const& terrain_material_layers = {});
 
 private:
     struct State;

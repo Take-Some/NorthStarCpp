@@ -8,6 +8,7 @@
 #include <vector>
 #include <future>
 #include <optional>
+#include <memory>
 
 namespace northstarcpp::world {
 struct Vec3d { double x=0., y=0., z=0.; };
@@ -43,7 +44,18 @@ struct TerrainConfig {
     std::uint32_t max_lod=3;
     double width_m=64.0, vertical_scale_m=9.0, base_height_m=0.0;
     double skirt_depth_m=2.0;
+    // Optional finite Landscape Entity, with centered local chunk grid.
+    // Default preserves the existing infinite world-space procedural terrain.
+    bool finite=false;
+    std::uint32_t components_x=0,components_z=0;
+    double origin_x=0.,origin_y=0.,origin_z=0.,yaw_degrees=0.;
+    std::uint32_t sections_per_axis=1;
     void validate() const;
+};
+class TerrainEditDocument;
+using TerrainSectionLods=std::array<std::uint32_t,4>;
+struct TerrainRenderSection {
+    std::uint32_t first_index=0,index_count=0,lod=0;
 };
 struct TerrainChunk {
     ChunkKey key{};
@@ -51,35 +63,50 @@ struct TerrainChunk {
     Vec3d anchor{}; // render local-to-world translation
     TerrainMesh render{};
     CollisionMesh collision{};
+    std::vector<std::array<float,4>> surface_weights; // authored 4-way splat mask
+    std::array<TerrainRenderSection,4> render_sections{};
+    std::uint32_t section_count=1;
 };
 struct TerrainDelta {
     std::vector<ChunkKey> evicted;
     std::vector<TerrainChunk> uploaded;
+    // Explicit shape changes; LOD-only uploads must not recook Jolt.
+    std::vector<ChunkKey> collision_dirty;
     std::size_t resident_count=0;
     std::uint64_t generation=0;
 };
 class TerrainProvider {
 public:
-    explicit TerrainProvider(TerrainConfig config={});
+    explicit TerrainProvider(TerrainConfig config={},
+        std::shared_ptr<const TerrainEditDocument> edits={});
     TerrainConfig const& config() const noexcept {return config_;}
     double height(double world_x,double world_z) const;
+    bool component_enabled(ChunkKey key) const noexcept;
+    Vec3d world_to_local(double world_x,double world_z) const;
+    Vec3d local_to_world(double local_x,double local_z) const;
     Vec3f normal(double world_x,double world_z) const;
     TerrainChunk generate(ChunkKey key,std::uint32_t lod) const;
+    TerrainChunk generate(ChunkKey key,TerrainSectionLods const& lods) const;
 private:
     TerrainConfig config_;
+    std::shared_ptr<const TerrainEditDocument> edits_;
 };
 class TerrainStreamer {
 public:
-    explicit TerrainStreamer(TerrainConfig config={});
+    explicit TerrainStreamer(TerrainConfig config={},
+        std::shared_ptr<const TerrainEditDocument> edits={});
     // Update at the simulation scheduling boundary; load/unload changes are
     // passed to a renderer/physics sink by the caller, never from worker threads.
     TerrainDelta update(Vec3d camera,Vec3d velocity={});
     std::size_t resident_count() const noexcept {return resident_.size();}
     TerrainProvider const& terrain() const noexcept {return provider_;}
     void clear() noexcept {resident_.clear();generation_=0;focus_center_.reset();}
+    void replace_edits(std::shared_ptr<const TerrainEditDocument> edits,
+                       struct TerrainDirtyRegion const& region);
 private:
     TerrainProvider provider_;
-    std::map<ChunkKey,std::uint32_t> resident_;
+    std::map<ChunkKey,TerrainSectionLods> resident_;
+    std::map<ChunkKey,bool> dirty_chunks_; // true iff physics height changed
     std::optional<ChunkKey> focus_center_;
     std::uint64_t generation_=0;
 };
@@ -89,12 +116,15 @@ private:
 // update() polls a future without waiting and coalesces intermediate moves.
 class TerrainAsyncStreamer {
 public:
-    explicit TerrainAsyncStreamer(TerrainConfig config={});
+    explicit TerrainAsyncStreamer(TerrainConfig config={},
+        std::shared_ptr<const TerrainEditDocument> edits={});
     TerrainAsyncStreamer(TerrainAsyncStreamer const&)=delete;
     TerrainAsyncStreamer& operator=(TerrainAsyncStreamer const&)=delete;
     ~TerrainAsyncStreamer();
     std::optional<TerrainDelta> update(Vec3d focus,Vec3d velocity={});
     bool pending() const noexcept {return task_.valid();}
+    void replace_edits(std::shared_ptr<const TerrainEditDocument> edits,
+                       struct TerrainDirtyRegion const& region);
 private:
     TerrainStreamer streamer_;
     std::future<TerrainDelta> task_;

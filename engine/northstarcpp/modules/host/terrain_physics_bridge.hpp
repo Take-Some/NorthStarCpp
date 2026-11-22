@@ -7,7 +7,8 @@
 namespace northstarcpp {
 class TerrainPhysicsBridge {
 public:
-    explicit TerrainPhysicsBridge(world::TerrainConfig config={});
+    explicit TerrainPhysicsBridge(world::TerrainConfig config={},
+        std::shared_ptr<const world::TerrainEditDocument> edits={});
     // Must be called on owning physics/game thread after PhysicsScene exists.
     // Returns the render upload/unload requests for a GPU adapter.
     world::TerrainDelta update(PhysicsScene& physics,world::Vec3d camera,

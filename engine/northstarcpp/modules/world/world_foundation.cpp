@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Kayla's Systems. Native terrain/CityRoot math foundation.
 #include <northstarcpp/world_foundation.hpp>
+#include <northstarcpp/terrain_authoring.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -57,30 +58,60 @@ void TerrainConfig::validate() const {
     if(!power2(quads_per_axis) || quads_per_axis<8 || quads_per_axis>128 ||
        !power2(collision_quads) || collision_quads<4 || collision_quads>128 ||
        radius<1 || radius>6 || max_lod>5 ||
-       (quads_per_axis>>max_lod)<2 ||
+       (sections_per_axis!=1 && sections_per_axis!=2) ||
+       (quads_per_axis/sections_per_axis>>max_lod)<2 ||
        !std::isfinite(width_m) || width_m<8 || width_m>1024 ||
        !std::isfinite(vertical_scale_m) || vertical_scale_m<0 ||
        vertical_scale_m>1024 || !std::isfinite(base_height_m) ||
        std::abs(base_height_m)>10000 ||
        !std::isfinite(skirt_depth_m) || skirt_depth_m<0.25 ||
-       skirt_depth_m>100)
+       skirt_depth_m>100 ||
+       (finite && (components_x==0||components_z==0||
+                   components_x>256||components_z>256||
+                   std::uint64_t(components_x)*components_z>4096)) ||
+       !std::isfinite(origin_x)||!std::isfinite(origin_y)||
+       !std::isfinite(origin_z)||!std::isfinite(yaw_degrees)||
+       std::abs(origin_x)>9e6||std::abs(origin_z)>9e6||
+       std::abs(origin_y)>1e5||std::abs(yaw_degrees)>360.)
         throw std::invalid_argument("Invalid bounded TerrainConfig");
 }
-TerrainProvider::TerrainProvider(TerrainConfig config):config_(config) {
+TerrainProvider::TerrainProvider(TerrainConfig config,
+    std::shared_ptr<const TerrainEditDocument> edits)
+    :config_(config),edits_(std::move(edits)) {
     config_.validate();
+    if(edits_ && (edits_->config().seed!=config_.seed || edits_->config().quads_per_axis!=config_.quads_per_axis || edits_->config().width_m!=config_.width_m))
+        throw std::invalid_argument("Terrain edit grid does not match runtime settings");
+}
+bool TerrainProvider::component_enabled(ChunkKey key) const noexcept {
+    return !config_.finite || (key.x>=0 && key.z>=0 &&
+        std::uint32_t(key.x)<config_.components_x &&
+        std::uint32_t(key.z)<config_.components_z &&
+        (!edits_||edits_->component_enabled(key)));
+}
+Vec3d TerrainProvider::world_to_local(double x,double z) const {
+    const double a=config_.yaw_degrees*pi/180.,c=std::cos(a),s=std::sin(a);
+    const double dx=x-config_.origin_x,dz=z-config_.origin_z;
+    return {c*dx+s*dz,0.,-s*dx+c*dz};
+}
+Vec3d TerrainProvider::local_to_world(double x,double z) const {
+    const double a=config_.yaw_degrees*pi/180.,c=std::cos(a),s=std::sin(a);
+    return {config_.origin_x+c*x-s*z,config_.origin_y,config_.origin_z+s*x+c*z};
 }
 double TerrainProvider::height(double world_x,double world_z) const {
     if(!std::isfinite(world_x)||!std::isfinite(world_z)||
        std::abs(world_x)>1e7||std::abs(world_z)>1e7)
         throw std::out_of_range("Terrain coordinate outside noise grid");
+    const auto local=world_to_local(world_x,world_z);
+    world_x=local.x;world_z=local.z;
     const auto seed=config_.seed;
     // Multi-octave seeded, continuous world-space height function.
     const double broad=value_noise(seed,world_x,world_z,336.0);
     const double medium=value_noise(seed^0xa78be429u,world_x,world_z,112.0);
     const double detail=value_noise(seed^0x41c64e6du,world_x,world_z,37.0);
-    return config_.base_height_m+
+    const double base=config_.base_height_m+
         config_.vertical_scale_m*(0.58*(broad-0.5)+
                                   0.29*(medium-0.5)+0.13*(detail-0.5));
+    return config_.origin_y+base+(edits_?edits_->height_delta(world_x,world_z):0.);
 }
 Vec3f TerrainProvider::normal(double x,double z) const {
     constexpr double eps=0.2;
@@ -91,77 +122,132 @@ Vec3f TerrainProvider::normal(double x,double z) const {
             static_cast<float>(-dz/length)};
 }
 TerrainChunk TerrainProvider::generate(ChunkKey key,std::uint32_t lod) const {
-    if(lod>config_.max_lod || std::abs(static_cast<std::int64_t>(key.x))>50000 ||
+    return generate(key,TerrainSectionLods{lod,lod,lod,lod});
+}
+TerrainChunk TerrainProvider::generate(ChunkKey key,TerrainSectionLods const& lods) const {
+    const auto sections=config_.sections_per_axis;
+    const auto section_count=sections*sections;
+    if(std::any_of(lods.begin(),lods.begin()+section_count,
+                  [&](auto lod){return lod>config_.max_lod;}) ||
+       std::abs(static_cast<std::int64_t>(key.x))>50000 ||
        std::abs(static_cast<std::int64_t>(key.z))>50000)
         throw std::out_of_range("Terrain chunk coordinate or LOD");
+    if(config_.finite && (key.x<0||key.z<0||
+       std::uint32_t(key.x)>=config_.components_x||
+       std::uint32_t(key.z)>=config_.components_z))
+        throw std::out_of_range("Terrain chunk lies outside Landscape Entity");
     TerrainChunk chunk;
     chunk.key=key;
-    chunk.lod=lod;
+    chunk.lod=*std::min_element(lods.begin(),lods.begin()+section_count);
+    chunk.section_count=section_count;
     const auto w=config_.width_m;
-    const double ox=static_cast<double>(key.x)*w;
-    const double oz=static_cast<double>(key.z)*w;
-    chunk.anchor={ox,0.,oz};
-    auto const n=config_.quads_per_axis>>lod;
-    auto const h=w/static_cast<double>(n);
-    auto& render=chunk.render;
-    render.vertices.reserve((n+1)*(n+1)+4*(n+1));
-    render.indices.reserve(6*n*n+24*n);
-    for(std::uint32_t iz=0;iz<=n;iz++){
-        for(std::uint32_t ix=0;ix<=n;ix++){
-            const double lx=ix*h,lz=iz*h;
-            render.vertices.push_back({
-                {static_cast<float>(lx),
-                 static_cast<float>(height(ox+lx,oz+lz)),
-                 static_cast<float>(lz)},
-                normal(ox+lx,oz+lz),
-                static_cast<float>((ox+lx)/16.),
-                static_cast<float>((oz+lz)/16.)
-            });
-        }
-    }
-    for(std::uint32_t iz=0;iz<n;iz++)for(std::uint32_t ix=0;ix<n;ix++){
-        auto a=vertex(ix,iz,n),b=vertex(ix+1,iz,n);
-        auto c=vertex(ix,iz+1,n),d=vertex(ix+1,iz+1,n);
-        // Shared vertices guarantee exact heights at equal-resolution edges.
-        render.indices.insert(render.indices.end(),{a,c,b,b,c,d});
-    }
-    // All LODs include skirts, covering T-junction differences at mixed LOD.
-    // Collision meshes remain on exact continuous height samples.
-    auto add_skirt=[&](std::vector<std::uint32_t> const& edge){
-        const auto first=static_cast<std::uint32_t>(render.vertices.size());
-        for(auto base:edge){
-            auto v=render.vertices[base];
-            v.position.y-=static_cast<float>(config_.skirt_depth_m);
-            render.vertices.push_back(v);
-        }
-        for(std::uint32_t i=0;i+1<edge.size();i++){
-            const auto a=edge[i],b=edge[i+1],c=first+i,d=first+i+1;
-            render.indices.insert(render.indices.end(),{a,b,c,b,d,c});
-        }
+    const double ox=(double(key.x)-(config_.finite?double(config_.components_x)*.5:0.))*w;
+    const double oz=(double(key.z)-(config_.finite?double(config_.components_z)*.5:0.))*w;
+    chunk.anchor=local_to_world(ox,oz);
+    const bool has_holes=edits_ && edits_->has_visibility_holes(ox,oz,w);
+    const bool has_offsets=edits_ && edits_->has_vertex_offsets(ox,oz,w);
+    const bool full_resolution=has_holes || has_offsets;
+    const auto draw_position=[&](double x,double z) {
+        const auto offset=has_offsets?edits_->vertex_offset(x,z):std::array<double,2>{};
+        return local_to_world(x+offset[0],z+offset[1]);
     };
-    std::vector<std::uint32_t> edge;edge.reserve(n+1);
-    for(std::uint32_t i=0;i<=n;i++)edge.push_back(vertex(i,0,n));
-    add_skirt(edge);edge.clear();
-    for(std::uint32_t i=0;i<=n;i++)edge.push_back(vertex(n,i,n));
-    add_skirt(edge);edge.clear();
-    for(std::uint32_t i=0;i<=n;i++)edge.push_back(vertex(n-i,n,n));
-    add_skirt(edge);edge.clear();
-    for(std::uint32_t i=0;i<=n;i++)edge.push_back(vertex(0,n-i,n));
-    add_skirt(edge);
-    auto const cn=config_.collision_quads;
+    const auto hidden=[&](double x,double z) {
+        return has_holes && edits_->visibility_hole(ox+x,oz+z);
+    };
+    auto& render=chunk.render;
+    const double span=w/sections;
+    std::size_t vertex_capacity=0,index_capacity=0;
+    for(std::uint32_t i=0;i<section_count;++i) {
+        const auto n=(config_.quads_per_axis/sections)>>(full_resolution?0u:lods[i]);
+        vertex_capacity+=(n+1)*(n+5);
+        index_capacity+=6*n*n+24*n;
+    }
+    render.vertices.reserve(vertex_capacity);
+    render.indices.reserve(index_capacity);
+    // All sections share the original terrain grid and the component's
+    // collision mesh. Only the visual sampling density changes per section.
+    for(std::uint32_t sz=0;sz<sections;++sz)
+    for(std::uint32_t sx=0;sx<sections;++sx) {
+        const auto section=sz*sections+sx;
+        const auto lod=full_resolution?0u:lods[section];
+        const auto n=(config_.quads_per_axis/sections)>>lod;
+        const double h=span/n,section_x=sx*span,section_z=sz*span;
+        const auto first_vertex=std::uint32_t(render.vertices.size());
+        const auto first_index=std::uint32_t(render.indices.size());
+        const auto vertex_index=[&](std::uint32_t x,std::uint32_t z) {
+            return first_vertex+vertex(x,z,n);
+        };
+        for(std::uint32_t z=0;z<=n;++z)
+        for(std::uint32_t x=0;x<=n;++x) {
+            const double lx=ox+section_x+x*h,lz=oz+section_z+z*h;
+            const auto pos=draw_position(lx,lz);
+            render.vertices.push_back({
+                {float(pos.x-chunk.anchor.x),float(height(pos.x,pos.z)-chunk.anchor.y),
+                 float(pos.z-chunk.anchor.z)},
+                normal(pos.x,pos.z),float(lx/16.),float(lz/16.)});
+        }
+        for(std::uint32_t z=0;z<n;++z)
+        for(std::uint32_t x=0;x<n;++x) {
+            if(hidden(section_x+(x+.5)*h,section_z+(z+.5)*h))continue;
+            const auto a=vertex_index(x,z),b=vertex_index(x+1,z);
+            const auto c=vertex_index(x,z+1),d=vertex_index(x+1,z+1);
+            render.indices.insert(render.indices.end(),{a,c,b,b,c,d});
+        }
+        const auto add_skirt=[&](auto const& edge,auto const& cell) {
+            const auto first=std::uint32_t(render.vertices.size());
+            for(std::uint32_t i=0;i<=n;++i) {
+                auto point=render.vertices[edge(i)];
+                point.position.y-=float(config_.skirt_depth_m);
+                render.vertices.push_back(point);
+            }
+            for(std::uint32_t i=0;i<n;++i) {
+                const auto [x,z]=cell((i+.5)*h);
+                if(hidden(section_x+x,section_z+z))continue;
+                const auto a=edge(i),b=edge(i+1),c=first+i,d=first+i+1;
+                render.indices.insert(render.indices.end(),{a,b,c,b,d,c});
+            }
+        };
+        const auto different=[&](std::uint32_t other){return !full_resolution && lods[other]!=lod;};
+        if(sz==0 || different(section-sections))
+            add_skirt([&](auto i){return vertex_index(i,0);},
+                      [&](double i){return std::pair{i,h*.5};});
+        if(sx+1==sections || different(section+1))
+            add_skirt([&](auto i){return vertex_index(n,i);},
+                      [&](double i){return std::pair{span-h*.5,i};});
+        if(sz+1==sections || different(section+sections))
+            add_skirt([&](auto i){return vertex_index(n-i,n);},
+                      [&](double i){return std::pair{span-i,span-h*.5};});
+        if(sx==0 || different(section-1))
+            add_skirt([&](auto i){return vertex_index(0,n-i);},
+                      [&](double i){return std::pair{h*.5,span-i};});
+        chunk.render_sections[section]={first_index,
+            std::uint32_t(render.indices.size())-first_index,lod};
+    }
+    if(edits_) {
+        chunk.surface_weights.reserve(render.vertices.size());
+        for(auto const& v:render.vertices)
+            chunk.surface_weights.push_back(edits_->weights(
+                world_to_local(chunk.anchor.x+v.position.x,
+                               chunk.anchor.z+v.position.z).x,
+                world_to_local(chunk.anchor.x+v.position.x,
+                               chunk.anchor.z+v.position.z).z));
+    }
+    const auto cn=full_resolution?std::max(config_.collision_quads,config_.quads_per_axis):
+        config_.collision_quads;
     auto const ch=w/static_cast<double>(cn);
     auto& collision=chunk.collision;
     collision.vertices.reserve((cn+1)*(cn+1));
     collision.indices.reserve(6*cn*cn);
     for(std::uint32_t iz=0;iz<=cn;iz++)
         for(std::uint32_t ix=0;ix<=cn;ix++){
-            double x=ox+ix*ch,z=oz+iz*ch;
+            auto const pos=draw_position(ox+ix*ch,oz+iz*ch);
             collision.vertices.push_back({
-                static_cast<float>(x),static_cast<float>(height(x,z)),
-                static_cast<float>(z)});
+                static_cast<float>(pos.x),static_cast<float>(height(pos.x,pos.z)),
+                static_cast<float>(pos.z)});
         }
     for(std::uint32_t iz=0;iz<cn;iz++)
         for(std::uint32_t ix=0;ix<cn;ix++){
+            if(hidden((ix+.5)*ch,(iz+.5)*ch))continue;
             auto a=vertex(ix,iz,cn),b=vertex(ix+1,iz,cn);
             auto c=vertex(ix,iz+1,cn),d=vertex(ix+1,iz+1,cn);
             collision.indices.insert(collision.indices.end(),{a,c,b,b,c,d});
@@ -181,7 +267,32 @@ std::int32_t stabilized_axis(double predicted,double width,
     return *prior;
 }
 }
-TerrainStreamer::TerrainStreamer(TerrainConfig cfg):provider_(cfg){}
+TerrainStreamer::TerrainStreamer(TerrainConfig cfg,
+    std::shared_ptr<const TerrainEditDocument> edits)
+    :provider_(cfg,std::move(edits)){}
+void TerrainStreamer::replace_edits(
+    std::shared_ptr<const TerrainEditDocument> edits,
+    TerrainDirtyRegion const& region) {
+    // Validate before publishing the new immutable document.
+    TerrainProvider updated(provider_.config(),std::move(edits));
+    if(region.geometry()) {
+        auto const& cfg=provider_.config();
+        auto const width=cfg.width_m;
+        for(auto const& [key,lod]:resident_) {
+            double const x=(double(key.x)-
+                (cfg.finite?double(cfg.components_x)*.5:0.))*width;
+            double const z=(double(key.z)-
+                (cfg.finite?double(cfg.components_z)*.5:0.))*width;
+            if(region.all ||
+               (x<=region.max_x && x+width>=region.min_x &&
+                z<=region.max_z && z+width>=region.min_z)) {
+                auto& changed=dirty_chunks_[key];
+                changed=changed||region.heights;
+            }
+        }
+    }
+    provider_=std::move(updated);
+}
 TerrainDelta TerrainStreamer::update(Vec3d camera,Vec3d velocity) {
     if(!finite(camera)||!finite(velocity)||
        std::abs(camera.x)>9e6||std::abs(camera.z)>9e6 ||
@@ -195,17 +306,42 @@ TerrainDelta TerrainStreamer::update(Vec3d camera,Vec3d velocity) {
         std::clamp(velocity.x*.35,-cfg.width_m,cfg.width_m);
     auto const predicted_z=camera.z+
         std::clamp(velocity.z*.35,-cfg.width_m,cfg.width_m);
-    auto const cx=stabilized_axis(predicted_x,cfg.width_m,
+    auto const local=provider_.world_to_local(predicted_x,predicted_z);
+    auto const focus_x=local.x+(cfg.finite?cfg.components_x*cfg.width_m*.5:0.);
+    auto const focus_z=local.z+(cfg.finite?cfg.components_z*cfg.width_m*.5:0.);
+    auto const cx=stabilized_axis(focus_x,cfg.width_m,
         focus_center_?std::optional<std::int32_t>(focus_center_->x):std::nullopt);
-    auto const cz=stabilized_axis(predicted_z,cfg.width_m,
+    auto const cz=stabilized_axis(focus_z,cfg.width_m,
         focus_center_?std::optional<std::int32_t>(focus_center_->z):std::nullopt);
     focus_center_=ChunkKey{cx,cz};
-    std::map<ChunkKey,std::uint32_t> wanted;
+    std::map<ChunkKey,TerrainSectionLods> wanted;
     for(int iz=-static_cast<int>(cfg.radius);iz<=static_cast<int>(cfg.radius);iz++)
     for(int ix=-static_cast<int>(cfg.radius);ix<=static_cast<int>(cfg.radius);ix++){
+        if(!provider_.component_enabled({cx+ix,cz+iz}))
+            continue;
+        const ChunkKey key{cx+ix,cz+iz};
         const int ring=std::max(std::abs(ix),std::abs(iz));
-        auto const lod=static_cast<std::uint32_t>(std::max(0,ring-1));
-        wanted.emplace(ChunkKey{cx+ix,cz+iz},std::min(cfg.max_lod,lod));
+        const auto lod=std::min(cfg.max_lod,std::uint32_t(std::max(0,ring-1)));
+        TerrainSectionLods lods{lod,lod,lod,lod};
+        if(cfg.sections_per_axis==2) {
+            const auto previous=resident_.find(key);
+            for(std::uint32_t z=0;z<2;++z)
+            for(std::uint32_t x=0;x<2;++x) {
+                const auto section=z*2+x;
+                const double dx=key.x+(x+.5)*.5-focus_x/cfg.width_m;
+                const double dz=key.z+(z+.5)*.5-focus_z/cfg.width_m;
+                const double distance=std::max(std::abs(dx),std::abs(dz));
+                const auto target=std::min(cfg.max_lod,std::uint32_t(std::max(0.,distance-.5)));
+                if(previous==resident_.end())lods[section]=target;
+                else {
+                    const auto prior=previous->second[section];
+                    const double hysteresis=target>prior?-.125:.125;
+                    lods[section]=target==prior?prior:
+                        std::min(cfg.max_lod,std::uint32_t(std::max(0.,distance-.5+hysteresis)));
+                }
+            }
+        }
+        wanted.emplace(key,lods);
     }
     TerrainDelta delta;
     for(auto const& [key,lod]:resident_){
@@ -215,11 +351,12 @@ TerrainDelta TerrainStreamer::update(Vec3d camera,Vec3d velocity) {
     }
     // Generate the closest chunks first and bias the forward hemisphere.
     // This makes newly entered ground ready before distant peripheral LODs.
-    std::vector<std::pair<ChunkKey,std::uint32_t>> missing;
+    std::vector<std::pair<ChunkKey,TerrainSectionLods>> missing;
     missing.reserve(wanted.size());
     for(auto const& [key,lod]:wanted){
         auto found=resident_.find(key);
-        if(found==resident_.end()||found->second!=lod)
+        if(found==resident_.end()||found->second!=lod ||
+           dirty_chunks_.find(key)!=dirty_chunks_.end())
             missing.emplace_back(key,lod);
     }
     auto priority=[&](ChunkKey key){
@@ -235,8 +372,13 @@ TerrainDelta TerrainStreamer::update(Vec3d camera,Vec3d velocity) {
         if(pa!=pb)return pa<pb;
         return a.first<b.first;
     });
-    for(auto const& [key,lod]:missing)
+    for(auto const& [key,lod]:missing) {
         delta.uploaded.push_back(provider_.generate(key,lod));
+        auto changed=dirty_chunks_.find(key);
+        if(changed!=dirty_chunks_.end() && changed->second)
+            delta.collision_dirty.push_back(key);
+    }
+    dirty_chunks_.clear();
     if(!delta.evicted.empty()||!delta.uploaded.empty())
         ++generation_;
     resident_.swap(wanted);
@@ -244,8 +386,21 @@ TerrainDelta TerrainStreamer::update(Vec3d camera,Vec3d velocity) {
     delta.generation=generation_;
     return delta;
 }
-TerrainAsyncStreamer::TerrainAsyncStreamer(TerrainConfig config)
-    :streamer_(config){}
+TerrainAsyncStreamer::TerrainAsyncStreamer(TerrainConfig config,
+    std::shared_ptr<const TerrainEditDocument> edits)
+    :streamer_(config,std::move(edits)){}
+void TerrainAsyncStreamer::replace_edits(
+    std::shared_ptr<const TerrainEditDocument> edits,
+    TerrainDirtyRegion const& region) {
+    // Rare authoring reload: join one in-flight job so no worker races a new
+    // immutable snapshot. The normal update path remains fully async.
+    if(task_.valid()) {
+        task_.wait();
+        task_.get();
+    }
+    streamer_.replace_edits(std::move(edits),region);
+    initialized_=false;
+}
 TerrainAsyncStreamer::~TerrainAsyncStreamer() {
     // std::future joins an in-flight std::async task before we destroy the
     // provider/streamer, so no worker can touch freed project resources.
@@ -261,9 +416,13 @@ ChunkKey TerrainAsyncStreamer::center(Vec3d focus,Vec3d velocity) const {
         std::nullopt;
     auto prior_z=initialized_?std::optional<std::int32_t>(launched_center_.z):
         std::nullopt;
+    auto const cfg=streamer_.terrain().config();
+    auto const local=streamer_.terrain().world_to_local(
+        focus.x+std::clamp(velocity.x*.35,-w,w),
+        focus.z+std::clamp(velocity.z*.35,-w,w));
     return {
-        stabilized_axis(focus.x+std::clamp(velocity.x*.35,-w,w),w,prior_x),
-        stabilized_axis(focus.z+std::clamp(velocity.z*.35,-w,w),w,prior_z)};
+        stabilized_axis(local.x+(cfg.finite?cfg.components_x*w*.5:0.),w,prior_x),
+        stabilized_axis(local.z+(cfg.finite?cfg.components_z*w*.5:0.),w,prior_z)};
 }
 std::optional<TerrainDelta> TerrainAsyncStreamer::update(Vec3d focus,Vec3d velocity) {
     auto const wanted=center(focus,velocity);

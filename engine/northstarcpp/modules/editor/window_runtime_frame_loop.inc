@@ -383,7 +383,9 @@
                             terrain_follow_entity=="CITYROOT Bastion"
                             ?nullptr:scene_streaming.world()),true,show_streaming_overlay,
                            overlay ? &*overlay : nullptr,nullptr,
-                           procedural_terrain_render_chunks(),terrain_material); });
+                           procedural_terrain_render_chunks(),terrain_material,
+                            terrain_authoring_asset ? terrain_authoring_asset->materials()
+                                : std::array<std::string,4>{}); });
             sample_gpu_frame();
             return;
         }
@@ -446,7 +448,9 @@
                             terrain_follow_entity=="CITYROOT Bastion"
                             ?nullptr:scene_streaming.world()),false,
                            false,nullptr,script_weapon_fx.get(),
-                           procedural_terrain_render_chunks(),terrain_material); });
+                           procedural_terrain_render_chunks(),terrain_material,
+                            terrain_authoring_asset ? terrain_authoring_asset->materials()
+                                : std::array<std::string,4>{}); });
         } else if (fps) {
             if (!fps_menu_visible && !simulation_paused && !runtime_state_.pie_ejected &&
                 foreground && fps->alive()) {
@@ -493,7 +497,9 @@
                             ?nullptr:scene_streaming.world()),
                            !config.explore,false,nullptr,
                            scripted_game ? script_weapon_fx.get() : fps_weapon_fx.get(),
-                           procedural_terrain_render_chunks(),terrain_material); });
+                           procedural_terrain_render_chunks(),terrain_material,
+                            terrain_authoring_asset ? terrain_authoring_asset->materials()
+                                : std::array<std::string,4>{}); });
             update_fps_title();
         } else {
             if(!simulation_paused)
@@ -527,7 +533,9 @@
                             ?nullptr:scene_streaming.world()),
                            true,show_streaming_overlay && editor,
                            nullptr, script_weapon_fx.get(),
-                           procedural_terrain_render_chunks(),terrain_material); });
+                           procedural_terrain_render_chunks(),terrain_material,
+                            terrain_authoring_asset ? terrain_authoring_asset->materials()
+                                : std::array<std::string,4>{}); });
         }
         sample_gpu_frame();
         frame_profile.measure(diagnostics::FrameStage::asset_streaming, [&] { update_asset_zones(); });

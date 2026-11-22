@@ -249,12 +249,16 @@
                     graphics->draw(visual,-2,true,preview.get(),fps.get(),false,
                         fps_camera?&fps_pose:nullptr,scene_streaming.world(),
                         true,false,nullptr,nullptr,
-                        procedural_terrain_render_chunks(),terrain_material);
+                        procedural_terrain_render_chunks(),terrain_material,
+                            terrain_authoring_asset ? terrain_authoring_asset->materials()
+                                : std::array<std::string,4>{});
                 } else {
                     graphics->draw(preview->scene(),-2,true,preview.get(),nullptr,false,
                         fps_camera?&fps_pose:nullptr,scene_streaming.world(),
                         true,false,nullptr,nullptr,
-                        procedural_terrain_render_chunks(),terrain_material);
+                        procedural_terrain_render_chunks(),terrain_material,
+                            terrain_authoring_asset ? terrain_authoring_asset->materials()
+                                : std::array<std::string,4>{});
                 }
             } else {
                 smoke();

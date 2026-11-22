@@ -30,6 +30,8 @@
 
 #include <northstarcpp/physics.hpp>
 #include <northstarcpp/world_foundation.hpp>
+#include <northstarcpp/terrain_authoring.hpp>
+#include <northstarcpp/landscape_entity.hpp>
 #include "../host/terrain_physics_bridge.hpp"
 #include <northstarcpp/scene_pawn.hpp>
 #include <northstarcpp/player_controller.hpp>

@@ -32,7 +32,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     bool show_streaming_debug, ViewportGizmo const* gizmo,
                     FpsWeaponEffects const* weapon_fx,
                     std::map<world::ChunkKey,world::TerrainChunk> const* terrain_chunks,
-                    std::string const& terrain_material)
+                    std::string const& terrain_material,
+                    std::array<std::string,4> const& terrain_material_layers)
 {
     // Scratch is reset before the host issues any new provider upload.
     // Its allocations are retained for the next frame, never shared across Viewports.

@@ -3,7 +3,9 @@
 #include <set>
 #include <stdexcept>
 namespace northstarcpp {
-TerrainPhysicsBridge::TerrainPhysicsBridge(world::TerrainConfig cfg):streamer_(cfg){}
+TerrainPhysicsBridge::TerrainPhysicsBridge(world::TerrainConfig cfg,
+    std::shared_ptr<const world::TerrainEditDocument> edits)
+    :streamer_(cfg,std::move(edits)){}
 world::TerrainDelta TerrainPhysicsBridge::update(
     PhysicsScene& physics,world::Vec3d camera,world::Vec3d velocity) {
     if(!physics.supports_streamed_terrain())
@@ -30,16 +32,28 @@ void TerrainPhysicsBridge::apply_delta(PhysicsScene& physics,
         loaded_.erase(found);
         physics_changed=true;
     }
+    std::set<world::ChunkKey> geometry_dirty(delta.collision_dirty.begin(),
+                                             delta.collision_dirty.end());
     for(auto const& part:delta.uploaded){
-        if(std::find(loaded_.begin(),loaded_.end(),part.key)!=loaded_.end())
-            continue; // same world-space collision shape, new rendering LOD
+        const auto found=std::find(loaded_.begin(),loaded_.end(),part.key);
+        const bool existing=found!=loaded_.end();
+        if(existing && !geometry_dirty.count(part.key))
+            continue; // LOD-only upload, collision remains unchanged
+        if(part.collision.indices.empty()) {
+            if(existing) {
+                physics.remove_terrain_chunk(part.key.x,part.key.z);
+                loaded_.erase(found);
+                physics_changed=true;
+            }
+            continue;
+        }
         std::vector<Vector3> vertices;
         vertices.reserve(part.collision.vertices.size());
         for(auto const& xyz:part.collision.vertices)
             vertices.push_back({xyz.x,xyz.y,xyz.z});
         physics.upsert_terrain_chunk(part.key.x,part.key.z,
                                     vertices,part.collision.indices);
-        loaded_.push_back(part.key);
+        if(!existing)loaded_.push_back(part.key);
         physics_changed=true;
     }
     if(physics_changed)physics.commit_streamed_terrain();
