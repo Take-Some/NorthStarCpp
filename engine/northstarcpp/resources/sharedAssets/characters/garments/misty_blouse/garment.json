@@ -1,0 +1,51 @@
+{
+  "schema": "northstar.character.garment.v1",
+  "id": "misty_blouse",
+  "slot": "UpperBody",
+  "runtimeModel": "characters/garments/misty_blouse/models/misty_blouse.ydd",
+  "source": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\citizen_casual\\torso\\t1_084_shirt__misty\\t1_084_wa_shirt__misty.glb",
+  "source_sha256": "c40c7235f868337f21762018c801dac5ffe4c2971ae7d9756be262fa7acdd4af",
+  "source_original_mesh": "t1_084_wa_shirt__misty",
+  "original_mlsetup": "ml_misty_shirt",
+  "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+  "original_normal": "base\\characters\\main_npc\\misty\\textures\\t1_001_wa_shirt__misty_n01.xbm",
+  "original_uv_repeat": 2.48000002,
+  "original_colorScale": "79a684_b70712",
+  "native_joint_count": 71,
+  "vertices": 12480,
+  "triangles": 21952,
+  "sections": 3,
+  "material_refs": 4,
+  "source_decal_materials": {},
+  "PBR_first_original_layer": true,
+  "red4_all_layers": false,
+  "authentic_inner_business_shirt": false,
+  "fitProfile": {
+    "schema": "northstar.character.coverage-mask.v1",
+    "garment": "misty_blouse",
+    "exposedSkinRules": [],
+    "coveredSkinRegions": [
+      "chest",
+      "forearms",
+      "hips",
+      "shoulders",
+      "stomach"
+    ],
+    "exposedSkinTriangles": {},
+    "innerSource": null,
+    "visibleInnerTriangles": {},
+    "originalUVWeightsRetained": true,
+    "experimental": false,
+    "gpuVisualVerified": false
+  },
+  "sourceOriginalBodyHqlSha256": "e4a8799408e41a349d8e57ae968a2a8684711b0484a19ff198e0c5be73a20285",
+  "sourceOriginalBodyHqlMesh": "t0_000_wa_base__full_hql.mesh",
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/garments/misty_blouse/models/misty_blouse.ydd": "1ea75bac7cef3db555bbbf85f9a1d8af332f2354d75428f62ccfc7bb1c45e891",
+    "characters/garments/misty_blouse/models/misty_blouse.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91",
+    "characters/garments/misty_blouse/materials/appearance.ymat.xml": "8b9dd398f58a3a9a27aee187d240f5c9b5a5f532cc8263288f12de0156764fe0",
+    "characters/garments/misty_blouse/materials/appearance.ymat": "efefaaa5144833db42a499cfb132d3f3ac0df528db846c6fdde78448c24af66f",
+    "characters/garments/misty_blouse/textures/appearance.ytd": "fa7583a091ff3e24c35e36085782fc1fd8e875d75a6d88a65cc107b91abcb58c"
+  }
+}

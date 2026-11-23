@@ -88,11 +88,11 @@ struct Planner {
         if(!functions_in_progress.insert(path).second)
             throw std::invalid_argument("Material Function precache dependency cycle: "+path);
         try {
-            Tree const json=read_json(load(path,32768));
+            Tree const json=read_json(load(path,material_graph_limits::max_source_bytes));
             if(json.get<std::string>("schema")!="northstar.material-function.v1")
                 throw std::invalid_argument("Unsupported Material Function version: "+path);
             auto const& nodes=json.get_child("nodes");
-            if(nodes.size()>64)
+            if(nodes.size()>material_graph_limits::max_nodes)
                 throw std::invalid_argument("Material Function node limit exceeded");
             for(auto const& [tag,node]:nodes) {
                 if(!tag.empty())
@@ -126,6 +126,8 @@ struct Planner {
                 auto const& material=list.front();
                 result.blend=material.blend=="alpha" ||
                              material.blend=="translucent"?2:
+                             material.blend=="additive"?3:
+                             material.blend=="modulate"?4:
                              material.blend=="masked" || material.alpha_cutoff>0?1:0;
                 result.cutoff=material.alpha_cutoff;
                 if(!material.graph_source.empty()) {
@@ -197,7 +199,7 @@ struct Planner {
                 encode(meta.graph),[&](std::string const& function_path) {
                     if(!ends(function_path,".material-function.json"))
                         throw std::invalid_argument("Material precache function ref invalid");
-                    return load(function_path,32768);
+                    return load(function_path,material_graph_limits::max_source_bytes);
                 });
             variant.graph_compile_ms=std::chrono::duration<double,std::milli>(
                 Clock::now()-begin).count();
@@ -205,7 +207,7 @@ struct Planner {
             std::function<void(std::string const&)> collect=
                 [&](std::string const& ref) {
                     if(!reachable.insert(ref).second)return;
-                    Tree const json=read_json(load(ref,32768));
+                    Tree const json=read_json(load(ref,material_graph_limits::max_source_bytes));
                     for(auto const& [tag,node]:json.get_child("nodes"))
                         if(node.get<std::string>("op","")=="function")
                             collect(node.get<std::string>("path"));

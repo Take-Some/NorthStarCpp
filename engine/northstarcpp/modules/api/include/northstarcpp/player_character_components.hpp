@@ -17,7 +17,13 @@ namespace northstarcpp::player_character {
 inline constexpr char pawn_type[]="northstar.gameplay.pawn";
 inline constexpr char motor_type[]="northstar.gameplay.character_motor";
 inline constexpr char camera_type[]="northstar.gameplay.camera_rig";
-inline constexpr std::uint32_t version=1;
+inline constexpr std::uint32_t version=1; // Pawn and Camera ABI unchanged.
+inline constexpr std::uint32_t motor_version_legacy=1;
+inline constexpr std::uint32_t motor_version_current=2;
+enum class MotorPreset { LegacyImported, NewBlueprint };
+// Motor v1 and v2 both contain six little-endian float32 values.
+// v1: imported authoring baseline 5/8/5; v2: blueprint 2.95/4.44/5.35.
+// Version selects the default *at creation*, not a runtime reinterpretation.
 
 // POD-free, little-endian stable scalar layouts: never serialize native C++
 // object memory or pointers. Inspector uses the existing reflected fields.
@@ -50,7 +56,7 @@ inline bool pawn_valid(void*,std::uint32_t v,void const* p,std::size_t n) {
         get32(p,0)==1 && get32(p,4)<=1 && get32(p,8)<=1;
 }
 inline bool motor_valid(void*,std::uint32_t v,void const* p,std::size_t n) {
-    if(v!=version||n!=24||!p)return false;
+    if((v!=motor_version_legacy && v!=motor_version_current)||n!=24||!p)return false;
     if(!finite_range(p,0,.01f,200.f) ||
        !finite_range(p,4,.01f,200.f) ||
        !finite_range(p,8,0.f,100.f) ||
@@ -67,10 +73,11 @@ inline bool camera_valid(void*,std::uint32_t v,void const* p,std::size_t n) {
         finite_range(p,12,0.f,89.f);
 }
 inline void add_if_absent(Scene& scene,std::uint64_t id,
-                          char const* type,std::string payload) {
+                          char const* type,std::string payload,
+                          std::uint32_t component_version=version) {
     for(auto const& entry:scene.components)
         if(entry.entity_id==id && entry.type==type)return;
-    scene.components.push_back({id,type,version,std::move(payload)});
+    scene.components.push_back({id,type,component_version,std::move(payload)});
 }
 } // namespace detail
 
@@ -85,7 +92,8 @@ inline bool has_pawn(Scene const& scene,std::uint64_t id) {
 }
 
 inline void add_character_components(Scene& scene,std::uint64_t id,
-                                     bool local_player) {
+                                     bool local_player,
+                                     MotorPreset preset=MotorPreset::LegacyImported) {
     if(scene.version!=3 || id==0)
         throw std::invalid_argument("Character requires a stable V3 entity ID");
     bool found=false;
@@ -98,12 +106,19 @@ inline void add_character_components(Scene& scene,std::uint64_t id,
     detail::push32(pawn,local_player?1u:0u); // auto-possess local player 0
     detail::push32(pawn,1u); // enable input when possessed
     std::string motor;
-    for(float v:{5.f,8.f,5.f,18.f,.35f,1.f})
-        detail::pushfloat(motor,v); // walk/run/jump/accel/air/gravity
+    if(preset==MotorPreset::NewBlueprint) {
+        for(float v:{2.95f,4.44f,5.35f,18.f,.35f,1.f})
+            detail::pushfloat(motor,v);
+    } else {
+        // Historical imported Pawn defaults. Never retroactively tune v1.
+        for(float v:{5.f,8.f,5.f,18.f,.35f,1.f})
+            detail::pushfloat(motor,v);
+    }
     std::string camera;
     for(float v:{1.65f,75.f,-85.f,85.f})detail::pushfloat(camera,v);
     detail::add_if_absent(scene,id,pawn_type,std::move(pawn));
-    detail::add_if_absent(scene,id,motor_type,std::move(motor));
+    detail::add_if_absent(scene,id,motor_type,std::move(motor),
+        preset==MotorPreset::NewBlueprint?motor_version_current:motor_version_legacy);
     if(local_player)
         detail::add_if_absent(scene,id,camera_type,std::move(camera));
 
@@ -125,7 +140,7 @@ inline bool register_schemas() {
         {"Character Kind",SceneComponentFieldKind::UInt32,0},
         {"Auto Possess Local",SceneComponentFieldKind::UInt32,4},
         {"Input Enabled",SceneComponentFieldKind::UInt32,8}}}) &&
-        ensure({motor_type,version,version,detail::motor_valid,nullptr,{
+        ensure({motor_type,motor_version_legacy,motor_version_current,detail::motor_valid,nullptr,{
         {"Walk Speed",SceneComponentFieldKind::Float32,0},
         {"Run Speed",SceneComponentFieldKind::Float32,4},
         {"Jump Speed",SceneComponentFieldKind::Float32,8},

@@ -83,11 +83,9 @@ ScriptMode RuntimeServices::discover_script_mode(Scene const& source) const {
         }
     }
     if(!result.scripted_game) {
-        result.scripted_game=std::any_of(source.objects.begin(),source.objects.end(),
-            [&](SceneObject const& object) {
-                return scene_pawn::is_local(source,object) ||
-                    !object.node.script.empty();
-            });
+        result.scripted_game=scene_pawn::local_index(source).has_value() ||
+            std::any_of(source.objects.begin(), source.objects.end(),
+                [](SceneObject const& object) { return !object.node.script.empty(); });
     }
     result.first_person=result.scripted_game && options_.fps;
     if(result.scripted_game && !result.first_person &&

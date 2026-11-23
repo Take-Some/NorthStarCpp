@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/deferred_math.hpp"
+#include "../engine/northstarcpp/modules/render/shared/deferred/deferred_math.hpp"
 #include <cassert>
 #include <cmath>
 #include <stdexcept>

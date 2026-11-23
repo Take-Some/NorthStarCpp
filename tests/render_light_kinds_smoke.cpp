@@ -1,5 +1,5 @@
-#include "../engine/northstarcpp/modules/render/shared/render_light_components.hpp"
-#include "../engine/northstarcpp/modules/render/shared/tiled_lights.hpp"
+#include "../engine/northstarcpp/modules/render/shared/lighting/render_light_components.hpp"
+#include "../engine/northstarcpp/modules/render/shared/lighting/tiled_lights.hpp"
 #include "../engine/northstarcpp/modules/editor/editor_preview_studio_lighting.hpp"
 #include <cassert>
 #include <cmath>
@@ -60,6 +60,43 @@ int main() {
     assert(directional.size()==1);
     assert(std::abs(directional[0].direction_cone[0]-1.f)<1.e-4f);
     assert(std::abs(directional[0].direction_cone[1])<1.e-4f);
+    // Cached decode is byte-for-byte equivalent to uncached authored light
+    // evaluation. Transform edits, visibility, payload replacement, and
+    // malformed source must never reuse an outdated result.
+    SceneLightDecodeCache cached{};
+    auto equivalent=[&](Scene const& source) {
+        auto const actual=scene_render_lights(source,&cached);
+        auto const reference=scene_render_lights(source);
+        assert(actual.size()==reference.size());
+        for(std::size_t n=0;n<actual.size();++n) {
+            for(unsigned k=0;k<4;++k) {
+                assert(actual[n].position_range[k]==reference[n].position_range[k]);
+                assert(actual[n].color_intensity[k]==reference[n].color_intensity[k]);
+                assert(actual[n].direction_cone[k]==reference[n].direction_cone[k]);
+            }
+        }
+    };
+    equivalent(oriented);
+    equivalent(oriented); // warm cache
+    oriented.objects[0].node.rotation.z=15.f;
+    oriented.objects[0].position.x=13.f;
+    equivalent(oriented); // current actor transforms stay dynamic
+    oriented.objects[0].node.visible=false;
+    equivalent(oriented);
+    oriented.objects[0].node.visible=true;
+    auto edited=default_scene_light(LightKind::Spot);
+    edited.gpu.color_intensity[3]=22.f;
+    oriented.components[0].payload=encode_scene_light(edited);
+    equivalent(oriented); // same component address; changed payload
+    oriented.components[0].payload="invalid light serialization";
+    bool cache_rejected_invalid=false;
+    try {(void)scene_render_lights(oriented,&cached);}
+    catch(std::invalid_argument const&){cache_rejected_invalid=true;}
+    assert(cache_rejected_invalid);
+    oriented.components[0].payload=encode_scene_light(edited);
+    equivalent(oriented);
+    cached.clear();
+    equivalent(oriented);
     // World-wide lighting must not be incorrectly culled by tile frustums.
     std::array<float,16> inverse{
         1,0,0,0,0,1,0,0,0,0,0,1,0,0,1,0};

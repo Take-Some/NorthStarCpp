@@ -1,0 +1,138 @@
+{
+  "schema": "northstar.character.wardrobe.v1",
+  "version": 1,
+  "description": "Data-driven NorthStar humanoid looks; six native slots, skinned YDD, shared YCD compatible 71-joint bind pose",
+  "slots": [
+    "Head",
+    "Hair",
+    "UpperBody",
+    "LowerBody",
+    "Footwear",
+    "Accessories"
+  ],
+  "presets": [
+    {
+      "id": "corporate_dispatcher",
+      "prefab": "prefabs/characters/female_corporate_01.nprefab",
+      "model": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+      "slots": {
+        "Accessories": "characters/accessories/necklace_gold/models/necklace_gold.ydd"
+      }
+    },
+    {
+      "id": "casual_walker",
+      "prefab": "prefabs/characters/female_casual_02.nprefab",
+      "model": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+      "slots": {
+        "Accessories": "characters/accessories/scarf_denim/models/scarf_denim.ydd"
+      }
+    },
+    {
+      "id": "street_walker",
+      "prefab": "prefabs/characters/female_streetworn_01.nprefab",
+      "model": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+      "slots": {
+        "Accessories": "characters/accessories/goggles_nomad/models/goggles_nomad.ydd"
+      }
+    },
+    {
+      "id": "punk_junction",
+      "prefab": "prefabs/characters/female_punk_01.nprefab",
+      "model": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+      "slots": {
+        "Accessories": "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.ydd"
+      }
+    },
+    {
+      "id": "corporate_security",
+      "prefab": "prefabs/characters/female_corporate_01.nprefab",
+      "model": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+        "UpperBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "LowerBody": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+        "Footwear": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/cap_urban/models/cap_urban.ydd"
+      }
+    },
+    {
+      "id": "nomad_traveler",
+      "prefab": "prefabs/characters/female_streetworn_01.nprefab",
+      "model": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "LowerBody": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "Accessories": "characters/accessories/street_scarf_goggles/models/street_scarf_goggles.ydd"
+      }
+    },
+    {
+      "id": "market_vendor",
+      "prefab": "prefabs/characters/female_casual_02.nprefab",
+      "model": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+        "LowerBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/necklace_gold/models/necklace_gold.ydd",
+        "UpperBody": "characters/garments/casual_tank/models/casual_tank.ydd"
+      }
+    },
+    {
+      "id": "night_runner",
+      "prefab": "prefabs/characters/female_punk_01.nprefab",
+      "model": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "LowerBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/nomad_cap_goggles/models/nomad_cap_goggles.ydd"
+      }
+    },
+    {
+      "id": "field_medic",
+      "prefab": "prefabs/characters/female_streetworn_01.nprefab",
+      "model": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+        "UpperBody": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+        "Footwear": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+        "Accessories": "characters/accessories/cap_urban/models/cap_urban.ydd"
+      }
+    },
+    {
+      "id": "garage_mechanic",
+      "prefab": "prefabs/characters/female_casual_02.nprefab",
+      "model": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "UpperBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "LowerBody": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+        "Footwear": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/scarf_denim/models/scarf_denim.ydd"
+      }
+    },
+    {
+      "id": "executive_assistant",
+      "prefab": "prefabs/characters/female_corporate_01.nprefab",
+      "model": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "LowerBody": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "Accessories": "characters/accessories/corporate_gold_cap/models/corporate_gold_cap.ydd"
+      }
+    },
+    {
+      "id": "street_rocker",
+      "prefab": "prefabs/characters/female_punk_01.nprefab",
+      "model": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+      "slots": {
+        "LowerBody": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "Footwear": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.ydd",
+        "UpperBody": "characters/garments/misty_blouse/models/misty_blouse.ydd"
+      }
+    }
+  ],
+  "assetRights": "Local use of original-game source assets; do not redistribute proprietary source models",
+  "clothHairPhysics": "engine-native CharacterSecondaryMotion near-field, independent of wardrobe",
+  "gpuVisualVerified": false,
+  "originalSourceGarments": 4
+}

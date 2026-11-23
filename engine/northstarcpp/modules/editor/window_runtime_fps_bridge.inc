@@ -22,13 +22,16 @@
     void create_fps_menu()
     {
         fps_ui_assets_=std::make_unique<AssetStore>();
-        fps_ui_assets_->mount_runtime_archives();
+        // mount_project_assets/mount_base_assets manage the archive tier once.
         auto const root=file_path.empty()?fs::path{}:script_project_root(file_path);
         auto const common=discover_shared_assets(config,root);
         if(!root.empty() && config.archive_path.empty())
             fps_ui_assets_->mount_project_assets(root,common);
         else if(!common.empty())
-            fps_ui_assets_->mount_shared_assets(common);
+            {
+                fps_ui_assets_->mount_runtime_archives();
+                fps_ui_assets_->mount_shared_assets(common);
+            }
         if(!config.archive_path.empty())
             fps_ui_assets_->mount_archive("",config.archive_path,
                 config.archive_data.empty()?config.archive_path:config.archive_data);
@@ -118,7 +121,7 @@
                     graphics->load_character(*script_assets,*script_character);
                     script_character_renderable=true;
                 } catch(std::exception const& e) {
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [engine.assets] Skipping invalid scripted character: %s\n",
                         e.what());
                     // Invalid character visuals must not stop scene updates.
@@ -138,7 +141,7 @@
         }
         auto const& pose=*script_character_pose;
         if(pose.scene_index>=scene.objects.size()) {
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[WARN] [engine.assets] Skipping stale character pose index %zu\n",
                 pose.scene_index);
             script_character_pose.reset();
@@ -155,7 +158,7 @@
                     pose.heading,dt,pose.animation);
             }
         } catch(std::exception const& e) {
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[WARN] [engine.assets] Skipping invalid character animation: %s\n",
                 e.what());
             script_character_pose.reset();
@@ -195,6 +198,7 @@
         const auto viewId=preview->view_target();
         const bool overridden=viewId!=pawnId;
         CameraTarget target{};
+        bool seated_camera=false;
         target.ignore_object=controlled.value_or(std::size_t(-1));
         target.yaw=script_yaw;
         target.pitch=script_pitch;
@@ -204,6 +208,56 @@
         } else {
             target.eye=scene.objects[*viewIndex].position;
         }
+        // Seat camera and passenger visuals consume the *same* current
+        // authoritative Jolt chassis transform. Ignore the vehicle hull
+        // when probing the camera inside its cabin.
+        if(!overridden) {
+            if(auto const attached=script_vehicle_occupant_seats.find(pawnId);
+               attached!=script_vehicle_occupant_seats.end()) {
+                try {
+                    auto const seat=snapshot_vehicle_seat(
+                        attached->second.first,attached->second.second,true);
+                    if(seat.occupant==pawnId) {
+                        seated_camera=true;
+                        auto& tracker=seat_camera_tracking;
+                        constexpr float turn=6.28318530717958647692f;
+                        if(!tracker.active||tracker.occupant!=pawnId||
+                           tracker.vehicle!=attached->second.first) {
+                            tracker.active=true;tracker.occupant=pawnId;
+                            tracker.vehicle=attached->second.first;
+                            tracker.yaw_offset=std::remainder(
+                                script_yaw-seat.world_yaw,turn);
+                        } else {
+                            tracker.yaw_offset=std::remainder(
+                                tracker.yaw_offset+std::remainder(
+                                    script_yaw-tracker.last_input_yaw,turn),turn);
+                        }
+                        tracker.last_input_yaw=script_yaw;
+                        target.yaw=std::remainder(
+                            seat.world_yaw+tracker.yaw_offset,turn);
+                        target.heading=seat.world_yaw;
+                        target.eye={seat.world_position[0],
+                                    seat.world_position[1]+.62f,
+                                    seat.world_position[2]};
+                        target.ignore_object=attached->second.first;
+                        if(script_vehicle_native.count(attached->second.first)) {
+                            auto const vehicle=attached->second.first;
+                            auto const& local=script_vehicle_rigs.at(vehicle).seats.at(
+                                attached->second.second);
+                            auto const chassis=preview->native_vehicle_pose(vehicle);
+                            auto const half=preview->scene().objects.at(vehicle).size*.5f;
+                            auto const motion=vehicle_access::resolve(chassis,local,half);
+                            target.velocity={motion.velocity[0],
+                                             motion.velocity[1],motion.velocity[2]};
+                        }
+                    }
+                } catch(std::exception const&) {
+                    // An invalid or detached seat retains the normal
+                    // player camera target; never use a stale vehicle pose.
+                }
+            }
+        }
+        if(!seated_camera)seat_camera_tracking.active=false;
         // ViewTarget is an independent authored entity. Only the view changes:
         // the Jolt motor, input route and possessed Pawn are never rebound.
         if(!camera_view_target_initialized || viewId!=camera_view_target_last) {
@@ -224,7 +278,7 @@
                     ",\"to\":"+script_json_quote(std::to_string(viewId))+"}";
                 try {script_runtime->emit_event("camera.viewTargetStarted",payload);}
                 catch(std::exception const& error) {
-                    std::fprintf(stderr,"[WARN] [camera.viewTargetStarted] %s\\n",error.what());
+                    northstarcpp::diagnostics::console::logf("[WARN] [camera.viewTargetStarted] %s\\n",error.what());
                 }
             }
         }
@@ -252,6 +306,13 @@
             fps_camera->set_free_pose(pose);
         }
         fps_pose=fps_camera->update(dt,target,&scene,preview.get());
+        // A cockpit camera must use this exact physics snapshot. Never
+        // spring-smooth a seated first-person camera separately from the
+        // car: that creates visible chasing/jitter during acceleration.
+        if(seated_camera && fps_camera->mode()==CameraMode::first_person &&
+           !fps_camera->cutscene_active() && !fps_camera->has_track() &&
+           fps_camera->active_shot().empty())
+            fps_pose.position=target.eye;
         if(camera_view_target_blend_remaining>0.f && dt>0.f) {
             camera_view_target_blend_remaining=
                 std::max(0.f,camera_view_target_blend_remaining-dt);
@@ -261,7 +322,7 @@
                     script_json_quote(std::to_string(viewId))+"}";
                 try {script_runtime->emit_event("camera.viewTargetFinished",payload);}
                 catch(std::exception const& error) {
-                    std::fprintf(stderr,"[WARN] [camera.viewTargetFinished] %s\\n",error.what());
+                    northstarcpp::diagnostics::console::logf("[WARN] [camera.viewTargetFinished] %s\\n",error.what());
                 }
             }
         }
@@ -278,7 +339,7 @@
                     {0.f,1.f,0.f}};
                 script_voice_audio->set_listener(listener);
             } catch(std::exception const& error) {
-                std::fprintf(stderr,"[WARN] [engine.audio] listener: %s\n",
+                northstarcpp::diagnostics::console::logf("[WARN] [engine.audio] listener: %s\n",
                     error.what());
             }
         }
@@ -290,40 +351,58 @@
         if(script_runtime && !script_suspended && cues!="[]") {
             try {script_runtime->emit_event("camera.cues",cues);}
             catch(std::exception const& error) {
-                std::fprintf(stderr,"[WARN] [camera.cues] %s\n",error.what());
+                northstarcpp::diagnostics::console::logf("[WARN] [camera.cues] %s\n",error.what());
                 script_suspended=true;
             }
         }
     }
 
     void update_cinematic_postfx() {
-        if(!graphics || !fps_camera || cinematic_postfx_unavailable_)return;
+        if(!graphics || cinematic_postfx_unavailable_)return;
+        const bool cinematic=fps_camera && fps_camera->cutscene_lens_active();
+        const float water=float(std::clamp(
+            sky_environment_feedback_.state().underwater,0.,1.));
         try {
-            if(fps_camera->cutscene_lens_active()) {
-                if(!graphics->supports_postfx()) {
-                    cinematic_postfx_unavailable_=true;
-                    std::fprintf(stderr,
-                        "[WARN] [camera.lens] Render provider has no Filmic PostFX ABI\n");
-                    return;
+            if(!cinematic && water<0.001f) {
+                if(cinematic_postfx_original_) {
+                    graphics->set_postfx_settings(*cinematic_postfx_original_);
+                    cinematic_postfx_original_.reset();
+                    cinematic_postfx_applied_ev_=1000.f;
+                    cinematic_postfx_applied_underwater_=-1.f;
                 }
-                if(!cinematic_postfx_original_)
-                    cinematic_postfx_original_=graphics->postfx_settings();
-                if(!cinematic_postfx_original_)return;
-                float const exposure=std::clamp(
-                    cinematic_postfx_original_->exposure_ev+
-                    fps_camera->cutscene_exposure_ev(),-5.f,5.f);
-                if(std::abs(exposure-cinematic_postfx_applied_ev_)<0.001f)return;
-                auto settings=*cinematic_postfx_original_;
-                settings.exposure_ev=exposure;
-                graphics->set_postfx_settings(settings);
-                cinematic_postfx_applied_ev_=exposure;
-            } else if(cinematic_postfx_original_) {
-                graphics->set_postfx_settings(*cinematic_postfx_original_);
-                cinematic_postfx_original_.reset();
-                cinematic_postfx_applied_ev_=1000.f;
+                return;
             }
+            if(!graphics->supports_postfx()) {
+                cinematic_postfx_unavailable_=true;
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.environment] Provider has no Filmic PostFX ABI\n");
+                return;
+            }
+            if(!cinematic_postfx_original_)
+                cinematic_postfx_original_=graphics->postfx_settings();
+            if(!cinematic_postfx_original_)return;
+            auto settings=*cinematic_postfx_original_;
+            settings.exposure_ev=std::clamp(settings.exposure_ev+
+                (cinematic?fps_camera->cutscene_exposure_ev():0.f)-
+                0.6f*water,-5.f,5.f);
+            // The sky volume controls atmospheric fog; no global water clock.
+            settings.saturation=std::clamp(
+                settings.saturation*(1.f-0.50f*water),0.f,2.f);
+            settings.contrast=std::clamp(
+                settings.contrast*(1.f-0.08f*water),0.f,2.f);
+            settings.vignette=std::clamp(
+                settings.vignette+0.15f*water,0.f,1.f);
+            settings.chromatic_pixels=std::clamp(
+                settings.chromatic_pixels+0.40f*water,0.f,5.f);
+            if(std::abs(settings.exposure_ev-cinematic_postfx_applied_ev_)<0.001f &&
+               std::abs(water-cinematic_postfx_applied_underwater_)<0.005f)
+                return;
+            graphics->set_postfx_settings(settings);
+            cinematic_postfx_applied_ev_=settings.exposure_ev;
+            cinematic_postfx_applied_underwater_=water;
         }catch(std::exception const& error) {
-            std::fprintf(stderr,"[WARN] [camera.lens] %s\n",error.what());
+            northstarcpp::diagnostics::console::logf("[WARN] [engine.environment] PostFX: %s\n",
+                         error.what());
             cinematic_postfx_unavailable_=true;
             cinematic_postfx_original_.reset();
         }
@@ -400,7 +479,7 @@
             initialize_project_scripts();
             frame_clock.start();
             restore_gameplay_input_focus();
-            std::fprintf(stderr,"[INFO] [engine.session] scene loaded: %s\n",
+            northstarcpp::diagnostics::console::logf("[INFO] [engine.session] scene loaded: %s\n",
                 file_path.u8string().c_str());
         } catch(...) {
             auto failure=std::current_exception();
@@ -425,7 +504,7 @@
                 initialize_project_scripts();
                 frame_clock.start();
             } catch(std::exception const& rollback_error) {
-                std::fprintf(stderr,"[ERROR] [engine.session] rollback: %s\n",
+                northstarcpp::diagnostics::console::logf("[ERROR] [engine.session] rollback: %s\n",
                     rollback_error.what());
             }
             std::rethrow_exception(failure);
@@ -467,6 +546,7 @@
         bool const active=game_has_foreground();
         if (editor || (!fps && !scripted_first_person) || fps_captured ||
             fps_menu_visible || script_paused || runtime_state_.pie_paused || runtime_state_.pie_ejected ||
+            (graphics && graphics->ui_captures_gameplay_input()) ||
             !window || !active) return;
         RECT client{};
         GetClientRect(window, &client);
@@ -496,6 +576,7 @@
     {
         if (editor || (!fps && !scripted_first_person) || !window ||
             fps_menu_visible || script_paused || runtime_state_.pie_paused || runtime_state_.pie_ejected ||
+            (graphics && graphics->ui_captures_gameplay_input()) ||
             !game_has_foreground()) return;
         if (GetFocus() != window) {
             SetFocus(window); // WM_SETFOCUS re-enables the native input provider.

@@ -7,6 +7,7 @@ DDS/PNG or an engine .ytd dictionary.
 """
 from __future__ import annotations
 from pathlib import Path
+from shared_asset_locations import ELLIE_SOURCE
 import argparse, collections, hashlib, json, sys
 from native_pak import NaughtyDogPak, PakError
 from native_mesh_preview import BASE
@@ -15,8 +16,8 @@ DXGI={28:"R8G8B8A8_UNORM",71:"BC1_UNORM",72:"BC1_SRGB",
       77:"BC3_UNORM",80:"BC4_UNORM",83:"BC5_UNORM",98:"BC7_UNORM"}
 def run():
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--source",type=Path,default=BASE/"source/actor97")
-    cli.add_argument("--dest",type=Path,default=BASE/"source/native_vram")
+    cli.add_argument("--source",type=Path,default=ELLIE_SOURCE/"actor97")
+    cli.add_argument("--dest",type=Path,default=ELLIE_SOURCE/"native_vram")
     cli.add_argument("--force",action="store_true")
     args=cli.parse_args()
     record={"schema":"northstar.source.pak.vram.v1","status":"original_GPU_blocks_not_YTD","sources":[]}

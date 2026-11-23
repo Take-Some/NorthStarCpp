@@ -1,5 +1,6 @@
 // Clipboard and search affordances for the NorthStar material node graph.
 #include "qt_material_graph_editor.hpp"
+#include <northstarcpp/material.hpp>
 #include <QApplication>
 #include <QClipboard>
 #include <QGraphicsRectItem>
@@ -74,8 +75,8 @@ void MaterialGraphEditor::copySelection() {
     QByteArray serialized=QJsonDocument(
         QJsonObject{{"schema",1},{"nodes",nodes}})
         .toJson(QJsonDocument::Compact);
-    if(serialized.size()>32768) {
-        setMessage("Copy rejected: 32 KiB clipboard limit.",true);
+    if(serialized.size()>qint64(northstarcpp::material_graph_limits::max_source_bytes)) {
+        setMessage("Copy rejected: graph clipboard byte budget.",true);
         return;
     }
     auto* mime=new QMimeData;
@@ -90,7 +91,7 @@ void MaterialGraphEditor::pasteSelection() {
         return;
     }
     QByteArray serialized=mime->data(clipboardType);
-    if(serialized.isEmpty()||serialized.size()>32768) {
+    if(serialized.isEmpty()||serialized.size()>qint64(northstarcpp::material_graph_limits::max_source_bytes)) {
         setMessage("Paste rejected: invalid clipboard size.",true);
         return;
     }
@@ -104,8 +105,8 @@ void MaterialGraphEditor::pasteSelection() {
     auto pasted=doc.object().value("nodes").toArray();
     auto next=withPositions();
     auto nodes=next.value("nodes").toArray();
-    if(pasted.isEmpty()||nodes.size()+pasted.size()>64) {
-        setMessage("Paste rejected: maximum 64 nodes.",true);
+    if(pasted.isEmpty()||nodes.size()+pasted.size()>int(northstarcpp::material_graph_limits::max_nodes)) {
+        setMessage("Paste rejected: graph node budget.",true);
         return;
     }
     QSet<QString> existing;
@@ -152,8 +153,8 @@ void MaterialGraphEditor::pasteSelection() {
         nodes.append(node);
     }
     next["nodes"]=nodes;
-    if(QJsonDocument(next).toJson(QJsonDocument::Compact).size()>32768) {
-        setMessage("Paste rejected: graph JSON exceeds 32 KiB.",true);
+    if(QJsonDocument(next).toJson(QJsonDocument::Compact).size()>qint64(northstarcpp::material_graph_limits::max_source_bytes)) {
+        setMessage("Paste rejected: graph JSON exceeds CPU byte budget.",true);
         return;
     }
     commit(next);

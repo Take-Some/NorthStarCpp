@@ -1,6 +1,13 @@
 // NorthStarCpp window_runtime_win32_viewport.inc -- included in class App; do not compile separately.
     LRESULT viewport_message(HWND handle,UINT msg,WPARAM wp,LPARAM lp)
     {
+        // Qt owns PIE shortcuts even when the GPU child has keyboard focus.
+        if(config.embed_parent && !editor && msg==WM_KEYDOWN &&
+           (wp==VK_ESCAPE || wp==VK_F7 || wp==VK_F8 ||
+            wp==VK_F9 || wp==VK_F6)) {
+            PostMessageW(window,msg,wp,lp);
+            return 0;
+        }
         // The GPU swapchain is a child HWND. It receives pointer messages,
         // whereas gameplay input uses the main HWND. Only explicit interactive
         // UI nodes intercept these messages, and never during FPS capture.
@@ -31,6 +38,12 @@
                 ui_mouse_down=false;
                 if(GetCapture()==handle)ReleaseCapture();
                 return 0;
+            } else if(msg==WM_MOUSEWHEEL || msg==WM_MOUSEHWHEEL) {
+                const float delta=static_cast<float>(
+                    GET_WHEEL_DELTA_WPARAM(wp));
+                const bool handled=msg==WM_MOUSEWHEEL?
+                    graphics->ui_wheel(0,delta):graphics->ui_wheel(delta,0);
+                if(handled)return 0;
             } else if(msg==WM_KEYDOWN && wp==VK_BACK) {
                 if(graphics->ui_key(8,true))return 0;
             } else if(msg==WM_CHAR) {
@@ -51,9 +64,11 @@
         // HWND. Keep both paths in the *same* engine.input provider instead
         // of losing WASD when the child has focus. UI focus wins: an editable
         // UI widget must never trigger movement or gameplay shortcuts.
-        if(!editor && input && (fps || scripted_first_person)) {
+        if(!editor && input && (fps || scripted_first_person ||
+           (graphics && graphics->ui_captures_gameplay_input()))) {
             if(msg==WM_SETFOCUS) {
-                if(game_has_foreground())
+                if(game_has_foreground() &&
+                   !(graphics && graphics->ui_captures_gameplay_input()))
                     input->feed_message(WM_SETFOCUS,0,0);
             } else if(msg==WM_KILLFOCUS) {
                 input->feed_message(WM_KILLFOCUS,0,0);
@@ -63,9 +78,10 @@
                     return DefWindowProcW(handle,msg,wp,lp);
                 // Key-down and key-up are both routed to the UI input
                 // service, so held keys cannot leak into the game.
-                if(graphics && graphics->ui_key(
+                if(graphics && (graphics->ui_key(
                         static_cast<std::uint32_t>(wp),
-                        msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN))
+                        msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) ||
+                        graphics->ui_captures_gameplay_input()))
                     return 0;
                 if(!script_paused && !fps_menu_visible &&
                    !runtime_state_.pie_paused && !runtime_state_.pie_ejected) {

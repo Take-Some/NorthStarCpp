@@ -1,0 +1,355 @@
+<?xml version='1.0' encoding='utf-8'?>
+<NorthStarEnvironmentLibrary version="1">
+  <Asset path="cloudhats/alt_vlight.ytd" sha256="0aca9e432f167446c2efb84a08c12ee0a0c7f2d1499084ee8eae03ea4aae2a49" bytes="1793156" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="skyhat_cirrocumulus01_alt2" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_cirrocumulus01_alt_n" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_alt_heavy.ytd" sha256="24da470585ab9ecc3af870b89db9315e98cc1531a055db61b8a4221c94a0c805" bytes="1566795" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="skyhat_raintop_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_raintop_n" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_alt_light.ytd" sha256="0c91977e9eb2b77b3091108c3d5853659b1144096ac308e1492ea39b9287e6d5" bytes="1700845" format="ytd">
+    <Texture name="cloudhat_altitude_medium" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_altitude_medium_n" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_alt_med.ytd" sha256="0c91977e9eb2b77b3091108c3d5853659b1144096ac308e1492ea39b9287e6d5" bytes="1700845" format="ytd">
+    <Texture name="cloudhat_altitude_medium" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_altitude_medium_n" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_altitude_heavy_b.embedded.ytd" sha256="4eb088f192c945f7a273ba93c14851a0c9feb7445511e3a329c3c91a1ceba938" bytes="1529520" format="ytd">
+    <Texture name="skyhat_rain02_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_rain02_n2" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_altostatus_a.embedded.ytd" sha256="bebad4de4f7ca2e5f48ffffb468c2762a932bfc49494cd8eb82086012144b0c2" bytes="853173" format="ytd">
+    <Texture name="cloudhat_altostartus_2" codec="102" width="1024" height="512" mips="8" colorspace="2" />
+    <Texture name="cloudhat_altostartus_2_nrm" codec="105" width="1024" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_altostatus_b.embedded.ytd" sha256="4eb088f192c945f7a273ba93c14851a0c9feb7445511e3a329c3c91a1ceba938" bytes="1529520" format="ytd">
+    <Texture name="skyhat_rain02_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_rain02_n2" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_cirro.ytd" sha256="76c78ff704546cd1b820f929e15ed1d8daec8aff34dc723ef2f4c7a8ed668673" bytes="1823434" format="ytd">
+    <Texture name="skyhat_cirrocumulus01_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_cirrocumulus01_nrm" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_cirrus.ytd" sha256="76bc5c3a6affd39d8e7cd5a442015cb3e11b0fc0a0977abbb40a5390649460be" bytes="1426061" format="ytd">
+    <Texture name="cloudhat_cirrus_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_cirrus_nrm" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_clear01.ytd" sha256="0732110ac90cf20451a5df0dd3fbf5fa3e75f2a3285cca08b5b64e43db474b44" bytes="1009574" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="new_skyhat_clear01_bot_ap" codec="102" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="new_skyhat_clear01_bot_nrm" codec="105" width="2048" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_cloudy.ytd" sha256="87ae9880db6ceca4112021f00bd857d7fc94534014315a0c0adda289d99aced1" bytes="1170821" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="trialap" codec="102" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="trialn" codec="105" width="2048" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_cloudy_base.embedded.ytd" sha256="dad626c5d14fe2c03b93e6d6092de1a8476f7ecc49e39c3fd8e9f7edb69e29e0" bytes="2712451" format="ytd">
+    <Texture name="cloudhat_cirrus_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_cirrus_nrm" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="layered_cloudhatcloudy_bot_ap" codec="102" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="layered_cloudhatcloudy_bot_n" codec="105" width="2048" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_contrails.ytd" sha256="d9420f3db6009a867111ba39e29c349adfececddf8f367a5162a837846f8eca2" bytes="116827" format="ytd">
+    <Texture name="contrails_ap3" codec="102" width="2048" height="128" mips="6" colorspace="2" />
+    <Texture name="contrails_nrm3" codec="102" width="2048" height="128" mips="6" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_horizon.ytd" sha256="0b766b757e1b16b7924e1fed2fe894552a34a34e010c032bdce2a9ba94ef879e" bytes="722057" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="stripeyclouds_ap" codec="102" width="1024" height="512" mips="8" colorspace="2" />
+    <Texture name="stripeyclouds_nrm" codec="105" width="1024" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_nimbus.ytd" sha256="de38f263a614e030710945ce22287b5c0f1d31560437137f3bb27363e19f1c2a" bytes="907239" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="final_nimbusclouds_ap" codec="102" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="final_nimbusclouds_n" codec="105" width="2048" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_puffs.ytd" sha256="e3eb7c7a3f385892b46898d02ba15626d8bc23c9d05d4ba5d008ee837ba59524" bytes="1520347" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="cloudhat_puffs_ap" codec="102" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="cloudhat_puffs_nrm" codec="105" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_rain.ytd" sha256="4eb088f192c945f7a273ba93c14851a0c9feb7445511e3a329c3c91a1ceba938" bytes="1529520" format="ytd">
+    <Texture name="skyhat_rain02_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_rain02_n2" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_shower.ytd" sha256="91a8b7298308a9799c2acc30fb77ebf8f76d63edd5c1ad146cb9aca81d92c4af" bytes="1615068" format="ytd">
+    <Texture name="skyhat_showers01_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_showers01_n" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_shower_a.embedded.ytd" sha256="05e4eba9ad2fff36d12cfd2171c022cf967ca61106a5395c227f8a3f9fadc9bb" bytes="61745" format="ytd">
+    <Texture name="cloudhat_detailtest1" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_shower_b.embedded.ytd" sha256="6091a6b83c3fe373285ae8abe333a0d5063a871eb23e56db5fd6660309755eb9" bytes="978028" format="ytd">
+    <Texture name="new_skyhat_clear01_bot_ap" codec="102" width="2048" height="512" mips="8" colorspace="2" />
+    <Texture name="new_skyhat_clear01_bot_nrm" codec="105" width="2048" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_snowy01.embedded.ytd" sha256="4c7297fcd5cd70d1fd61c468841c6460498f0f091fb6ec234d12d58b1752b529" bytes="3248309" format="ytd">
+    <Texture name="skyhat_stormy01_background_ap" codec="102" width="2048" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_stormy01_background_n" codec="105" width="2048" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_stormy01.ytd" sha256="4981316fd2ba6e80cbf0fd528e2f4f53c6b0732879bc1626372915049e9b9dbd" bytes="2334243" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="skyhat_rain02_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_rain02_n2" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="stormclouds_ap" codec="102" width="1024" height="512" mips="8" colorspace="2" />
+    <Texture name="stormclouds_nrm" codec="105" width="1024" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_stratocumulus.embedded.ytd" sha256="f6990a2caf58056fe41e55fecf6bae68d2bd0cff08a2f391485267c6a7cfdfb5" bytes="1760280" format="ytd">
+    <Texture name="cloudhat_startocumulus2_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="cloudhat_startocumulus2_nrm" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_stripey_a.embedded.ytd" sha256="51572889493297a7df9a53dc16244e3c9271d7652e3c06b3e1bb56cc8d72ed0c" bytes="401584" format="ytd">
+    <Texture name="stripey" codec="102" width="1024" height="256" mips="7" colorspace="2" />
+    <Texture name="stripey_n" codec="105" width="1024" height="256" mips="7" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_stripey_b.embedded.ytd" sha256="4eb088f192c945f7a273ba93c14851a0c9feb7445511e3a329c3c91a1ceba938" bytes="1529520" format="ytd">
+    <Texture name="skyhat_rain02_ap" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="skyhat_rain02_n2" codec="105" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_test.ytd" sha256="224c774ad365580fa5c20d60dbe7ca5f717adc5a637e3d880a2d9b6124d66f8c" bytes="578174" format="ytd">
+    <Texture name="cloudhat_marble02_ap" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="detail1_nrm" codec="102" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="testwritting" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="testwritting_nrm" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/cloudhat_wispy.ytd" sha256="b653a7d512ac9638324a6e32c182aa01eef453bed538a9eeee827afece0b61e7" bytes="651316" format="ytd">
+    <Texture name="wisps_ap" codec="102" width="1024" height="512" mips="8" colorspace="2" />
+    <Texture name="wisps_nrm" codec="105" width="1024" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="cloudhats/horizonring.embedded.ytd" sha256="cd200f76d2d4c9e0e5c71cbefc045d7b66453b30b9005d150fc38faa39c4e5f9" bytes="91272" format="ytd">
+    <Texture name="cloudring_ap" codec="102" width="512" height="128" mips="6" colorspace="2" />
+    <Texture name="cloudring_ap_nrm" codec="105" width="512" height="128" mips="6" colorspace="2" />
+  </Asset>
+  <Asset path="water/caustic.dds" sha256="ff764cc6087543e753b30ce525c85386d553b7a73a1b11a65da1c9b366bcd1df" bytes="2856" format="dds" />
+  <Asset path="water/effects.ytd" sha256="ad2ae791241ec953f9bab2397c539192056ad86148b918f14ff27d9d8eec01e9" bytes="10246426" format="ytd">
+    <Texture name="_explosion_clown_fireball_rgba" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="_explosion_fireball" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="_explosion_fireball_rgba" codec="104" width="1024" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_afterburner_rings_rgb" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_blood_spray" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_blood_spurt" codec="104" width="1024" height="512" mips="11" colorspace="2" />
+    <Texture name="ptfx_blood_squibs" codec="104" width="512" height="256" mips="1" colorspace="2" />
+    <Texture name="ptfx_bubbles" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_bubbles_sheet" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_bubbles_trail_anim" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_bullet_tacer_heat" codec="102" width="256" height="1024" mips="7" colorspace="2" />
+    <Texture name="ptfx_bullet_tracer" codec="104" width="128" height="256" mips="6" colorspace="2" />
+    <Texture name="ptfx_bullet_tracer_rg" codec="104" width="128" height="256" mips="6" colorspace="2" />
+    <Texture name="ptfx_bush_twigs" codec="104" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_cig_smoke_sheet" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_embers_rgb" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_fine_debris_sheet" codec="104" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_fire_tail" codec="102" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_fire_v2" codec="102" width="1024" height="2048" mips="9" colorspace="2" />
+    <Texture name="ptfx_fire_v3" codec="102" width="2048" height="2048" mips="10" colorspace="2" />
+    <Texture name="ptfx_firework_flare" codec="102" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_fishes" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_flare" codec="104" width="512" height="1024" mips="8" colorspace="2" />
+    <Texture name="ptfx_flat_glow_rgb" codec="102" width="512" height="256" mips="6" colorspace="2" />
+    <Texture name="ptfx_flipbook_fire1_rgb" codec="102" width="2048" height="2048" mips="10" colorspace="2" />
+    <Texture name="ptfx_flipbook_fire_rgb" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="ptfx_flower_petals" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_glass_dots_sheet" codec="104" width="128" height="128" mips="4" colorspace="2" />
+    <Texture name="ptfx_gloop" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_gloop_n" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_glow" codec="104" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_glow_flat_rgb" codec="102" width="512" height="256" mips="6" colorspace="2" />
+    <Texture name="ptfx_glow_impact_rgb" codec="102" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_glow_rgb" codec="102" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_grass_blades" codec="104" width="128" height="128" mips="4" colorspace="2" />
+    <Texture name="ptfx_grey_square" codec="104" width="32" height="32" mips="3" colorspace="2" />
+    <Texture name="ptfx_heathaze_n" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_insects_rgb" codec="104" width="1024" height="1024" mips="11" colorspace="2" />
+    <Texture name="ptfx_lens_mud_splatter" codec="102" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_lens_snow_drop" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop_blurry" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop_blurry_n" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop_n" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_running_n" codec="102" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="ptfx_liquid_pour" codec="104" width="32" height="128" mips="4" colorspace="2" />
+    <Texture name="ptfx_model_afterburner" codec="104" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_model_banknote" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_coins_leaves" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_feather" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_glass_shard1" codec="104" width="128" height="128" mips="4" colorspace="2" />
+    <Texture name="ptfx_model_metal_panel" codec="102" width="128" height="64" mips="3" colorspace="2" />
+    <Texture name="ptfx_model_multi_objects_01" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_multi_objects_02" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_multi_objects_04" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_multi_objects_05" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_paper_torn" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_pine_cone" codec="102" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_model_pistol_shell" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_shell_ends" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_shotgun_shell" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_model_snow" codec="102" width="128" height="128" mips="4" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_002_debris" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_003_debris" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_004_debris" codec="104" width="128" height="128" mips="1" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_004_debris_s" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_006_mist" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_muz_distortion_n" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_muzzle_01" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_muzzle_02" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_muzzle_core_02" codec="104" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="ptfx_muzzle_core_rgb" codec="102" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_noodles" codec="104" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="ptfx_palm_fronds" codec="104" width="64" height="64" mips="5" colorspace="2" />
+    <Texture name="ptfx_ribbon_candle_flame" codec="104" width="256" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_ribbon_fire" codec="104" width="512" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_ribbon_gen_test" codec="104" width="512" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_ribbon_smoke" codec="104" width="512" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_ribbon_solid_liquid" codec="104" width="256" height="64" mips="5" colorspace="2" />
+    <Texture name="ptfx_ribbon_solid_pour" codec="104" width="512" height="64" mips="5" colorspace="2" />
+    <Texture name="ptfx_ribbon_water_pour" codec="104" width="512" height="64" mips="5" colorspace="2" />
+    <Texture name="ptfx_rubble" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_smoke_billow_anim_rgba" codec="104" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="ptfx_smoke_loop" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_smoke_new_plumes" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_smoke_sheet_6" codec="104" width="2048" height="2048" mips="1" colorspace="2" />
+    <Texture name="ptfx_smoke_spikes" codec="104" width="128" height="256" mips="6" colorspace="2" />
+    <Texture name="ptfx_smoke_static_rgba" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_smoke_thin_anim" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_smoke_wispy_anim" codec="104" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="ptfx_snow_flake" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_sparks" codec="104" width="128" height="128" mips="4" colorspace="2" />
+    <Texture name="ptfx_sparks_arcing_anim" codec="104" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_star_rgb" codec="102" width="32" height="32" mips="4" colorspace="2" />
+    <Texture name="ptfx_starbursts_rgb" codec="102" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_steam_anim" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_water_dripping_rgb" codec="104" width="64" height="256" mips="5" colorspace="2" />
+    <Texture name="ptfx_water_jets" codec="104" width="256" height="512" mips="7" colorspace="2" />
+    <Texture name="ptfx_water_spike" codec="104" width="128" height="128" mips="6" colorspace="2" />
+    <Texture name="ptfx_water_splash_kick" codec="104" width="512" height="1024" mips="8" colorspace="2" />
+    <Texture name="ptfx_water_splashes_sheet" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_water_splashes_sheet_b" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_water_splashes_sheet_c" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_water_wake_blur" codec="104" width="128" height="256" mips="6" colorspace="2" />
+    <Texture name="ptfx_white_wash_uni" codec="104" width="512" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="water/foam.dds" sha256="ad6b7ee16e3207722881fed1f56f141d1f3d2c535cacc4b8c5a597380efa06d6" bytes="699192" format="dds" />
+  <Asset path="water/fog.dds" sha256="ff81160687c30f498560704e33e715fce15767e1fb0acfd16d89ee674e58b9c5" bytes="65664" format="dds" />
+  <Asset path="water/noise.dds" sha256="1fa385e90ed0dce1dc9579160afe854df2d3fba82ebb99e39a4a70b6f050c020" bytes="21968" format="dds" />
+  <Asset path="water/normal_a.dds" sha256="b6c9d3f515df6a12e94c8d70e38e32324fad3f402a125979bb429ae06ec3ad4c" bytes="16512" format="dds" />
+  <Asset path="water/normal_b.dds" sha256="46a438e232f71c9d6d341abfdff0bcd140871ecc11de0a25d411bc90e35b7718" bytes="4224" format="dds" />
+  <Asset path="water/ocean_forcing.dds" sha256="864ca2929d00cdbbcc9e9ba778ad581b7eecf28dd3cb2698728d6260bfc42ea2" bytes="16512" format="dds" />
+  <Asset path="water/shore_forcing.dds" sha256="46a985150dbad2102d521bc9bcb24902474130b5f25a930dbc63f1ef195c8223" bytes="16512" format="dds" />
+  <Asset path="weather/fxweather.ytd" sha256="24d7e6eee92a3d06a169e8775bbc48046c3d1a64adfe684f46119c3cc46c675a" bytes="277553" format="ytd">
+    <Texture name="distortion_rain_n" codec="101" width="64" height="256" mips="5" colorspace="1" />
+    <Texture name="fire_fly_anim" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="mist" codec="2" width="512" height="256" mips="3" colorspace="2" />
+    <Texture name="plankton" codec="104" width="256" height="128" mips="6" colorspace="2" />
+    <Texture name="rain" codec="104" width="128" height="512" mips="10" colorspace="2" />
+    <Texture name="rain_anim" codec="2" width="640" height="640" mips="1" colorspace="2" />
+    <Texture name="rain_anim_distortion" codec="101" width="512" height="512" mips="10" colorspace="1" />
+    <Texture name="snow" codec="2" width="128" height="128" mips="3" colorspace="2" />
+  </Asset>
+  <Asset path="weather/weather_ptfx.ytd" sha256="894d5e88ea6905117bf0a597f1e0e88c939ad82aa97e410deb912dd883dcdafa" bytes="1296469" format="ytd">
+    <Texture name="ptfx_gloop" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_snow_drop" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop_blurry" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_lens_water_drop_blurry_n" codec="101" width="256" height="256" mips="7" colorspace="1" />
+    <Texture name="ptfx_lens_water_drop_n" codec="101" width="256" height="256" mips="7" colorspace="1" />
+    <Texture name="ptfx_lens_water_running_n" codec="101" width="1024" height="1024" mips="9" colorspace="1" />
+    <Texture name="ptfx_multi_sheet_002_debris" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_003_debris" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_multi_sheet_004_debris" codec="104" width="128" height="128" mips="1" colorspace="2" />
+    <Texture name="ptfx_ribbon_solid_pour" codec="104" width="512" height="64" mips="5" colorspace="2" />
+    <Texture name="ptfx_smoke_new_plumes" codec="104" width="256" height="256" mips="7" colorspace="2" />
+    <Texture name="ptfx_smoke_thin_anim" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_smoke_wispy_anim" codec="104" width="1024" height="1024" mips="9" colorspace="2" />
+    <Texture name="ptfx_water_dripping_rgb" codec="104" width="64" height="256" mips="5" colorspace="2" />
+    <Texture name="ptfx_water_jets" codec="104" width="256" height="512" mips="7" colorspace="2" />
+    <Texture name="ptfx_water_splashes_sheet" codec="104" width="512" height="512" mips="8" colorspace="2" />
+    <Texture name="ptfx_water_splashes_sheet_b" codec="104" width="512" height="512" mips="8" colorspace="2" />
+  </Asset>
+  <Asset path="weather/weather_surface.ytd" sha256="dcf749f5de2e69d65195d8ebc4db4310fc7bee67cac618c0e2a8acff909139ec" bytes="511453" format="ytd">
+    <Texture name="lightning" codec="102" width="64" height="4" mips="1" colorspace="2" />
+    <Texture name="puddle_layout" codec="101" width="1024" height="1024" mips="11" colorspace="1" />
+    <Texture name="puddlenormal_0000" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0001" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0002" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0003" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0004" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0005" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0006" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0007" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0008" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0009" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0010" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0011" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0012" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0013" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0014" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0015" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0016" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0017" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0018" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0019" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0020" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0021" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0022" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0023" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0024" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0025" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0026" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0027" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0028" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0029" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0030" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0031" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0032" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0033" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0034" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0035" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0036" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0037" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0038" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0039" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0040" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0041" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0042" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0043" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0044" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0045" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0046" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0047" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0048" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0049" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0050" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0051" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0052" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0053" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0054" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0055" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0056" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0057" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0058" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0059" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0060" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0061" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0062" codec="103" width="32" height="32" mips="6" colorspace="1" />
+    <Texture name="puddlenormal_0063" codec="103" width="32" height="32" mips="6" colorspace="1" />
+  </Asset>
+</NorthStarEnvironmentLibrary>

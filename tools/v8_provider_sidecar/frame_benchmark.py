@@ -19,7 +19,7 @@ ROOT=Path(__file__).resolve().parents[2]
 WORK=ROOT/"out/v8-official-windows/15.8.62"
 PLAYER=ROOT/("out/qa-fps-dist-20261114/"
              "NorthStarCpp-0.4.0-windows-x64-Release-QA/bin/northstarcpp_player.exe")
-SOURCE=ROOT/"Projects/NorthStarFirstPersonPlatform"
+SOURCE=ROOT.parent/"Projects/NorthStarFirstPersonPlatform"
 sys.path.insert(0,str(ROOT))
 from tools.v8_provider.player_e2e import read_marker
 

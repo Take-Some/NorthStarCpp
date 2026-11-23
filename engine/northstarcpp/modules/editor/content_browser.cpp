@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Kayla's Systems - Kayla Verner.
 #include "content_browser.hpp"
 #include <northstarcpp/assets.hpp>
+#include "editor_vfs_session_manager.hpp"
 
 #include <shellapi.h>
 #include <algorithm>
@@ -261,8 +262,6 @@ void EditorContentBrowser::queue_thumbnails() {
     preview_wake_.notify_one();
 }
 void EditorContentBrowser::thumbnail_worker() {
-    std::unique_ptr<AssetManager> assets;
-    fs::path mounted_root;
     while(true) {
         ThumbnailJob job;
         {
@@ -281,11 +280,8 @@ void EditorContentBrowser::thumbnail_worker() {
             auto const file=job.root/job.relative;
             if(!fs::is_regular_file(file,ec) ||
                 fs::file_size(file,ec)>128u*1024u*1024u)continue;
-            if(!assets || mounted_root!=job.root) {
-                assets=std::make_unique<AssetManager>();
-                assets->mount_content_assets(job.root);
-                mounted_root=job.root;
-            }
+            auto assets=editor::EditorVfsSessionManager::instance()
+                .acquire_content(job.root);
             auto const key=job.relative.generic_u8string();
             auto const ext=lower(job.relative.extension().wstring());
             if(ext==L".ytd") {

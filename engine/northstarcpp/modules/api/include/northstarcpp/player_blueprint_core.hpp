@@ -11,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,7 +43,9 @@ inline void assign(Scene& scene,std::uint64_t id,char const* type,
     for(auto const& object:scene.objects)
         found|=object.node.id==id;
     if(!found)throw std::invalid_argument("Player component owner missing");
-    SceneComponentBlob next{id,type,version,std::move(payload)};
+    const auto component_version=std::string_view(type)==player_character::motor_type
+        ? player_character::motor_version_current : version;
+    SceneComponentBlob next{id,type,component_version,std::move(payload)};
     for(auto& component:scene.components)
         if(component.entity_id==id&&component.type==type) {
             component=std::move(next);
@@ -53,7 +56,10 @@ inline void assign(Scene& scene,std::uint64_t id,char const* type,
 inline SceneComponentBlob const* find(Scene const& scene,std::uint64_t id,
                                       char const* type) {
     for(auto const& c:scene.components)
-        if(c.entity_id==id&&c.type==type&&c.version==version)return &c;
+        if(c.entity_id==id && c.type==type &&
+           (c.version==version ||
+            (std::string_view(type)==player_character::motor_type &&
+             c.version==player_character::motor_version_current)))return &c;
     return nullptr;
 }
 }

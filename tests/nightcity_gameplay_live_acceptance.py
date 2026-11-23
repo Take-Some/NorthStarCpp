@@ -65,7 +65,7 @@ def run(player:Path)->bool:
     with tempfile.TemporaryDirectory(prefix="northstar-nightcity-e2e-") as folder:
         base=Path(folder)
         project=base/"project"
-        shutil.copytree(ROOT/"Projects/KaylaNightCity",project,
+        shutil.copytree(ROOT.parent/"Projects/KaylaNightCity",project,
                         copy_function=os.link,
                         ignore=shutil.ignore_patterns(
                             "migration","docs","tests","tools",
@@ -105,7 +105,8 @@ def run(player:Path)->bool:
             marker={"marker_error":str(error),"samples":[],"clips":[]}
         marker["exit_code"]=exit_code
         marker["startup_mt28"]=(
-            "[KaylaNightCity] MT28 ready: 8 wheels" in stderr)
+            "[KaylaNightCity] Physical vehicle ready Mahir MT28 - Native Vehicle: 8 original wheel meshes" in stderr
+            or "[KaylaNightCity] MT28 ready: 8 wheels" in stderr)
         marker["stod_error"]="Error: stod" in stderr
         marker["ai_error"]=[
             line for line in stderr.splitlines()

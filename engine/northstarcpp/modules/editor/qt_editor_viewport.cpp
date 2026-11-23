@@ -1,6 +1,9 @@
 #include "qt_editor_viewport.hpp"
+#include "../viewport/viewport_preview_settings.hpp"
+#include "../shared/console_diagnostics.hpp"
 #include "../viewport/editor_grid.hpp"
 #include <northstarcpp/sky_project_config.hpp>
+#include <northstarcpp/terrain_authoring.hpp>
 #include "editor_tools.hpp"
 #include "editor_visual_prefab.hpp"
 #include "qt_material_authoring.hpp"
@@ -17,7 +20,6 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QTabletEvent>
-#include <northstarcpp/terrain_authoring.hpp>
 #include <QKeyEvent>
 #include <QFocusEvent>
 #include <QTimer>
@@ -25,6 +27,9 @@
 #include <QCoreApplication>
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QThread>
+#include <QDebug>
+#include <cstdlib>
 #include <QPaintEngine>
 #include <QPolygonF>
 #include <QLineF>
@@ -40,12 +45,38 @@
 #include <utility>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 #include <stdexcept>
 #ifdef _WIN32
 #include "../viewport/viewport.hpp"
 #endif
 namespace northstarcpp::editor {
 namespace {
+std::array<Vector3,8> actorProxyCorners(SceneObject const& actor,bool hasTransform) {
+    float const size=std::max(.001f,actor.size);
+    auto const xAxis=hasTransform?editor_tools::gizmo_axis(actor,
+        editor_tools::GizmoAxis::x,true):Vector3{1.f,0.f,0.f};
+    auto const yAxis=hasTransform?editor_tools::gizmo_axis(actor,
+        editor_tools::GizmoAxis::y,true):Vector3{0.f,1.f,0.f};
+    auto const zAxis=hasTransform?editor_tools::gizmo_axis(actor,
+        editor_tools::GizmoAxis::z,true):Vector3{0.f,0.f,1.f};
+    float const sx=hasTransform?size*actor.node.scale.x:size;
+    float const sy=hasTransform?size*actor.node.scale.y:size;
+    float const sz=hasTransform?size*actor.node.scale.z:size;
+    Vector3 const center{actor.position.x,actor.position.y+sy*.5f,actor.position.z};
+    std::array<Vector3,8> corners;
+    for(int k=0;k<8;++k) {
+        float const x=((k&1)?.5f:-.5f)*sx;
+        float const y=((k&4)?.5f:-.5f)*sy;
+        float const z=((k&2)?.5f:-.5f)*sz;
+        corners[k]={
+            center.x+xAxis.x*x+yAxis.x*y+zAxis.x*z,
+            center.y+xAxis.y*x+yAxis.y*y+zAxis.y*z,
+            center.z+xAxis.z*x+yAxis.z*y+zAxis.z*z};
+    }
+    return corners;
+}
+
 // Qt's key() uses the active keyboard layout. Windows native scan codes
 // keep WASD/QE bound to the physical keys (also with Cyrillic layouts).
 // Synthetic Qt tests and other platforms use their logical Qt keys.
@@ -72,6 +103,18 @@ int flyNavigationKey(QKeyEvent const* event) {
 bool flyModifiersAllowed(Qt::KeyboardModifiers modifiers) {
     return !modifiers.testFlag(Qt::AltModifier) &&
            !modifiers.testFlag(Qt::MetaModifier);
+}
+northstarcpp::ViewportPreviewSettings makePreviewSettings(
+    std::array<bool,7> const& flags) {
+    northstarcpp::ViewportPreviewSettings result{};
+    result.skylight=flags[0];
+    result.directional_light=flags[1];
+    result.shadows=flags[2];
+    result.fog=flags[3];
+    result.post_process=flags[4];
+    result.exposure=flags[5];
+    result.reflections=flags[6];
+    return result;
 }
 }
 #ifdef _WIN32
@@ -207,13 +250,48 @@ QtEditorViewport::QtEditorViewport(QWidget* parent):QWidget(parent) {
 bool QtEditorViewport::gpuActive() const noexcept {
     return draw_mode_==DrawMode::EngineGpu && gpu_ && gpu_surface_;
 }
+bool QtEditorViewport::beginRenderedFrameCapture() {
+#ifdef _WIN32
+    if(!gpuActive()||!gpu_->renderer||
+       !gpu_->renderer->request_scene_frame_capture())return false;
+    // Submit exactly one frame. Completion is polled later without sleeping.
+    return renderGpuNow();
+#else
+    return false;
+#endif
+}
+QImage QtEditorViewport::pollRenderedFrameCapture() {
+#ifdef _WIN32
+    if(!gpuActive()||!gpu_->renderer)return {};
+    auto frame=gpu_->renderer->read_scene_frame_capture();
+    if(!frame||frame->rgba.empty())return {};
+    QImage borrowed(frame->rgba.data(),int(frame->width),int(frame->height),
+                    int(frame->width*4u),QImage::Format_RGBA8888);
+    // Capture API owns the source vector: copy before it is released.
+    return borrowed.copy();
+#else
+    return {};
+#endif
+}
 QPixmap QtEditorViewport::captureRenderedFrame() {
 #ifdef _WIN32
     if(!gpuActive() || !gpu_->renderer ||
        !gpu_->renderer->request_scene_frame_capture())
         return {};
     if(!renderGpuNow())return {};
-    auto frame=gpu_->renderer->read_scene_frame_capture();
+    // D3D12 capture is synchronous; Vulkan copies swapchain pixels into
+    // a staging buffer and signals a GPU fence later. The capture ABI is
+    // nonblocking: an immediate read is expected to report "not ready".
+    // Explicit screenshot requests may wait briefly; normal render frames
+    // must never use this blocking path.
+    QElapsedTimer readbackClock;
+    readbackClock.start();
+    std::optional<northstarcpp::Viewport::CapturedFrame> frame;
+    do {
+        frame=gpu_->renderer->read_scene_frame_capture();
+        if(frame && !frame->rgba.empty())break;
+        QThread::msleep(2);
+    }while(readbackClock.elapsed()<1500);
     if(!frame || frame->rgba.empty())return {};
     QImage pixels(frame->rgba.data(),int(frame->width),int(frame->height),
                   int(frame->width*4u),QImage::Format_RGBA8888);
@@ -228,6 +306,20 @@ bool QtEditorViewport::renderGpuNow() {
     gpu_dirty_=true;
     drawGpu();
     return gpuActive() && !gpu_dirty_;
+}
+std::optional<NorthStarRenderTimingStats>
+QtEditorViewport::gpuFrameTiming() const {
+#ifdef _WIN32
+    if(gpuActive())return gpu_->renderer->gpu_frame_timing();
+#endif
+    return std::nullopt;
+}
+std::optional<NorthStarMaterialTimingReport>
+QtEditorViewport::gpuMaterialTiming() const {
+#ifdef _WIN32
+    if(gpuActive())return gpu_->renderer->gpu_material_timing();
+#endif
+    return std::nullopt;
 }
 QString QtEditorViewport::gpuAssetSummary() const {
 #ifdef _WIN32
@@ -282,6 +374,22 @@ void QtEditorViewport::reloadSceneSky() {
 #endif
     gpu_dirty_=true;
 }
+bool QtEditorViewport::previewSceneSkyTime(double hour) {
+#ifdef _WIN32
+    if(!gpuActive() || !gpu_->renderer)return false;
+    try {
+        gpu_->renderer->preview_sky_time(hour);
+        gpu_dirty_=true;
+        update();
+        return true;
+    } catch(std::exception const& error) {
+        emit gpuUnavailable(QString::fromUtf8(error.what()));
+    }
+#else
+    (void)hour;
+#endif
+    return false;
+}
 std::size_t QtEditorViewport::queueCompiledShader(
     QString const& path,QByteArray const& spirv) {
 #ifdef _WIN32
@@ -309,16 +417,22 @@ void QtEditorViewport::ensureGpu() {
     if(!gpu_) {
         host_frame_profile_.clear();
         auto renderer=std::make_unique<GpuState>(gpu_surface_->winId());
-        renderer->renderer->set_preview_static_cache(asset_preview_mode_);
+        // Immutable static material vertices can be reused across camera-only
+        // authoring frames. Viewport::draw validates mesh identity, material,
+        // transform and skinning before every hit (80 MiB bounded cache).
+        renderer->renderer->set_preview_static_cache(true);
         if(!asset_root_.empty()) {
             renderer->renderer->set_asset_sources(asset_root_);
             renderer->renderer->configure_project_sky(
                 project_sky::scene_reference(asset_root_,sky_scene_));
         }
+        renderer->renderer->set_preview_settings(
+            makePreviewSettings(lighting_preview_));
         gpu_=std::move(renderer);
     }
     gpu_surface_->show();
     gpu_surface_->raise();
+    if(overlay_toolbar_)overlay_toolbar_->raise();
     gpu_dirty_=true;
     if(!gpu_timer_->isActive())gpu_timer_->start();
 #else
@@ -357,22 +471,23 @@ void QtEditorViewport::drawGpu() {
         QElapsedTimer cpuDrawTimer;
         cpuDrawTimer.start();
         auto const& renderScene=visual_preview_scene_?*visual_preview_scene_:*scene_;
-        gpu_->renderer->set_preview_static_cache(asset_preview_mode_);
+        // Camera navigation must not transform every static YDR/YDD vertex
+        // again. Dynamic/skinned attachments still bypass this cache.
+        gpu_->renderer->set_preview_static_cache(true);
         Scene composed;
         Scene const* surface=&renderScene;
-        if(landscape_placement_ || (terrain_stamp_ &&
-           (terrain_brush_cursor_ || terrain_region_outline_))) {
+        if(landscape_placement_ || (terrain_brush_cursor_ && terrain_stamp_)) {
             composed=renderScene;
             appendLandscapePreview(composed);
             appendTerrainBrushOutline(composed);
             surface=&composed;
         }
-        gpu_->renderer->draw(*surface,selected_,false,nullptr,nullptr,false,
+        gpu_->renderer->draw(*surface,show_selection_outline_?selected_:-1,
+                             false,nullptr,nullptr,false,
                              &pose,nullptr,false,false,
-                             asset_preview_mode_?nullptr:&gizmo,nullptr,
+                             (asset_preview_mode_||!show_gizmos_)?nullptr:&gizmo,nullptr,
                              terrain_preview_chunks_.empty()?nullptr:&terrain_preview_chunks_,
-                             terrain_preview_material_,terrain_preview_edits_?
-                                 terrain_preview_edits_->materials():std::array<std::string,4>{});
+                             terrain_preview_material_);
         host_frame_profile_.sample(double(cpuDrawTimer.nsecsElapsed())/1.0e6);
         gpu_dirty_=false;
         gpu_error_.clear();
@@ -409,9 +524,6 @@ bool QtEditorViewport::eventFilter(QObject* object,QEvent* event) {
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonRelease:
         case QEvent::MouseMove:
-        case QEvent::TabletPress:
-        case QEvent::TabletMove:
-        case QEvent::TabletRelease:
         case QEvent::Wheel:
         case QEvent::DragEnter:
         case QEvent::DragMove:
@@ -432,11 +544,25 @@ void QtEditorViewport::resizeEvent(QResizeEvent* event) {
     pending_gpu_pick_.reset();
     QWidget::resizeEvent(event);
     if(gpu_surface_)gpu_surface_->setGeometry(rect());
+    if(overlay_toolbar_) {
+        overlay_toolbar_->setGeometry(0,0,width(),overlay_toolbar_->height());
+        overlay_toolbar_->raise();
+    }
     gpu_dirty_=true;
 }
 void QtEditorViewport::setScene(Scene const* scene) {
     pending_gpu_pick_.reset();
     scene_=scene;
+    proxy_character_ids_.clear();
+    if(scene_) {
+        proxy_character_ids_.reserve(scene_->components.size()/8u+1u);
+        for(auto const& component:scene_->components)
+            if(component.type==player_character::pawn_type && component.entity_id)
+                proxy_character_ids_.insert(component.entity_id);
+        // Reuse storage; never allocate one DrawItem per actor every frame.
+        proxy_visible_.reserve(std::min<std::size_t>(
+            scene_->objects.size(),8192u));
+    }
     refreshVisualPrefabPreview();
     gpu_dirty_=true;
     update();
@@ -460,7 +586,7 @@ void QtEditorViewport::refreshVisualPrefabPreview() {
                 .arg(QString::fromStdString(ref),
                      QString::fromUtf8(error.what()));
             // A missing visual prefab must not crash the GPU editor.
-            std::fprintf(stderr,"[WARN] [editor.prefab] %s: %s\n",
+            northstarcpp::diagnostics::console::logf("[WARN] [editor.prefab] %s: %s\n",
                 ref.c_str(),error.what());
         }
     }
@@ -508,12 +634,14 @@ void QtEditorViewport::setOrbitAngles(float yaw,float pitch) {
     camera_.pose.pitch=std::clamp(pitch,-1.45f,1.45f);
     if(orbit_mode_)updateOrbitCamera();
 }
-void QtEditorViewport::setSelected(int index) {
+void QtEditorViewport::setSelected(int index,
+                                  std::unordered_set<std::uint64_t> const& actors) {
     pending_gpu_pick_.reset();
+    if(selected_actor_ids_!=actors)selected_actor_ids_=actors;
     selected_=index;hovered_axis_=-1;gpu_dirty_=true;update();
 }
 GizmoScreenGeometry QtEditorViewport::gizmoGeometry() const {
-    if(!scene_ || selected_<0 ||
+    if(!show_gizmos_ || !scene_ || selected_<0 ||
        std::size_t(selected_)>=scene_->objects.size())
         return {};
     return makeGizmoGeometry(camera_,scene_->objects[std::size_t(selected_)],
@@ -533,7 +661,7 @@ void QtEditorViewport::setGizmoMode(int index) {
 }
 void QtEditorViewport::setDrawMode(DrawMode mode) {
     pending_gpu_pick_.reset();
-    if(int(mode)<0 || int(mode)>3)return;
+    if(int(mode)<0 || int(mode)>4)return;
     if(mode==DrawMode::EngineGpu) {
         try {
             ensureGpu();
@@ -554,6 +682,118 @@ void QtEditorViewport::setDrawMode(DrawMode mode) {
     draw_mode_=mode;
     gpu_dirty_=true;
     update();
+}
+void QtEditorViewport::setOverlayToolbar(QWidget* toolbar) {
+    overlay_toolbar_=toolbar;
+    if(!toolbar)return;
+    toolbar->setParent(this);
+#ifdef _WIN32
+    // The renderer paints into a native child HWND. A non-native sibling
+    // QWidget can be occluded by that child regardless of QWidget::raise().
+    // Give viewport chrome its own sibling HWND to enforce real Win32 z-order.
+    toolbar->setAttribute(Qt::WA_NativeWindow,true);
+    toolbar->winId();
+#endif
+    toolbar->setGeometry(0,0,width(),toolbar->height());
+    toolbar->show();
+    toolbar->raise();
+}
+void QtEditorViewport::setViewType(int mode) {
+    if(mode<0 || mode>6 || mode==view_type_)return;
+    constexpr float pi=3.14159265358979323846f;
+    if(mode==0) {
+        view_type_=0;
+        camera_.orthographic=false;
+        setCameraPose(perspective_pose_);
+        if(restore_gpu_after_ortho_) {
+            restore_gpu_after_ortho_=false;
+            setDrawMode(DrawMode::EngineGpu);
+        }
+        return;
+    }
+    if(view_type_==0) {
+        perspective_pose_=camera_.pose;
+        restore_gpu_after_ortho_=draw_mode_==DrawMode::EngineGpu;
+        if(restore_gpu_after_ortho_)setDrawMode(DrawMode::Shaded);
+    }
+    view_type_=mode;
+    camera_.orthographic=true;
+    camera_.orthographic_height=std::clamp(
+        camera_.orthographic_height,0.25f,50000.f);
+    // Look toward the same scene region when switching view, preserving
+    // authored object positions and the perspective camera for later return.
+    auto const pivot=scene_ && selected_>=0 &&
+        std::size_t(selected_)<scene_->objects.size() ?
+        scene_->objects[std::size_t(selected_)].position :
+        Vector3{0.f,0.f,0.f};
+    float yaw=0.f,pitch=0.f;
+    switch(mode) {
+    case 1:pitch=-pi*.5f;break; // Top
+    case 2:pitch= pi*.5f;break; // Bottom
+    case 3:yaw= pi*.5f;break;   // Left
+    case 4:yaw=-pi*.5f;break;   // Right
+    case 5:yaw=0.f;break;       // Front
+    case 6:yaw=pi;break;        // Back
+    default:break;
+    }
+    camera_.pose.yaw=yaw;
+    camera_.pose.pitch=pitch;
+    auto const direction=camera_.forward();
+    camera_.pose.position={pivot.x-direction.x*100.f,
+                           pivot.y-direction.y*100.f,
+                           pivot.z-direction.z*100.f};
+    camera_.reset_flight();
+    pending_gpu_pick_.reset();
+    gpu_dirty_=true;update();
+}
+void QtEditorViewport::setFieldOfView(float degrees) {
+    if(!std::isfinite(degrees))return;
+    camera_.pose.fov_y_degrees=std::clamp(degrees,15.f,120.f);
+    if(view_type_==0)perspective_pose_=camera_.pose;
+    gpu_dirty_=true;update();
+}
+void QtEditorViewport::setNearClip(float meters) {
+    if(!std::isfinite(meters))return;
+    camera_.pose.near_plane=std::clamp(meters,.001f,100.f);
+    if(view_type_==0)perspective_pose_=camera_.pose;
+    gpu_dirty_=true;update();
+}
+void QtEditorViewport::setShowGizmos(bool enabled) {
+    if(show_gizmos_==enabled)return;
+    show_gizmos_=enabled;hovered_axis_=-1;
+    gpu_dirty_=true;update();
+}
+void QtEditorViewport::setShowSelectionOutline(bool enabled) {
+    if(show_selection_outline_==enabled)return;
+    show_selection_outline_=enabled;gpu_dirty_=true;update();
+}
+void QtEditorViewport::setLightingPreview(int index,bool enabled) {
+    if(index<0 || index>=int(lighting_preview_.size()))return;
+    if(lighting_preview_[std::size_t(index)]==enabled)return;
+    const bool before=lighting_preview_[std::size_t(index)];
+    lighting_preview_[std::size_t(index)]=enabled;
+#ifdef _WIN32
+    if(gpu_ && gpu_->renderer) {
+        try {
+            gpu_->renderer->set_preview_settings(
+                makePreviewSettings(lighting_preview_));
+        } catch(std::exception const& error) {
+            lighting_preview_[std::size_t(index)]=before;
+            northstarcpp::diagnostics::console::logf(
+                "[WARN] [editor.viewport] GPU preview toggle rejected: %s\n",
+                error.what());
+            return;
+        }
+    }
+#endif
+    gpu_dirty_=true;
+    update();
+}
+std::uint32_t QtEditorViewport::gpuPreviewCapabilities() const noexcept {
+#ifdef _WIN32
+    if(gpu_ && gpu_->renderer)return gpu_->renderer->preview_gpu_capabilities();
+#endif
+    return 0u;
 }
 void QtEditorViewport::setShowGrid(bool enabled) {
     show_grid_=enabled;gpu_dirty_=true;update();
@@ -594,391 +834,88 @@ QPointF QtEditorViewport::projected(Vector3 point) const {
     return position?QPointF(position->x,position->y):
         QPointF(-100000.f,-100000.f);
 }
-void QtEditorViewport::setLandscapePlacementPreview(
-    Vector3 center,float yawDegrees,double sizeX,double sizeZ,
-    std::function<void(Vector3)> onPlace) {
-    if(!std::isfinite(center.x)||!std::isfinite(center.y)||
-       !std::isfinite(center.z)||!std::isfinite(yawDegrees)||
-       !std::isfinite(sizeX)||!std::isfinite(sizeZ)||
-       sizeX<8.||sizeZ<8.||sizeX>1.e6||sizeZ>1.e6||!onPlace)
-        throw std::invalid_argument("Invalid landscape placement preview");
-    landscape_placement_=LandscapePlacement{center,yawDegrees,sizeX,sizeZ,std::move(onPlace)};
-    setCursor(Qt::CrossCursor);
-    gpu_dirty_=true;update();
-}
-void QtEditorViewport::clearLandscapePlacementPreview() noexcept {
-    landscape_placement_.reset();
-    if(!terrain_stamp_)unsetCursor();
-    gpu_dirty_=true;update();
-}
-std::array<Vector3,4> QtEditorViewport::landscapeCorners() const {
-    std::array<Vector3,4> corners{};
-    if(!landscape_placement_)return corners;
-    auto const& p=*landscape_placement_;
-    double const angle=double(p.yaw_degrees)*3.141592653589793/180.;
-    double c=std::cos(angle),s=std::sin(angle);
-    std::array<std::array<double,2>,4> local{{{-p.size_x/2.,-p.size_z/2.},
-        {p.size_x/2.,-p.size_z/2.},{p.size_x/2.,p.size_z/2.},
-        {-p.size_x/2.,p.size_z/2.}}};
-    for(std::size_t i=0;i<4;++i) {
-        double x=local[i][0],z=local[i][1];
-        corners[i]={float(p.center.x+c*x-s*z),p.center.y,
-                    float(p.center.z+s*x+c*z)};
-    }
-    return corners;
-}
-void QtEditorViewport::appendLandscapePreview(Scene& scene) const {
-    if(!landscape_placement_)return;
-    auto corners=landscapeCorners();
-    std::uint64_t id=0;
-    for(auto const& a:scene.objects)id=std::max(id,a.node.id);
-    for(int edge=0;edge<4;++edge) {
-        auto a=corners[edge],b=corners[(edge+1)%4];
-        // Short independent segments track the heightfield contour rather
-        // than drawing a rectangle floating above an irregular landscape.
-        constexpr int parts=8;
-        for(int j=0;j<parts;++j) {
-            double t0=double(j)/parts,t1=double(j+1)/parts;
-            Vector3 v0{float(a.x+(b.x-a.x)*t0),0.f,float(a.z+(b.z-a.z)*t0)};
-            Vector3 v1{float(a.x+(b.x-a.x)*t1),0.f,float(a.z+(b.z-a.z)*t1)};
-            double const len=std::hypot(double(v1.x)-v0.x,double(v1.z)-v0.z);
-            SceneObject marker;
-            marker.name="Landscape placement (preview only)";
-            marker.node.id=++id;
-            marker.position={float((v0.x+v1.x)*.5f),
-                terrain_height_sampler_?
-                    float(terrain_height_sampler_((v0.x+v1.x)*.5,
-                                                   (v0.z+v1.z)*.5)+.65):
-                    landscape_placement_->center.y+.65f,
-                float((v0.z+v1.z)*.5f)};
-            marker.size=1.f;
-            marker.color=0x36e0bf;
-            marker.node.rotation.y=
-                float(-std::atan2(double(v1.z)-v0.z,double(v1.x)-v0.x)
-                      *180./3.141592653589793);
-            marker.node.scale={float(len),.12f,.12f};
-            marker.node.collision=false;
-            scene.objects.push_back(std::move(marker));
-        }
-    }
-}
-void QtEditorViewport::setTerrainPreview(
-    world::TerrainConfig config,
-    std::shared_ptr<const world::TerrainEditDocument> edits,
-    std::string materialReference) {
-    config.validate();
-    if(materialReference.size()>512 || materialReference.find("..")!=std::string::npos ||
-       materialReference.find('\\')!=std::string::npos ||
-       materialReference.find(':')!=std::string::npos)
-        throw std::invalid_argument("Unsafe terrain YMAT reference");
-    if(!edits)
-        throw std::invalid_argument("Terrain preview requires authored edit document");
-    auto const same=[&](world::TerrainConfig const& a,world::TerrainConfig const& b) {
-        return a.seed==b.seed && a.quads_per_axis==b.quads_per_axis &&
-            a.sections_per_axis==b.sections_per_axis &&
-            a.collision_quads==b.collision_quads &&
-            a.radius==b.radius && a.max_lod==b.max_lod &&
-            a.width_m==b.width_m && a.vertical_scale_m==b.vertical_scale_m &&
-            a.base_height_m==b.base_height_m && a.skirt_depth_m==b.skirt_depth_m &&
-            a.finite==b.finite && a.components_x==b.components_x &&
-            a.components_z==b.components_z &&
-            a.origin_x==b.origin_x && a.origin_y==b.origin_y &&
-            a.origin_z==b.origin_z && a.yaw_degrees==b.yaw_degrees;
-    };
-    if(terrain_preview_streamer_ && terrain_preview_config_ &&
-       terrain_preview_edits_ && same(*terrain_preview_config_,config)) {
-        // Sculpt edits must update existing GPU chunks, not clear the entire
-        // resident cache on every mouse movement (which hid live deformation).
-        auto const dirty=edits->changed_from(*terrain_preview_edits_);
-        terrain_preview_streamer_->replace_edits(edits,dirty);
-        terrain_preview_edits_=std::move(edits);
-        terrain_preview_material_=std::move(materialReference);
-        gpu_dirty_=true;
-        update();
-        return;
-    }
-    // A new Landscape or a genuine topology/config change requires a reset.
-    auto streamer=std::make_unique<world::TerrainStreamer>(config,edits);
-    terrain_preview_streamer_=std::move(streamer);
-    terrain_preview_edits_=std::move(edits);
-    terrain_preview_config_=config;
-    terrain_preview_chunks_.clear();
-    terrain_preview_material_=std::move(materialReference);
-    gpu_dirty_=true;
-    update();
-}
-std::optional<double> QtEditorViewport::terrainPreviewHeightAt(
-    double x,double z) const {
-    if(!terrain_preview_streamer_ || !std::isfinite(x) || !std::isfinite(z))
-        return std::nullopt;
-    return terrain_preview_streamer_->terrain().height(x,z);
-}
-void QtEditorViewport::frameLandscape(world::TerrainConfig const& cfg) {
-    cfg.validate();
-    // Position the camera over the authored finite footprint, instead of
-    // framing the tiny 0.01-m SceneObject marker used by Landscape actors.
-    const double sx=(cfg.finite?cfg.components_x:2*cfg.radius+1)*cfg.width_m;
-    const double sz=(cfg.finite?cfg.components_z:2*cfg.radius+1)*cfg.width_m;
-    const double span=std::clamp(std::max(sx,sz),24.,20000.);
-    CameraPose pose=camera_.pose;
-    pose.yaw=0.f;
-    pose.pitch=-0.82f;
-    const double distance=std::clamp(span*.80+30.,28.,18000.);
-    auto const dx=std::cos(double(pose.pitch));
-    auto const dy=std::sin(double(pose.pitch));
-    pose.position={
-        static_cast<float>(cfg.origin_x),
-        static_cast<float>(cfg.origin_y-dy*distance),
-        static_cast<float>(cfg.origin_z-dx*distance)};
-    // An authoring focus is not an orbit-preview camera.
-    orbit_mode_=false;
-    setCameraPose(pose);
-}
-void QtEditorViewport::clearTerrainPreview() noexcept {
-    terrain_preview_streamer_.reset();
-    terrain_preview_config_.reset();
-    terrain_preview_edits_.reset();
-    terrain_preview_chunks_.clear();
-    terrain_preview_material_.clear();
-    gpu_dirty_=true;
-    update();
-}
-void QtEditorViewport::setTerrainRegionOutline(
-    std::optional<std::array<Vector3,4>> corners,bool regionMode) {
-    terrain_region_outline_=std::move(corners);
-    terrain_region_mode_=regionMode;
-    gpu_dirty_=true;
-    update();
-}
-
-void QtEditorViewport::appendTerrainBrushOutline(Scene& scene) const {
-    if(!terrain_stamp_ || !terrain_height_sampler_)return;
-    if(terrain_region_mode_ ? !terrain_region_outline_ : !terrain_brush_cursor_)return;
-    std::uint64_t id=0;
-    for(auto const& actor:scene.objects)id=std::max(id,actor.node.id);
-    const auto line=[&](double x0,double z0,double x1,double z1,
-                        std::uint32_t color,double thickness) {
-        const double midX=(x0+x1)*.5,midZ=(z0+z1)*.5;
-        const double length=std::hypot(x1-x0,z1-z0);
-        const double height=terrain_height_sampler_(midX,midZ);
-        if(!std::isfinite(height) || length==0.)return;
-        SceneObject indicator;
-        indicator.name="Landscape outline (editor only)";
-        indicator.node.id=++id;
-        indicator.node.collision=false;
-        indicator.node.visible=true;
-        indicator.position={float(midX),float(height+.18),float(midZ)};
-        indicator.size=1.f;
-        indicator.color=color;
-        indicator.node.rotation.y=float(-std::atan2(z1-z0,x1-x0)*180./3.141592653589793);
-        indicator.node.scale={float(length),float(thickness),float(thickness)};
-        scene.objects.push_back(std::move(indicator));
-    };
-    if(terrain_region_mode_) {
-        const auto& corners=*terrain_region_outline_;
-        constexpr int segments=12;
-        for(std::size_t i=0;i<corners.size();++i) {
-            const auto& a=corners[i];
-            const auto& b=corners[(i+1)%corners.size()];
-            for(int j=0;j<segments;++j) {
-                const double t=double(j)/segments,u=double(j+1)/segments;
-                line(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,
-                     a.x+(b.x-a.x)*u,a.z+(b.z-a.z)*u,0xffc96b,.12);
-            }
-        }
-        return;
-    }
-    auto const center=*terrain_brush_cursor_;
-    constexpr double tau=6.2831853071795864769;
-    constexpr int segments=48;
-    const auto ring=[&](double radius,std::uint32_t color,double thickness) {
-        if(radius<=0.)return;
-        for(int segment=0;segment<segments;++segment) {
-            const double a=segment*tau/segments,b=(segment+1)*tau/segments;
-            line(double(center.x)+std::cos(a)*radius,double(center.z)+std::sin(a)*radius,
-                 double(center.x)+std::cos(b)*radius,double(center.z)+std::sin(b)*radius,
-                 color,thickness);
-        }
-    };
-    ring(terrain_brush_radius_,0x38e7c5,.12);
-    const double core=terrain_brush_radius_*(1.-terrain_brush_falloff_);
-    if(core>terrain_brush_radius_*.015 && core<terrain_brush_radius_*.985)
-        ring(core,0xffc96b,.09);
-}
-void QtEditorViewport::setTerrainBrush(
-    std::function<double(double,double)> heightSampler,
-    std::function<void(double,double)> applyStroke,double radiusMeters,
-    std::function<void()> onBegin,std::function<void()> onEnd,
-    double falloffFraction,std::function<void(double)> onPressure,
-    std::function<void(bool)> onSubtract) {
-    if(!heightSampler || !applyStroke || !std::isfinite(radiusMeters) ||
-       radiusMeters<=0 || radiusMeters>512 ||
-       !std::isfinite(falloffFraction) || falloffFraction<0. ||
-       falloffFraction>1.)
-        throw std::invalid_argument("Invalid viewport terrain brush binding");
-    terrain_height_sampler_=std::move(heightSampler);
-    terrain_stamp_=std::move(applyStroke);
-    terrain_begin_=std::move(onBegin);
-    terrain_end_=std::move(onEnd);
-    terrain_pen_pressure_=std::move(onPressure);
-    terrain_subtract_=std::move(onSubtract);
-    terrain_brush_radius_=radiusMeters;
-    terrain_brush_falloff_=falloffFraction;
-    terrain_brush_cursor_.reset();
-    terrain_last_stamp_={-10000,-10000};
-    setCursor(Qt::CrossCursor);
-    update();
-}
-void QtEditorViewport::clearTerrainBrush() noexcept {
-    if(terrain_stroke_dragging_ && terrain_end_)terrain_end_();
-    terrain_stroke_dragging_=false;
-    terrain_begin_={};terrain_end_={};
-    terrain_pen_pressure_={};
-    terrain_subtract_={};
-    terrain_region_outline_.reset();
-    terrain_region_mode_=false;
-    terrain_stamp_={};
-    terrain_height_sampler_={};
-    terrain_brush_cursor_.reset();
-    terrain_last_stamp_={-10000,-10000};
-    unsetCursor();
-    update();
-}
-std::optional<Vector3> QtEditorViewport::terrainSurfaceAt(QPoint p) const {
-    if(!terrain_height_sampler_ || width()<=0 || height()<=0)
-        return std::nullopt;
-    auto const ray=camera_.screen_ray(float(p.x()),float(p.y()),
-                                     float(width()),float(height()));
-    auto evaluate=[&](double distance)->std::optional<double> {
-        const double x=double(ray.origin.x)+distance*ray.direction.x;
-        const double z=double(ray.origin.z)+distance*ray.direction.z;
-        if(!std::isfinite(x)||!std::isfinite(z) ||
-           std::abs(x)>9.e6 || std::abs(z)>9.e6)return std::nullopt;
-        const double ground=terrain_height_sampler_(x,z);
-        if(!std::isfinite(ground))return std::nullopt;
-        return double(ray.origin.y)+distance*ray.direction.y-ground;
-    };
-    // Ray/heightfield intersection. Traverse along the actual camera ray,
-    // then refine the first above-to-below surface crossing.
-    auto previous=evaluate(0.);
-    if(!previous)return std::nullopt;
-    // Both sides of the terrain are editable. A camera slightly below the
-    // heightfield must not turn every LMB press into an unexplained no-op.
-    const bool startedAbove=*previous>=0.;
-    double last=0.;
-    for(double t=.5;t<=10000.;) {
-        auto value=evaluate(t);
-        if(!value)return std::nullopt;
-        if(startedAbove?*value<=0.:*value>=0.) {
-            double lo=last,hi=t;
-            for(int i=0;i<18;++i) {
-                double mid=(lo+hi)*.5;
-                auto y=evaluate(mid);
-                if(!y)return std::nullopt;
-                if((startedAbove && *y>0.) || (!startedAbove && *y<0.))
-                    lo=mid;
-                else hi=mid;
-            }
-            double hit=(lo+hi)*.5;
-            double x=double(ray.origin.x)+ray.direction.x*hit;
-            double z=double(ray.origin.z)+ray.direction.z*hit;
-            return Vector3{float(x),float(terrain_height_sampler_(x,z)),float(z)};
-        }
-        last=t;
-        t+=std::clamp(t*.025,.5,30.);
-    }
-    return std::nullopt;
-}
-void QtEditorViewport::stampTerrain(QPoint p,Qt::KeyboardModifiers modifiers) {
-    if(!terrain_stamp_)return;
-    auto hit=terrainSurfaceAt(p);
-    terrain_brush_cursor_=hit;
-    if(!hit) {
-        emit terrainBrushMissed(
-            "Sculpt: no terrain under cursor. Use Focus Landscape and click the visible surface.");
-        return;
-    }
-    try {
-        if(terrain_subtract_)terrain_subtract_(modifiers.testFlag(Qt::ShiftModifier));
-        terrain_stamp_(hit->x,hit->z);
-    } catch(std::exception const& error) {
-        emit gpuUnavailable(QString("Terrain stroke failed: %1").arg(error.what()));
-    }
-    gpu_dirty_=true;
-    update();
-}
-Vector3 QtEditorViewport::groundAt(QPoint p) const {
-    auto ray=camera_.screen_ray(float(p.x()),float(p.y()),
-                                float(width()),float(height()));
-    if(std::abs(ray.direction.y)>1.e-5f) {
-        float t=-ray.origin.y/ray.direction.y;
-        if(t>0.f && t<30000.f) {
-            return {std::clamp(ray.origin.x+ray.direction.x*t,-900000.f,900000.f),
-                    0.f,
-                    std::clamp(ray.origin.z+ray.direction.z*t,-900000.f,900000.f)};
-        }
-    }
-    return {0.f,0.f,0.f};
-}
 void QtEditorViewport::frameSelected() {
-    if(!scene_ || selected_<0 ||
-       std::size_t(selected_)>=scene_->objects.size()) {
-        frameAll();
-        return;
-    }
-    auto const& object=scene_->objects[std::size_t(selected_)];
-    auto size=std::max(.01f,object.size);
-    if(scene_->version==3)
-        size*=std::max({std::abs(object.node.scale.x),
-                         std::abs(object.node.scale.y),
-                         std::abs(object.node.scale.z),.01f});
-    Vector3 const center{object.position.x,
-                         object.position.y+size*.5f,object.position.z};
-    // Fit the actor proxy in the smaller viewport dimension, rather than
-    // placing every actor at the same hardcoded 12-meter distance.
-    float const fov=std::clamp(camera_.pose.fov_y_degrees,15.f,120.f);
-    float const radians=fov*3.14159265f/180.f;
-    float const distance=std::max(2.5f,size*.9f/std::tan(radians*.5f));
-    camera_.frame(center,distance);
-    gpu_dirty_=true;update();
+    frameSceneActors(true);
 }
 void QtEditorViewport::frameAll() {
-    if(!scene_ || scene_->objects.empty()) {
-        camera_.frame({0,0,0},18.f);
-        update();
+    frameSceneActors(false);
+}
+void QtEditorViewport::frameSceneActors(bool selectedOnly) {
+    auto const right=camera_.right();
+    auto const up=camera_.up();
+    auto const forward=camera_.forward();
+    auto dot=[](Vector3 a,Vector3 b) {
+        return a.x*b.x+a.y*b.y+a.z*b.z;
+    };
+    auto const infinity=std::numeric_limits<float>::infinity();
+    Vector3 lo{infinity,infinity,infinity};
+    Vector3 hi{-infinity,-infinity,-infinity};
+    Vector3 origin{};
+    bool hasBounds=false;
+    auto const grow=[&](SceneObject const& object) {
+        if(!hasBounds)origin=object.position;
+        for(auto const& point:actorProxyCorners(object,scene_->version>=3)) {
+            Vector3 const delta{point.x-origin.x,point.y-origin.y,point.z-origin.z};
+            Vector3 const aligned{dot(delta,right),dot(delta,up),dot(delta,forward)};
+            lo.x=std::min(lo.x,aligned.x); hi.x=std::max(hi.x,aligned.x);
+            lo.y=std::min(lo.y,aligned.y); hi.y=std::max(hi.y,aligned.y);
+            lo.z=std::min(lo.z,aligned.z); hi.z=std::max(hi.z,aligned.z);
+        }
+        hasBounds=true;
+    };
+    auto const* primary=scene_ && selected_>=0 &&
+        std::size_t(selected_)<scene_->objects.size()?
+        &scene_->objects[std::size_t(selected_)]:nullptr;
+    if(selectedOnly && primary && (selected_actor_ids_.empty() ||
+       (selected_actor_ids_.size()==1 && selected_actor_ids_.count(primary->node.id)))) {
+        grow(*primary);
+    } else if(scene_ && (!selectedOnly || !selected_actor_ids_.empty())) {
+        for(auto const& actor:scene_->objects) {
+            if(selectedOnly?!selected_actor_ids_.count(actor.node.id):
+                (scene_->version>=3 && !actor.node.visible))continue;
+            grow(actor);
+        }
+    }
+    if(!hasBounds && selectedOnly) {
+        frameSceneActors(false);
         return;
     }
-    Vector3 lo{900000.f,900000.f,900000.f};
-    Vector3 hi{-900000.f,-900000.f,-900000.f};
-    for(auto const& object:scene_->objects) {
-        if(scene_->version==3 && !object.node.visible)continue;
-        float extent=std::max(.01f,object.size);
-        if(scene_->version==3)
-            extent*=std::max({std::abs(object.node.scale.x),
-                              std::abs(object.node.scale.y),
-                              std::abs(object.node.scale.z),.01f});
-        lo.x=std::min(lo.x,object.position.x-extent);
-        lo.y=std::min(lo.y,object.position.y-extent);
-        lo.z=std::min(lo.z,object.position.z-extent);
-        hi.x=std::max(hi.x,object.position.x+extent);
-        hi.y=std::max(hi.y,object.position.y+extent);
-        hi.z=std::max(hi.z,object.position.z+extent);
+    if(hasBounds) {
+        Vector3 const mid{(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f};
+        Vector3 const center{
+            origin.x+right.x*mid.x+up.x*mid.y+forward.x*mid.z,
+            origin.y+right.y*mid.x+up.y*mid.y+forward.y*mid.z,
+            origin.z+right.z*mid.x+up.z*mid.y+forward.z*mid.z};
+        float const aspect=float(std::max(1,width()))/float(std::max(1,height()));
+        float const halfSpan=.6f*std::max((hi.x-lo.x)/aspect,hi.y-lo.y);
+        float const halfDepth=(hi.z-lo.z)*.5f;
+        float distance=halfDepth+camera_.pose.near_plane+.1f;
+        if(camera_.orthographic)
+            camera_.orthographic_height=std::clamp(2.f*halfSpan,.25f,50000.f);
+        else {
+            float const lens=std::tan(std::clamp(camera_.pose.fov_y_degrees,
+                15.f,120.f)*3.14159265f/360.f);
+            distance=halfDepth+std::max(halfSpan/lens,camera_.pose.near_plane+.1f);
+        }
+        camera_.frame(center,std::max(selectedOnly?2.5f:10.f,distance));
+    } else {
+        camera_.frame({0,0,0},18.f);
+        if(camera_.orthographic)camera_.orthographic_height=30.f;
     }
-    if(lo.x>hi.x) {camera_.frame({0,0,0},18.f);update();return;}
-    Vector3 const center{(lo.x+hi.x)*.5f,
-                         (lo.y+hi.y)*.5f,
-                         (lo.z+hi.z)*.5f};
-    float const size=std::max({hi.x-lo.x,hi.y-lo.y,hi.z-lo.z,1.f});
-    auto const radians=std::clamp(camera_.pose.fov_y_degrees,15.f,120.f)*
-                       3.14159265f/180.f;
-    camera_.frame(center,std::max(10.f,
-        size*.85f/std::tan(radians*.5f)));
+    camera_.reset_flight();
     gpu_dirty_=true;update();
 }
 void QtEditorViewport::paintEvent(QPaintEvent*) {
-    if(gpuActive()) {gpu_dirty_=true;return;}
+    QElapsedTimer paintProfile;
+    paintProfile.start();
+    qint64 proxyStageNs=0,geometryDoneNs=0,footerDoneNs=0;
+    // Native GPU child HWND owns its swapchain. Qt parent expose/hover
+    // repaints must not enqueue a full scene resubmit. Scene/camera/resize
+    // setters already set gpu_dirty_ explicitly when content really changes.
+    if(gpuActive())return;
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing,true);
+    painter.setRenderHint(QPainter::Antialiasing,
+        !scene_ || scene_->objects.size()<3000u);
     QLinearGradient bg(0,0,0,height());
     bg.setColorAt(0,QColor("#1d2d44"));
     bg.setColorAt(1,QColor("#0e141f"));
@@ -1030,63 +967,141 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
         }
     }
     if(scene_) {
-        std::unordered_set<std::uint64_t> authored_characters;
-        for(auto const& c:scene_->components)
-            if(c.type==player_character::pawn_type && c.entity_id)
-                authored_characters.insert(c.entity_id);
-        struct Draw {float distance;std::size_t index;};
-        std::vector<Draw> visible;
-        visible.reserve(scene_->objects.size());
+        // Broad phase: one cheap conservative sphere test per actor.
+        // Previous implementation called camera.project() on every actor,
+        // sorted the entire scene and, at the 4000 limit, kept the farthest
+        // actors. That made close geometry disappear in complex scenes.
+        auto& visible=proxy_visible_;
+        visible.clear();
+        auto const eye=camera_.pose.position;
+        auto const forward=camera_.forward();
+        auto const right=camera_.right();
+        auto const up=camera_.up();
+        auto dot=[](Vector3 a,Vector3 b) {
+            return a.x*b.x+a.y*b.y+a.z*b.z;
+        };
+        const float viewportHeight=float(std::max(1,height()));
+        const float aspect=float(std::max(1,width()))/viewportHeight;
+        const float halfFovTangent=std::tan(
+            std::clamp(camera_.pose.fov_y_degrees,15.f,120.f)*
+            3.14159265358979323846f/360.f);
         for(std::size_t i=0;i<scene_->objects.size();++i) {
             auto const& object=scene_->objects[i];
             if(scene_->version>=3 && !object.node.visible)continue;
-            auto center=projected(object.position);
-            if(std::abs(center.x())>10000||std::abs(center.y())>10000)continue;
-            auto const d=object.position;
-            auto const c=camera_.pose.position;
-            visible.push_back({(d.x-c.x)*(d.x-c.x)+(d.y-c.y)*(d.y-c.y)+
-                               (d.z-c.z)*(d.z-c.z),i});
+            const float size=std::abs(object.size);
+            const bool v3=scene_->version>=3;
+            const float sx=size*(v3?std::abs(object.node.scale.x):1.f);
+            const float sy=size*(v3?std::abs(object.node.scale.y):1.f);
+            const float sz=size*(v3?std::abs(object.node.scale.z):1.f);
+            // Enclose the rotated box, including its vertical pivot offset.
+            // Never use just the origin for frustum tests on large meshes.
+            const float radius=std::sqrt(sx*sx+sy*sy+sz*sz)*.5f+
+                               std::abs(sy)*.5f+.01f;
+            const Vector3 center{object.position.x,
+                object.position.y+sy*.5f,object.position.z};
+            const Vector3 delta{center.x-eye.x,center.y-eye.y,center.z-eye.z};
+            const float depth=dot(delta,forward);
+            const bool pinned=int(i)==selected_;
+            if(!pinned && std::isfinite(radius) && std::isfinite(depth)) {
+                if(depth+radius<camera_.pose.near_plane)continue;
+                const float horizontal=std::abs(dot(delta,right));
+                const float vertical=std::abs(dot(delta,up));
+                if(camera_.orthographic) {
+                    const float halfHeight=camera_.orthographic_height*.5f;
+                    if(horizontal>halfHeight*aspect+radius ||
+                       vertical>halfHeight+radius)continue;
+                } else if(depth>0.f) {
+                    // Inflate BOTH frustum planes with radius. This cannot
+                    // reject a partially visible, near-plane-crossing box.
+                    const float span=depth+radius;
+                    if(horizontal>span*halfFovTangent*aspect+radius*2.f ||
+                       vertical>span*halfFovTangent+radius*2.f)continue;
+                }
+            }
+            const auto p=object.position;
+            visible.push_back({(p.x-eye.x)*(p.x-eye.x)+
+                               (p.y-eye.y)*(p.y-eye.y)+
+                               (p.z-eye.z)*(p.z-eye.z),i});
         }
-        std::sort(visible.begin(),visible.end(),[](Draw a,Draw b){
-            return a.distance>b.distance;
-        });
-        // Proxy wireframe is bounded to keep a large scene responsive.
-        if(visible.size()>4000)visible.resize(4000);
+        const auto broadphaseNs=paintProfile.nsecsElapsed();
+        std::size_t impostorCount=0,fullProxyCount=0;
+        // Never discard visible scene objects because of a fixed proxy
+        // budget. The per-object detail/marker LOD below controls drawing
+        // cost without changing authoring visibility or selection.
+        std::sort(visible.begin(),visible.end(),
+            [](auto const& a,auto const& b){return a.distance>b.distance;});
+        // Draw near/large actors with full proxy geometry. Far tiny actors
+        // keep their position/color through one-paint-call impostors rather
+        // than paying for 8 projections, 6 sorted faces and 12 edges.
+        const std::size_t detailedBudget=scene_->objects.size()>5000u?
+            320u:1100u;
+        const std::size_t fullDetailStart=visible.size()>detailedBudget?
+            visible.size()-detailedBudget:0u;
+        // QPainter state changes and one draw call per distant actor were
+        // dominating large proxy scenes. Batch consecutive impostors of
+        // the same color, flushing before detailed geometry to retain
+        // far-to-near painter ordering.
+        std::unordered_map<std::uint32_t,std::vector<QRectF>> markerBatches;
+        markerBatches.reserve(12);
+        auto flushMarkers=[&] {
+            for(auto& [rgb,rectangles]:markerBatches) {
+                if(rectangles.empty())continue;
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor::fromRgb(rgb));
+                painter.drawRects(rectangles.data(),int(rectangles.size()));
+                rectangles.clear();
+            }
+        };
         constexpr std::array<std::pair<int,int>,12> edges{{{0,1},{1,3},{3,2},{2,0},
             {4,5},{5,7},{7,6},{6,4},{0,4},{1,5},{2,6},{3,7}}};
         constexpr std::array<std::array<int,4>,6> faces{{
             {{0,2,3,1}},{{4,5,7,6}},{{0,1,5,4}},
             {{2,6,7,3}},{{0,4,6,2}},{{1,3,7,5}}
         }};
-        for(auto const& item:visible) {
+        for(std::size_t drawIndex=0;drawIndex<visible.size();++drawIndex) {
+            auto const& item=visible[drawIndex];
             auto const& object=scene_->objects[item.index];
+            const bool chosenActor=selected_==int(item.index);
+            const bool character=proxy_character_ids_.count(object.node.id)>0;
+            // Screen-space far LOD: only objects whose full proxy would be
+            // subpixel or low-priority become a 1-call position marker.
+            // Never simplify the selected actor or character capsule.
+            if(drawIndex<fullDetailStart && !chosenActor && !character) {
+                const float size=std::max(.001f,std::abs(object.size));
+                const float scale=scene_->version>=3?
+                    std::max({std::abs(object.node.scale.x),
+                              std::abs(object.node.scale.y),
+                              std::abs(object.node.scale.z),.01f}):1.f;
+                const float radius=size*scale*1.5f;
+                const float cameraDistance=std::sqrt(std::max(item.distance,1.f));
+                const float pixels=camera_.orthographic?
+                    radius*viewportHeight/
+                    std::max(.1f,camera_.orthographic_height):
+                    radius*viewportHeight/
+                    (std::max(.1f,cameraDistance)*2.f*halfFovTangent);
+                if(pixels<24.f) {
+                    auto const screen=camera_.project(object.position,
+                        float(width()),viewportHeight);
+                    if(screen) {
+                        const float diameter=std::clamp(pixels*2.f,2.f,8.f);
+                        markerBatches[object.color].emplace_back(
+                            screen->x-diameter*.5f,
+                            screen->y-diameter*.5f,diameter,diameter);
+                        ++impostorCount;
+                    }
+                    continue;
+                }
+            }
+            flushMarkers();
+            ++fullProxyCount;
             float const size=std::max(.001f,object.size);
             auto const p=object.position;
-            auto const isV3=scene_->version>=3;
-            // Respect authored non-uniform scale and rotation in proxy view.
-            auto const xAxis=isV3?editor_tools::gizmo_axis(object,
-                editor_tools::GizmoAxis::x,true):Vector3{1.f,0.f,0.f};
-            auto const yAxis=isV3?editor_tools::gizmo_axis(object,
-                editor_tools::GizmoAxis::y,true):Vector3{0.f,1.f,0.f};
-            auto const zAxis=isV3?editor_tools::gizmo_axis(object,
-                editor_tools::GizmoAxis::z,true):Vector3{0.f,0.f,1.f};
-            float const sx=isV3?size*object.node.scale.x:size;
-            float const sy=isV3?size*object.node.scale.y:size;
-            float const sz=isV3?size*object.node.scale.z:size;
-            Vector3 const center{p.x,p.y+sy*.5f,p.z};
+            auto const world=actorProxyCorners(object,scene_->version>=3);
             QPointF screen[8];
-            Vector3 world[8];
             bool hasBehind=false;
             auto const direction=camera_.forward();
             auto const cameraPosition=camera_.pose.position;
             for(int k=0;k<8;++k) {
-                float x=((k&1)? .5f:-.5f)*sx;
-                float y=((k&4)? .5f:-.5f)*sy;
-                float z=((k&2)? .5f:-.5f)*sz;
-                world[k]=Vector3{
-                    center.x+xAxis.x*x+yAxis.x*y+zAxis.x*z,
-                    center.y+xAxis.y*x+yAxis.y*y+zAxis.y*z,
-                    center.z+xAxis.z*x+yAxis.z*y+zAxis.z*z};
                 Vector3 diff{world[k].x-cameraPosition.x,
                              world[k].y-cameraPosition.y,
                              world[k].z-cameraPosition.z};
@@ -1096,7 +1111,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 screen[k]=projected(world[k]);
             }
             if(hasBehind)continue; // Never project geometry behind near plane.
-            if(authored_characters.count(object.node.id)) {
+            if(character) {
                 // A Character is an entity with components, not a colored cube.
                 // In proxy views draw a selection-safe capsule and heading.
                 auto const feet=projected(p);
@@ -1104,7 +1119,8 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 float const h=std::max(18.f,float(std::abs(feet.y()-head.y())));
                 float const w=std::max(9.f,h*.24f);
                 QRectF shape(head.x()-w*.5f,head.y(),w,h);
-                bool const selected=static_cast<int>(item.index)==selected_;
+                bool const selected=show_selection_outline_ &&
+                    static_cast<int>(item.index)==selected_;
                 painter.setBrush(QColor(53,144,180,selected?105:65));
                 painter.setPen(QPen(selected?QColor("#ffce68"):
                     QColor("#64c7e9"),selected?2.4:1.6));
@@ -1120,7 +1136,8 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 }
                 continue;
             }
-            bool const chosen=selected_==static_cast<int>(item.index);
+            bool const chosen=show_selection_outline_ &&
+                selected_==static_cast<int>(item.index);
             QColor const color=QColor::fromRgb(object.color);
             if(draw_mode_!=DrawMode::Wireframe) {
                 struct Face {float depth;int index;float brightness;};
@@ -1160,13 +1177,14 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                     QColor filled=color;
                     // QColor::lighter percentage is a stable proxy for studio
                     // directional shading, not the game's PBR shader.
-                    filled=filled.darker(int(100.f/std::max(.25f,face.brightness)));
+                    if(draw_mode_!=DrawMode::Unlit)
+                        filled=filled.darker(int(100.f/std::max(.25f,face.brightness)));
                     painter.setBrush(filled);
                     painter.drawPolygon(poly);
                 }
                 painter.setBrush(Qt::NoBrush);
             }
-            if(draw_mode_!=DrawMode::Shaded || chosen) {
+            if((draw_mode_!=DrawMode::Shaded && draw_mode_!=DrawMode::Unlit) || chosen) {
                 painter.setPen(QPen(chosen?QColor("#ffc95b"):color.lighter(120),
                                     chosen?2.3:1.0));
                 for(auto const& edge:edges)
@@ -1177,6 +1195,21 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 painter.drawText(projected(p)+QPointF(9,-12),
                                  QString::fromUtf8(object.name.c_str()));
             }
+        }
+        flushMarkers();
+        proxyStageNs=paintProfile.nsecsElapsed();
+        if(qEnvironmentVariableIsSet("NORTHSTARCPP_PROFILE_VIEWPORT") &&
+           scene_->objects.size()>5000u) {
+            qInfo().noquote()<<QString(
+                "[PERF] proxy actors=%1 culled=%2 candidates=%3 "
+                "full=%4 impostors=%5 broadphase_ms=%6 painter_ms=%7")
+                .arg(scene_->objects.size())
+                .arg(scene_->objects.size()-visible.size())
+                .arg(visible.size()).arg(fullProxyCount)
+                .arg(impostorCount)
+                .arg(double(broadphaseNs)/1.e6,0,'f',2)
+                .arg(double(paintProfile.nsecsElapsed()-broadphaseNs)/1.e6,
+                     0,'f',2);
         }
         if(show_collisions_) {
             std::size_t shown=0;
@@ -1200,28 +1233,28 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
         }
         // Shared screen-space geometry ensures handles, hit targets and
         // GPU world-space overlay use the same camera-relative scale.
-        paintGizmo(painter,gizmoGeometry(),gizmo_,drag_axis_,hovered_axis_);
+        if(show_gizmos_) {
+            painter.setRenderHint(QPainter::Antialiasing,true);
+            paintGizmo(painter,gizmoGeometry(),gizmo_,drag_axis_,hovered_axis_);
+        }
     }
     painter.restore();
-    painter.setPen(QColor("#c1d7ec"));
-    painter.setFont(QFont("Segoe UI",9));
-    painter.drawText(QRect(14,10,width()-28,26),Qt::AlignLeft|Qt::AlignVCenter,
-        "PERSPECTIVE  |  PROXY VIEWPORT  |  HOLD RMB + WASD FLY  |  Q/E UP-DOWN  |  MMB PAN");
+    geometryDoneNs=paintProfile.nsecsElapsed();
     // A proxy view must never look like a real (but broken) asset renderer.
     // Show the actual GPU failure persistently instead of only in a
     // transient status bar message, which was easy to miss.
     bool has_native_assets=false;
     if(scene_)for(auto const& actor:scene_->objects)
-        if(!actor.node.asset.empty() || (scene_ && player_character::has_pawn(*scene_,actor.node.id))) {
+        if(!actor.node.asset.empty() || proxy_character_ids_.count(actor.node.id)>0) {
             has_native_assets=true;
             break;
         }
     if(!gpu_error_.isEmpty() || has_native_assets) {
         auto const message=!gpu_error_.isEmpty()?
-            QString("GPU VIEWPORT UNAVAILABLE РІР‚вЂќ %1").arg(gpu_error_):
-            QString("PROXY VIEW РІР‚вЂќ Models and materials are not rendered. "
-                    "Select 'Engine GPU - Native Models & Materials'.");
-        QRect banner(12,40,std::max(1,width()-24),58);
+            QString("GPU VIEWPORT UNAVAILABLE - %1").arg(gpu_error_):
+            QString("PROXY VIEW - Native assets require the GPU renderer. "
+                    "Choose Engine GPU in the viewport toolbar.");
+        QRect banner(12,60,std::max(1,width()-24),58);
         painter.setPen(QPen(QColor("#9b633f"),1));
         painter.setBrush(QColor(42,34,32,238));
         painter.drawRoundedRect(banner,5,5);
@@ -1232,17 +1265,33 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
     painter.setPen(QColor("#8ea6c2"));
     painter.drawText(QRect(14,height()-31,width()-28,22),
         Qt::AlignLeft|Qt::AlignVCenter,
-        QString("Objects: %1  |  %2  |  Fly: %3 m/s  |  Shift Р вЂњРІР‚вЂќ3, Ctrl Р вЂњРІР‚вЂќ0.25  |  F Focus")
+        QString("Objects: %1 | %2 | Fly: %3 m/s | Shift x3, Ctrl x0.25 | F Focus")
             .arg(scene_?scene_->objects.size():0)
             .arg(draw_mode_==DrawMode::Wireframe?"Wireframe":
+                 draw_mode_==DrawMode::Unlit?"Unlit proxy":
                  draw_mode_==DrawMode::Shaded?"Shaded proxy":"Shaded + edges")
             .arg(fly_speed_,0,'f',1));
+    footerDoneNs=paintProfile.nsecsElapsed();
+    painter.end();
+    const auto fullNs=paintProfile.nsecsElapsed();
+    proxy_paint_profile_.sample(double(fullNs)/1.e6);
+    if(qEnvironmentVariableIsSet("NORTHSTARCPP_PROFILE_VIEWPORT") &&
+       scene_ && scene_->objects.size()>5000u)
+        qInfo().noquote()<<QString(
+            "[PERF] proxy completion before=%1 ms postGeometry=%2 ms "
+            "footer=%3 ms painterEnd=%4 ms full=%5 ms")
+            .arg(double(proxyStageNs)/1.e6,0,'f',2)
+            .arg(double(geometryDoneNs-proxyStageNs)/1.e6,0,'f',2)
+            .arg(double(footerDoneNs-geometryDoneNs)/1.e6,0,'f',2)
+            .arg(double(fullNs-footerDoneNs)/1.e6,0,'f',2)
+            .arg(double(fullNs)/1.e6,0,'f',2);
 }
 void QtEditorViewport::mousePressEvent(QMouseEvent* event) {
     previous_=event->position().toPoint();
     // Capture keyboard navigation while RMB is held. The native GPU child
     // surface forwards mouse events here; no Ctrl modifier is needed.
     setFocus(Qt::MouseFocusReason);
+    // Landscape editing owns LMB even when the camera is in orbit mode.
     if(orbit_mode_ && (event->button()==Qt::RightButton ||
                        (event->button()==Qt::LeftButton &&
                         !terrain_stamp_ && !landscape_placement_))) {
@@ -1392,6 +1441,8 @@ void QtEditorViewport::mousePressEvent(QMouseEvent* event) {
 }
 void QtEditorViewport::mouseMoveEvent(QMouseEvent* event) {
     auto current=event->position().toPoint();
+    auto difference=current-previous_;
+    previous_=current;
     if(landscape_placement_ && !rotating_ && !panning_ && drag_axis_<0) {
         if(event->buttons().testFlag(Qt::LeftButton)) {
             auto hit=terrainSurfaceAt(current);
@@ -1411,8 +1462,6 @@ void QtEditorViewport::mouseMoveEvent(QMouseEvent* event) {
         }
         event->accept();return;
     }
-    auto difference=current-previous_;
-    previous_=current;
     if(orbit_mode_ && rotating_) {
         if(!(event->buttons()&(Qt::LeftButton|Qt::RightButton))) {
             rotating_=false;unsetCursor();return;
@@ -1451,6 +1500,7 @@ void QtEditorViewport::mouseMoveEvent(QMouseEvent* event) {
     }
 }
 void QtEditorViewport::mouseReleaseEvent(QMouseEvent* event) {
+    // Landscape editing owns LMB even when the camera is in orbit mode.
     if(orbit_mode_ && (event->button()==Qt::RightButton ||
                        (event->button()==Qt::LeftButton &&
                         !terrain_stamp_ && !landscape_placement_))) {
@@ -1534,6 +1584,10 @@ void QtEditorViewport::wheelEvent(QWheelEvent* event) {
         event->accept();return;
     }
     if(rotating_)setFlySpeed(fly_speed_*std::pow(1.15f,notches));
+    else if(camera_.orthographic)
+        camera_.orthographic_height=std::clamp(
+            camera_.orthographic_height*std::pow(.85f,notches),
+            .25f,50000.f);
     else camera_.dolly(notches*std::clamp(fly_speed_*.18f,.1f,75.f));
     gpu_dirty_=true;update();
     event->accept();
@@ -1580,10 +1634,10 @@ void QtEditorViewport::keyReleaseEvent(QKeyEvent* event) {
     QWidget::keyReleaseEvent(event);
 }
 void QtEditorViewport::focusOutEvent(QFocusEvent* event) {
+    if(drag_axis_>=0)emit gizmoDragFinished();
     terrain_brush_cursor_.reset();
     if(terrain_stroke_dragging_ && terrain_end_)terrain_end_();
     terrain_stroke_dragging_=false;
-    if(drag_axis_>=0)emit gizmoDragFinished();
     rotating_=false;panning_=false;drag_axis_=-1;hovered_axis_=-1;
     drag_handle_={};drag_world_length_=0.f;
     held_keys_.clear();

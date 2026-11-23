@@ -1,0 +1,35 @@
+# Assets derived from proprietary The Last of Us Part II Remastered game content.
+# Keep the public NorthStarCpp engine repository free of these binary resources.
+*.ydd
+*.ydr
+*.ymt
+*.ymat
+*.ytd
+*.ycd
+*.glb
+*.gltf
+*.fbx
+*.dds
+*.png
+*.pak
+*.vram
+*.iceanim
+*.vram.tmp
+animations/native/
+# Only NorthStar-authored YCD clips may be tracked.
+!animations/idle.ycd
+!animations/walk.ycd
+!animations/run.ycd
+!animations/sprint.ycd
+!animations/walk_backward.ycd
+!animations/run_backward.ycd
+!animations/walk_strafe_left.ycd
+!animations/walk_strafe_right.ycd
+!animations/run_strafe_left.ycd
+!animations/run_strafe_right.ycd
+!animations/jump.ycd
+!animations/fall.ycd
+!animations/land_soft.ycd
+!animations/land_medium.ycd
+!animations/land_hard.ycd
+!animations/crouch_idle.ycd

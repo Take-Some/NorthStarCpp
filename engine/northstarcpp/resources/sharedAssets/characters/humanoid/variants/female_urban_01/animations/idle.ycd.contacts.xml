@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<FootContacts version="1">
+  <Clip name="idle">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+  </Clip>
+</FootContacts>

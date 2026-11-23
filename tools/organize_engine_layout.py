@@ -32,7 +32,6 @@ RELOCATIONS = (
     (ENGINE / "renderer", ENGINE / "modules/viewport"),
     (ENGINE / "plugins/common", ENGINE / "modules/shared"),
     (ENGINE / "plugins/ecs/flecs.cpp", ENGINE / "modules/ecs/flecs/flecs.cpp"),
-    (ENGINE / "plugins/physics/bullet.cpp", ENGINE / "modules/physics/bullet/bullet.cpp"),
     (ENGINE / "plugins/physics/jolt.cpp", ENGINE / "modules/physics/jolt/jolt.cpp"),
     (ENGINE / "plugins/render/d3d11.cpp", ENGINE / "modules/render/d3d11/d3d11.cpp"),
     (ENGINE / "plugins/input/win32_xinput.cpp", ENGINE / "modules/input/win32/win32_xinput.cpp"),
@@ -49,8 +48,8 @@ BACKUP_FILES = (
     Path("tests/test_northstarcpp_branding.py"),
     Path("tools/update_project_headers.py"),
     Path("tools/verify_northstarcpp.py"),
-    Path("docs/AUTHORSHIP.md"),
-    Path("docs/FLECS_ECS.md"),
+    Path("docs/release/AUTHORSHIP.md"),
+    Path("docs/architecture/FLECS_ECS.md"),
     Path("README.md"),
 )
 STATE = ROOT / ".northstarcpp/migrations/engine-layout-v1.json"

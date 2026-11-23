@@ -1,4 +1,5 @@
 #include <northstarcpp/sky_environment.hpp>
+#include <northstarcpp/sky_wind_events.hpp>
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -34,6 +35,21 @@ int main() {
         check(midnight.sun_direction.y<-.98f,"Midnight sun must be below horizon");
         check(midnight.moon_direction.y>.98f,"Full moon should rise at midnight");
         check(midnight.daylight<.05,"Night must have low daylight");
+        for(int date:{81,365}) {
+            auto rollover_config=settings;
+            rollover_config.day_of_year=date;
+            rollover_config.time_of_day=23.9998;
+            SkyEnvironment calendar{rollover_config};
+            const auto previous=calendar.snapshot();
+            calendar.advance(.1);
+            const auto current=calendar.snapshot();
+            check(current.settings.day_of_year==1+date%365,"Calendar failed to advance");
+            const auto rotation=std::remainder(current.sidereal_angle-
+                previous.sidereal_angle,6.283185307179586);
+            check(std::abs(rotation)<.001,"Sidereal angle jumped at the date change");
+            check(std::abs(current.moon_direction.z-previous.moon_direction.z)<.001f,
+                  "Lunar direction jumped at the date change");
+        }
         auto starry=sky.render_rgba(256,128);
         check(starry.size()==256u*128u*4u,"Night texture byte size");
         for(std::size_t i=3;i<starry.size();i+=4)
@@ -61,6 +77,38 @@ int main() {
         try {SkySettings invalid;invalid.fog_density=.5;sky.configure(invalid);}
         catch(std::invalid_argument const&) {rejected=true;}
         check(rejected,"Invalid sky fog density must be rejected");
+        // The same phase must determine the apparent angle from the sun
+        // at every season and latitude, including the solstices.
+        SkySettings seasonal=settings;
+        seasonal.latitude_degrees=34.;
+        seasonal.day_of_year=172;
+        for (double phase : {0.,.125,.25,.5,.75,.875,1.}) {
+            seasonal.moon_phase=phase;
+            SkyEnvironment orbit{seasonal};
+            auto const snapshot=orbit.snapshot();
+            auto const sun=snapshot.sun_direction;
+            auto const moon=snapshot.moon_direction;
+            const double direction_dot=sun.x*moon.x+sun.y*moon.y+sun.z*moon.z;
+            check(std::abs(snapshot.moon_illumination-(1.-direction_dot)*.5)<1.e-6,
+                  "Lunar disk orientation did not match the authored phase");
+            check(std::abs(snapshot.sun_elevation_degrees-79.44)<.01,
+                  "Summer noon sun is at the wrong solar elevation");
+        }
+        auto quarter=settings;
+        quarter.moon_phase=.25;
+        SkyEnvironment waxing{quarter};
+        waxing.set_time(12.);
+        check(waxing.snapshot().moon_direction.x>.9f,
+              "Waxing quarter must lie east of the noon sun");
+        waxing.set_time(18.);
+        check(waxing.snapshot().moon_direction.y>.9f,
+              "Waxing quarter must reach the meridian in the evening");
+        quarter.moon_phase=.75;
+        SkyEnvironment waning{quarter};
+        waning.set_time(6.);
+        check(waning.snapshot().moon_direction.y>.9f,
+              "Waning quarter must reach the meridian in the morning");
+
         // Provider-neutral authored sky and dual flow-map cloud layers.
         SkySettings textured{};
         textured.enabled=true;
@@ -105,6 +153,108 @@ int main() {
             sky.configure(invalid);
         }catch(std::invalid_argument const&) {rejected=true;}
         check(rejected,"Path traversal in sky preset must be rejected");
+        // GPU cloud advection must remain continuous when the UI-friendly
+        // 0..1 texture phase wraps; otherwise all cloud shapes pop in one frame.
+        SkySettings wind{};
+        wind.enabled=true;
+        wind.cloud_speed=1.0;
+        SkyEnvironment wrapped{wind};
+        wrapped.advance(.75);
+        auto const before_wrap=wrapped.snapshot();
+        wrapped.advance(.50);
+        auto const after_wrap=wrapped.snapshot();
+        check(after_wrap.flow_phase>before_wrap.flow_phase &&
+              after_wrap.flow_phase>1.0 &&
+              after_wrap.cloud_offset<before_wrap.cloud_offset,
+              "Sky cloud flow phase jumped backwards at modulo wrap");
+        wind.cloud_speed=.2;
+        wrapped.configure(wind);
+        check(std::abs(wrapped.snapshot().flow_phase-after_wrap.flow_phase)<1.e-9,
+              "Changing weather wind speed teleported the cloud field");
+        wrapped.advance(.5);
+        check(std::abs(wrapped.snapshot().flow_phase-after_wrap.flow_phase-.10)<1.e-9,
+              "Cloud flow must integrate the current wind speed");
+        // Spatial sampling shares the weather blend and world clock.
+        SkyWorldPoint station{150.,0.,-50.};
+        wrapped.set_observer(station);
+        wrapped.set_weather_preset("storm",1.);
+        wrapped.advance(.25);
+        auto const recorded=wrapped.snapshot().wind;
+        auto const local=wrapped.wind_at(station);
+        check(local.x_mps==recorded.x_mps && local.z_mps==recorded.z_mps,
+              "Entity and observer wind disagree during a weather blend");
+        check(std::abs(wrapped.wind_at({-1800.,0.,-50.}).x_mps-local.x_mps)>.001,
+              "Different map locations must have different gust exposure");
+        auto freeze=wrapped.settings();freeze.paused=true;wrapped.configure(freeze);
+        wrapped.advance(.5);
+        check(wrapped.wind_at(station).x_mps==local.x_mps,
+              "Pause failed to freeze world wind");
+        SkyWindEvents events;
+        check(events.update({},0.).changed,"Initial still air sample was suppressed");
+        const SkyWindSample gust{8.,0.,8.,1.2};
+        check(!events.update(gust,.05).changed,"Wind event cap failed");
+        auto flags=events.update(gust,.2);
+        check(flags.changed && flags.gust_changed && flags.gusting,
+              "Gust onset did not emit an edge");
+        const SkyWindSample hysteresis{8.,0.,8.,1.12};
+        flags=events.update(hysteresis,.25);
+        check(!flags.changed && !flags.gust_changed && flags.gusting,
+              "Wind gust flickered inside hysteresis");
+        flags=events.update({},.25);
+        check(flags.changed && flags.gust_changed && !flags.gusting,
+              "Calm did not terminate the gust event");
+        // Native timecycle: sorted cyclic keys, seamless midnight and
+        // deterministic fading without a duplicate wall-clock.
+        SkyTimeCycleValues dark{.05,.8,.8,.10,.7,.9};
+        SkyTimeCycleValues bright{2.0,.05,.05,.005,.05,.05};
+        SkySettings calendar{};
+        calendar.enabled=true;
+        calendar.day_of_year=365;
+        calendar.day_length_seconds=30.;
+        calendar.time_of_day=23.99;
+        SkyEnvironment cycle{calendar};
+        cycle.configure_timecycle({{12.,bright},{0.,dark}});
+        check(cycle.timecycle().key_count()==2,
+              "Timecycle keys must be configured once");
+        const auto before_midnight=cycle.snapshot();
+        cycle.set_time(.01);
+        const auto after_midnight=cycle.snapshot();
+        check(std::abs(before_midnight.settings.fog_density-
+                       after_midnight.settings.fog_density)<.002,
+              "Timecycle interpolation must wrap through midnight");
+        cycle.set_time(23.99);
+        cycle.advance(1.0);
+        check(cycle.settings().day_of_year==1,
+              "World clock must advance the simulated calendar at midnight");
+        check(cycle.settings().time_of_day>=0.0 &&
+              cycle.settings().time_of_day<24.0,
+              "World clock must normalize the hour");
+        check(std::abs(cycle.snapshot().settings.sun_intensity-dark.sun_intensity)<.03,
+              "Native sky snapshot must use timecycle keys");
+        SkyTimeCycleValues storm{.1,.05,1.,.22,1.,0.};
+        cycle.set_timecycle_modifier(storm,1.0);
+        const auto fog_start=cycle.snapshot().settings.fog_density;
+        cycle.advance(.5);
+        const auto fog_middle=cycle.snapshot().settings.fog_density;
+        check(fog_middle>fog_start && fog_middle<storm.fog_density,
+              "Timecycle modifier must fade in smoothly");
+        cycle.advance(.5);
+        check(std::abs(cycle.snapshot().settings.fog_density-storm.fog_density)<1.e-9,
+              "Timecycle fade must reach its exact target");
+        cycle.clear_timecycle_modifier(1.);
+        cycle.advance(1.);
+        check(!cycle.timecycle().has_modifier(),
+              "Completed modifier fade must release the modifier");
+        bool duplicate_rejected=false;
+        try {cycle.configure_timecycle({{0.,dark},{0.,bright}});}
+        catch(std::invalid_argument const&) {duplicate_rejected=true;}
+        check(duplicate_rejected,"Duplicate timecycle keys must be rejected");
+        check(cycle.timecycle().key_count()==2,
+              "Invalid timecycle must not overwrite the previous curve");
+        cycle.reset();
+        check(!cycle.timecycle().configured() &&
+              !cycle.timecycle().has_modifier(),
+              "Reset must clear native timecycle data");
         sky.reset();
         check(!sky.settings().enabled,"Reset must restore original sky rendering");
         std::puts("PASS engine.sky: day/night, sun/moon, texture, pause, validation");

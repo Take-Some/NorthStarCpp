@@ -60,6 +60,41 @@ const engine = {
     player:{controlledIndex:()=>-1,controlledEntity:()=> "0"},
     logger:{info:()=>{},warn:()=>{},error:()=>{},debug:()=>{}}
 };
+// Keep the fixture aligned with the authoritative nested native ABI.
+const flatScene=engine.scene, flatPrefab=engine.prefab,
+    flatPhysics=engine.physics, flatWeaponFX=engine.weaponfx,
+    flatVehicle=engine.vehicle, flatCamera=engine.camera,
+    flatPlayer=engine.player;
+engine.scene={
+    entities:{
+        objects:flatScene.objects,
+        objectCount:flatScene.objectCount,
+        spawn:flatScene.spawn,
+        destroy:flatScene.destroy
+    },
+    prefabs:{read:flatPrefab.read},
+    animation:{attachmentPoint:flatScene.attachmentPoint},
+    transforms:{}
+};
+engine.physics={queries:{sweepSphere:flatPhysics.sweepSphere},bodies:{}};
+engine.weaponfx={effects:{emitShot:flatWeaponFX.emitShot}};
+engine.vehicle={
+    core:{state:()=>null},
+    drive:{controls:flatVehicle.controls},
+    navigation:{waypoint:flatVehicle.waypoint}
+};
+engine.camera={
+    effects:{shake:flatCamera.shake,recoil:flatCamera.recoil},
+    shots:{pushShot:flatCamera.pushShot},
+    views:{available:()=>false,mode:()=> "third_person"}
+};
+engine.player={
+    controller:{
+        controlledIndex:flatPlayer.controlledIndex,
+        controlledEntity:flatPlayer.controlledEntity
+    },
+    motion:{}
+};
 const context = vm.createContext({engine});
 for(const f of ["northstar/bootstrap.js","scene/Entity.js","scene/Prefab.js"]) {
     vm.runInContext(fs.readFileSync(path.join(root,f),"utf8"),context,{filename:f});

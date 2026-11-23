@@ -1,6 +1,7 @@
 #include "window_runtime_script_contracts.hpp"
 #include "../viewport/viewport.hpp"
 #include <northstarcpp/scripting.hpp>
+#include <northstarcpp/core/world_space.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <algorithm>
 #include <cctype>
@@ -104,8 +105,10 @@ UiDocument parse_script_ui_document(std::string_view args_json) {
                 auto const type=typed.get<std::string>("type");
                 auto const raw=typed.get<std::string>("value");
                 if(type=="text") {
-                    if(raw.size()>2048)
-                        throw std::length_error("UI text exceeds 2048 bytes");
+                    const auto max_text=prop.first=="html" ? 65536u :
+                        prop.first=="stylesheet" ? 131072u : 2048u;
+                    if(raw.size()>max_text)
+                        throw std::length_error("UI text exceeds property limit");
                     value.kind=NORTHSTAR_UI_VALUE_STRING;
                     value.text=raw;
                 } else if(type=="number") {
@@ -151,6 +154,19 @@ double script_number(std::string const& value) {
     if (end!=value.size() || !std::isfinite(number))
         throw std::invalid_argument("Invalid scripting number");
     return number;
+}
+
+Vector3 script_local_position(std::vector<std::string> const& args,
+                              std::size_t offset,std::string_view purpose) {
+    if(offset>args.size() || args.size()-offset<3)
+        throw std::invalid_argument(std::string(purpose)+": expected x,y,z");
+    const math::WorldPosition p{script_number(args[offset]),
+        script_number(args[offset+1]),script_number(args[offset+2])};
+    if(std::max({std::abs(p.x),std::abs(p.y),std::abs(p.z)})>1000000.0)
+        throw std::invalid_argument(std::string(purpose)+": coordinate out of range");
+    const auto local=math::local_components_from_world(p,{});
+    if(!local)throw std::invalid_argument("Invalid Core Math script coordinate");
+    return {(*local)[0],(*local)[1],(*local)[2]};
 }
 
 // Structured character descriptors are validated as JSON objects rather than

@@ -1,8 +1,8 @@
 #pragma once
 // D3D12 frame plan: typed shared PostFX passes + opt-in fourth MRT.
 // Stable pass IDs allow existing compiled GPU command handlers to be reused.
-#include "../shared/render_graph.hpp"
-#include "../shared/postfx_graph.hpp"
+#include "../shared/graph/render_graph.hpp"
+#include "../shared/postfx/postfx_graph.hpp"
 #include <cstdint>
 namespace northstarcpp::render::d3d12::detail {
 enum class FrameStage:std::uint32_t {

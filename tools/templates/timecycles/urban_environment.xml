@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<timecycle version="1">
+  <key hour="0" sunIntensity="0.05" moonIntensity="0.55" cloudCoverage="0.3" fogDensity="0.018" haze="0.35" starDensity="0.85"/>
+  <key hour="6" sunIntensity="0.45" moonIntensity="0.15" cloudCoverage="0.40" fogDensity="0.022" haze="0.25" starDensity="0.18"/>
+  <key hour="12" sunIntensity="1.25" moonIntensity="0.05" cloudCoverage="0.25" fogDensity="0.012" haze="0.18" starDensity="0.04"/>
+  <key hour="18" sunIntensity="0.65" moonIntensity="0.25" cloudCoverage="0.38" fogDensity="0.024" haze="0.32" starDensity="0.28"/>
+  <volume id="district_rain" kind="weather" shape="sphere" x="0" y="0" z="0" radius="100" fade="20" strength="0.7" priority="10" sunIntensity="0.35" moonIntensity="0.12" cloudCoverage="0.95" fogDensity="0.06" haze="0.75" starDensity="0.0"/>
+  <volume id="building_interior" kind="interior" shape="box" x="0" y="5" z="0" hx="12" hy="6" hz="20" fade="3" strength="1" priority="30" sunIntensity="0.15" moonIntensity="0.03" cloudCoverage="0.1" fogDensity="0.035" haze="0.25" starDensity="0"/>
+  <volume id="submerged_area" kind="underwater" shape="box" x="0" y="-20" z="0" hx="50" hy="10" hz="50" fade="4" strength="1" priority="50" sunIntensity="0.08" moonIntensity="0.01" cloudCoverage="0.0" fogDensity="0.20" haze="0.65" starDensity="0"/>
+</timecycle>

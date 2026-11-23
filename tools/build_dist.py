@@ -22,7 +22,10 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.dev.cli import ROOT, config_load, toolchain, build_path
-from tools.build_layout import BUILD_DIR, OUTPUT_ROOT, QA_PACKAGE_DIR, RELEASE_PACKAGE_DIR, require_canonical_build, require_inside_output
+from tools.build_layout import (
+    BUILD_DIR, OUTPUT_ROOT, QA_PACKAGE_DIR, RELEASE_PACKAGE_DIR,
+    build_tree_lock, require_canonical_build, require_inside_output,
+)
 from tools.deploy_qt import (deploy as deploy_qt, isolate_qt_runtime,
                              verified_extras, QtDeploymentError)
 from tools.v8_provider.registry import registered_v8_runtime, stage_v8_provider
@@ -384,13 +387,14 @@ def package_smoke(package: Path) -> None:
         # Installed engines use the mandatory NSP archive; never rely on a
         # loose sharedAssets directory that exists only in a developer checkout.
         from tools.pack_nsp import verify as verify_nsp
-        shared_pack = bin_dir / "archive" / "northstar_shared.nsp"
-        if not shared_pack.is_file():
-            raise DistError("Missing installed NorthStar shared pack")
-        try:
-            verify_nsp(shared_pack)
-        except (ValueError, OSError, UnicodeError) as error:
-            raise DistError("Invalid installed NorthStar shared pack") from error
+        for group in ("audio", "textures", "models", "system", "api"):
+            archive = bin_dir / "archive" / f"northstar_{group}.nsp"
+            if not archive.is_file():
+                raise DistError(f"Missing installed NorthStar {group} NSP pack")
+            try:
+                verify_nsp(archive)
+            except (ValueError, OSError, UnicodeError) as error:
+                raise DistError(f"Invalid installed NorthStar {group} NSP pack") from error
         run([str(bin_dir / "northstarcpp_player.exe"), "--warp", "--check-scene",
              "--scene", str(scene),
              "--asset-zones", str(ROOT / "tests" / "fixtures" / "asset_zones.json")],
@@ -686,7 +690,7 @@ def release(args: argparse.Namespace) -> dict:
             "The GNU/Windows package contains code adapted from earlier engine sources.\n"
             "Bundling a binary does not establish permission for its public distribution.\n"
             "Review original code provenance, rights and all transitive dependencies before release.\n"
-             "Third-party notices include bcdec.txt (MIT), flecs.txt (MIT), bullet.txt (zlib), jolt.txt (MIT).\n"
+             "Third-party notices include bcdec.txt (MIT), flecs.txt (MIT), jolt.txt (MIT).\n"
             "The shader generator additionally requires Microsoft's D3DX9_43 DLL, typically\n"
             "installed using Microsoft's DirectX End-User Runtimes (June 2010).\n"
             "The Microsoft runtime is not included in this archive.\n"
@@ -855,7 +859,16 @@ def main(argv: list[str] | None = None) -> int:
                 raise DistError("--qa-only and --promote-qa cannot be combined")
             result = promote_qa(args)
         else:
-            result = release(args)
+            # Prevent origin metadata from leaking into the native game VFS.
+            from tools.dev.normalize_abby_resource_metadata import scan_assets
+            checked, leaks = scan_assets()
+            if leaks:
+                raise DistError("Abby asset provenance leak: "+repr(leaks[:8]))
+            if checked:
+                print(f"Abby NEF8 namespace gate: {checked} clean resources")
+            tree = ROOT / args.from_build if args.from_build else BUILD_DIR
+            with build_tree_lock(tree):
+                result = release(args)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (DistError, BadZipFile, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:

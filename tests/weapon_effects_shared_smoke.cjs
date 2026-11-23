@@ -26,6 +26,17 @@ ctx.NorthStar.sceneTypes.registerPrefab(class Prefab {
     }
 });
 const effects=ctx.NorthStar.modules.engine.WeaponEffects;
+// PhysicsSurface ABI IDs: 0 unknown; 1 dirt; 2 grass; 3 metal;
+// 4 mud; 5 snow; 6 stone; 7 water; 8 wood.
+assert.deepStrictEqual(
+    [0,1,2,3,4,5,6,7,8].map(materialId=>
+        effects.surfaceFromHit({materialId})),
+    ["unknown","soil","soil","metal","soil","soil",
+     "concrete",null,"wood"]);
+assert.equal(effects.surfaceFromHit({materialId:4294967295}),
+    "unknown");
+assert.equal(effects.surfaceFromHit({materialId:3,surface:"glass"}),
+    "glass","Explicit hit surface should override physics category");
 const shot={
     muzzle:{x:0,y:1.6,z:.238},
     barrelDirection:{x:0,y:0,z:1},
@@ -58,4 +69,44 @@ assert(failed.casingFailed);
 assert.deepStrictEqual(events.map(event=>event[0]),
     ["flash","recoil","pitchKick","spawn","warn"]);
 assert(effects.stats().casingFailures===1);
-console.log("PASS shared weapon FX: muzzle flash, recoil, shell spawn, failure isolation");
+// Test authoritative ballistic ray reactions, independent of casing physics.
+ctx.engine.weaponfx.effects.emitTracer=(...args)=>{
+    events.push(["tracer",...args]);return true;
+};
+ctx.engine.weaponfx.effects.emitImpact=(...args)=>{
+    events.push(["impact",...args]);return true;
+};
+events.length=0;
+throwOnSpawn=false;
+const resolved={
+    ...shot,
+    shotRay:{from:shot.muzzle,to:{x:0,y:1.6,z:10.238}},
+    direction:{x:0,y:0,z:1},
+    hit:{index:9,fraction:.5,normal:{x:0,y:0,z:-1},surface:"metal"},
+    blocked:false
+};
+effects.fire({shot:resolved,emitCasing:false,recoil:null});
+assert.deepStrictEqual(events.map(e=>e[0]),["flash","tracer","impact"]);
+assert(Math.abs(events[1][6]-5.238)<1e-9);
+assert(Math.abs(events[2][3]-5.238)<1e-9);
+assert.deepStrictEqual(events[2].slice(4),[0,0,-1,0,0,1,"metal"]);
+events.length=0;
+effects.fire({shot:{...resolved,hit:null,blocked:false},
+              emitCasing:false,recoil:null});
+assert.deepStrictEqual(events.map(e=>e[0]),["flash","tracer"]);
+// Physical water (ABI material 7) must not get a dusty, permanent wall mark.
+events.length=0;
+effects.fire({shot:{...resolved,hit:{
+    index:9,fraction:.5,materialId:7,normal:{x:0,y:1,z:0}}},
+    emitCasing:false,recoil:null});
+assert.deepStrictEqual(events.map(e=>e[0]),["flash","tracer"]);
+events.length=0;
+effects.fire({shot:{...resolved,blocked:true},
+              emitCasing:false,recoil:null});
+assert.deepStrictEqual(events.map(e=>e[0]),["flash"]);
+// Suppression is an actual native VFX policy, not removal of the projectile:
+// retain tracer and physical impact while omitting the ordinary muzzle flash.
+events.length=0;
+effects.fire({shot:resolved,emitCasing:false,recoil:null,emitMuzzleFlash:false});
+assert.deepStrictEqual(events.map(e=>e[0]),["tracer","impact"]);
+console.log("PASS shared weapon FX: muzzle/recoil/casing, suppressor and authoritative tracer/impact");

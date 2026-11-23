@@ -31,9 +31,18 @@ for(const property of ["entity","vehicle","weapon","ballistics","weaponEffects",
     assert.equal(typeof API[property],"function",property+" must reference a class");
 }
 assert.equal(API.Factory,Factory);
+assert.equal(API.scene,modules.Scene);
+assert.equal(API.scene,API.entity);
 assert.equal(API.audio,modules.Audio);
 assert.equal(API.physics,modules.Physics);
 assert.equal(API.weapon,modules.WeaponController);
+assert.equal(API.Weapon,modules.Weapon);
+assert.equal(API.weaponProjectiles,modules.WeaponProjectiles);
+assert.equal(API.weaponReplication,modules.WeaponReplication);
+assert.equal(typeof modules.WeaponReplication,"function");
+assert.equal(API.weaponSystem,modules.Weapon);
+assert.equal(modules.Engine,API);
+assert.equal(typeof modules.WeaponInventory,"function");
 const handle=Factory.register("project.unit",()=>({ok:true}));
 assert.equal(handle.constructor.name,"FactoryRegistration");
 assert.equal(typeof handle.dispose,"function");

@@ -1,0 +1,20 @@
+{
+  "schema": "northstar.hair.material-import.v1",
+  "hairSource": "base/characters/common/hair/hh_043_wa__modern_bob/hh_043_wa__modern_bob.mesh",
+  "hairSourceSha256": "34fc728b1332a1222945af5335e86c1a7af06b5ff04f643b8bf9b7d68005b7a2",
+  "materialProfile": "black_carbon",
+  "profileSource": "base/characters/common/hair/textures/hair_profiles/black_carbon.hp",
+  "baseMaterial": "base/materials/hair.mt",
+  "sourceTextures": {
+    "alpha": "base/characters/common/hair/textures/hh_long01_alpha01_r.xbm",
+    "gradient": "base/characters/common/hair/textures/hh_long01_grad01_r.xbm",
+    "strandId": "base/characters/common/hair/textures/hh_long01_id01_r.xbm",
+    "flow": "base/characters/common/hair/textures/hh_long01_flow01_d.xbm"
+  },
+  "derivedBaseColor": "source\\hair\\hair_albedo.png",
+  "derivedBaseColorSha256": "36eabf8635314d7f36bc46ee3d7680d751bb1b37a89811229015a6a4add99be6",
+  "render": "native PBR masked cutout using original alpha and sampled original profile gradient",
+  "exactREDengineShaderParity": false,
+  "strandDynamicJointRetargeting": "pending",
+  "gpuVisualVerified": false
+}

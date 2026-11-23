@@ -28,8 +28,25 @@ int set_sky_uniforms(void* ptr,const NorthStarGpuSkyUniforms* data) {
         static_cast<Renderer*>(ptr)->set_gpu_sky_uniforms(data);
     });
 }
+const NorthStarRenderSkyLayersApi sky_layers_api{
+    NORTHSTARCPP_RENDER_SKY_LAYERS_ABI,sizeof(NorthStarRenderSkyLayersApi),
+    [](void* ptr,NorthStarGpuCloudLayers const* layers)->int{
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("D3D12 cloud renderer missing");
+            static_cast<Renderer*>(ptr)->set_cloud_layers(layers);
+        });
+    }};
 const NorthStarRenderSkyApi sky_gpu_api{
     NORTHSTARCPP_RENDER_SKY_ABI,sizeof(NorthStarRenderSkyApi),set_sky_uniforms};
+const NorthStarRenderSkyFrameApi sky_frame_api{
+    NORTHSTARCPP_RENDER_SKY_FRAME_ABI,sizeof(NorthStarRenderSkyFrameApi),
+    [](void* ptr,const NorthStarGpuSkyUniforms* data,
+       const NorthStarGpuCelestialUniforms* celestial)->int {
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("Null D3D12 GPU Sky renderer");
+            static_cast<Renderer*>(ptr)->set_gpu_sky_uniforms(data,celestial);
+        });
+    }};
 int set_triangles(void* ptr,const NorthStarRenderTriangleVertex* data,UINT count) {
     return guarded([&]{if(!ptr)throw std::invalid_argument("Null D3D12 renderer");
         static_cast<Renderer*>(ptr)->set_triangles(data,count);});
@@ -70,6 +87,42 @@ int rigid_instances(void* instance,
         static_cast<Renderer*>(instance)->set_rigid_instances(draws,count);
     });
 }
+int rigid_layer_instances(void* instance,
+    NorthStarRigidLayerInstance const* draws,std::uint32_t count) {
+    return guarded([&] {
+        if(!instance)throw std::invalid_argument("Native layer renderer missing");
+        auto* renderer=static_cast<Renderer*>(instance);
+        try {
+            renderer->set_rigid_layer_instances(draws,count);
+        }catch(...) {
+            // A rejected/failed upload may leave an unsent COPY list open.
+            // Close and discard it so the legacy material path can reset the
+            // allocator without poisoning the renderer's next frame.
+            renderer->layered_draws.clear();
+            renderer->layered_groups.clear();
+            if(renderer->commands)(void)renderer->commands->Close();
+            throw;
+        }
+    });
+}
+const NorthStarRenderRigidLayersApi rigid_layers_api{
+    NORTHSTARCPP_RENDER_RIGID_LAYERS_ABI,
+    sizeof(NorthStarRenderRigidLayersApi),rigid_layer_instances};
+// Optional prewarm interface: direct queue copy work is limited by staging
+// bytes, and never causes missing or simplified materials in a visible draw.
+int layer_prewarm_submit(void* renderer,
+    NorthStarLayerPrewarmTexture const* sources,std::uint32_t count,
+    std::uint64_t budget,NorthStarLayerPrewarmStats* stats) {
+    return guarded([&] {
+        if(!renderer || !stats)
+            throw std::invalid_argument("Invalid predictive layer upload status");
+        static_cast<Renderer*>(renderer)->prewarm_layer_textures(
+            sources,count,budget,*stats);
+    });
+}
+const NorthStarRenderLayerPrewarmApi layer_prewarm_api{
+    NORTHSTARCPP_RENDER_LAYER_PREWARM_ABI,
+    sizeof(NorthStarRenderLayerPrewarmApi),layer_prewarm_submit};
 int rigid_stats(void* instance,NorthStarRigidInstanceStats* result) {
     return guarded([&]{
         if(!instance||!result||result->struct_size<sizeof(*result))
@@ -140,6 +193,34 @@ int get_film_look(void* renderer,NorthStarRenderPostFxSettings* settings) {
         *settings=static_cast<Renderer*>(renderer)->get_film_look();
     });
 }
+const NorthStarRenderPreviewApi preview_api{
+    NORTHSTARCPP_RENDER_PREVIEW_ABI,sizeof(NorthStarRenderPreviewApi),
+    [](void* renderer)->std::uint32_t {
+        auto const* r=static_cast<Renderer const*>(renderer);
+        if(!r)return 0u;
+        std::uint32_t caps=
+            NORTHSTARCPP_PREVIEW_SKYLIGHT|NORTHSTARCPP_PREVIEW_DIRECTIONAL;
+        if(r->shadows_enabled)caps|=NORTHSTARCPP_PREVIEW_SHADOWS;
+        if(r->postfx_enabled())caps|=NORTHSTARCPP_PREVIEW_POSTFX;
+        if(r->hdr_enabled || r->postfx_enabled())
+            caps|=NORTHSTARCPP_PREVIEW_EXPOSURE;
+        if(r->deferred_constant_data)caps|=NORTHSTARCPP_PREVIEW_REFLECTIONS;
+        return caps;
+    },
+    [](void* renderer,std::uint32_t enabled)->int {
+        return guarded([&] {
+            if(!renderer || (enabled & ~NORTHSTARCPP_PREVIEW_ALL))
+                throw std::invalid_argument("Invalid D3D12 editor preview flags");
+            static_cast<Renderer*>(renderer)->preview_enabled=enabled;
+        });
+    },
+    [](void* renderer,std::uint32_t* enabled)->int {
+        return guarded([&] {
+            if(!renderer||!enabled)
+                throw std::invalid_argument("D3D12 preview output unavailable");
+            *enabled=static_cast<Renderer*>(renderer)->preview_enabled;
+        });
+    }};
 const NorthStarRenderPostFxApi postfx_api{
     NORTHSTARCPP_RENDER_POSTFX_ABI,sizeof(NorthStarRenderPostFxApi),
     set_film_look,get_film_look};
@@ -157,6 +238,16 @@ int read_timing(void* renderer,NorthStarRenderTimingStats* result) {
     });
 }
 const NorthStarRenderTimingApi timing_api{NORTHSTARCPP_RENDER_TIMING_ABI,read_timing};
+int read_material_timing(void* renderer,NorthStarMaterialTimingReport* report) {
+    return guarded([&] {
+        if(!renderer||!report||report->struct_size<sizeof(*report))
+            throw std::invalid_argument("Invalid D3D12 material timing report");
+        *report=static_cast<Renderer*>(renderer)->material_timing_stats();
+    });
+}
+const NorthStarRenderMaterialTimingApi material_timing_api{
+    NORTHSTARCPP_RENDER_MATERIAL_TIMING_ABI,
+    sizeof(NorthStarRenderMaterialTimingApi),read_material_timing};
 int set_dynamic_lights(void* renderer,NorthStarRenderLight const* lights,UINT count) {
     return guarded([&] {
         if(!renderer)throw std::invalid_argument("Null D3D12 light renderer");
@@ -325,11 +416,14 @@ const NorthStarRenderFeaturesApi features_api{
     NS_RENDER_FEATURE_HDR | NS_RENDER_FEATURE_BLOOM |
     NS_RENDER_FEATURE_EXPOSURE | NS_RENDER_FEATURE_TONEMAP |
     NS_RENDER_FEATURE_FXAA | NS_RENDER_FEATURE_GPU_TIMING |
-    NS_RENDER_FEATURE_GPU_TRANSIENT_ALIASING};
+    NS_RENDER_FEATURE_GPU_TRANSIENT_ALIASING |
+    NS_RENDER_FEATURE_GPU_MULTILAYER_MATERIALS};
 int request_scene_capture(void* renderer) {
     return guarded([&] {
         if(!renderer)throw std::invalid_argument("Null GPU capture renderer");
         auto& r=*static_cast<Renderer*>(renderer);
+        if(r.capture_pending||r.capture_inflight)
+            throw std::runtime_error("Previous D3D12 capture is still in flight");
         r.capture_rgba.clear();
         r.capture_width=r.capture_height=0u;
         r.capture_pending=true;
@@ -341,6 +435,26 @@ int read_scene_capture(void* renderer,std::uint8_t* pixels,
         if(!renderer||!width||!height)
             throw std::invalid_argument("Null GPU capture query");
         auto& r=*static_cast<Renderer*>(renderer);
+        if(r.capture_inflight) {
+            if(!r.capture_readback || !r.fence ||
+               r.fence->GetCompletedValue()<r.capture_fence_value)
+                throw std::runtime_error("D3D12 capture GPU fence not ready");
+            auto const bytes=std::size_t(r.capture_width)*r.capture_height*4u;
+            r.capture_rgba.resize(bytes);
+            void* mapped=nullptr;
+            D3D12_RANGE const range{0,std::size_t(r.capture_pitch)*r.capture_height};
+            if(FAILED(r.capture_readback->Map(0,&range,&mapped))||!mapped)
+                throw std::runtime_error("D3D12 async capture Map failed");
+            for(UINT row=0;row<r.capture_height;++row)
+                std::memcpy(r.capture_rgba.data()+std::size_t(row)*r.capture_width*4u,
+                    static_cast<std::uint8_t const*>(mapped)+std::size_t(row)*r.capture_pitch,
+                    std::size_t(r.capture_width)*4u);
+            D3D12_RANGE const writes{0,0};
+            r.capture_readback->Unmap(0,&writes);
+            r.capture_readback.Reset();
+            r.capture_fence_value=0;
+            r.capture_inflight=false;
+        }
         if(r.capture_rgba.empty() || r.capture_pending)
             throw std::runtime_error("GPU scene capture is not ready");
         *width=r.capture_width;
@@ -361,6 +475,22 @@ const NorthStarModule module{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
 }
 extern "C" NORTHSTARCPP_MODULE_EXPORT const NorthStarModule*
 northstar_module_query(uint32_t host,const char* capability,uint32_t version) {
+    if(version==NORTHSTARCPP_RENDER_SKY_LAYERS_MODULE_ABI) {
+        static const NorthStarModule ext{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"d3d12","1.6.0",
+            NORTHSTARCPP_RENDER_SKY_LAYERS_MODULE_ABI,
+            sizeof(sky_layers_api),&sky_layers_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI) {
+        static const NorthStarModule extension{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"d3d12","1.6.0",
+            NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI,
+            sizeof(sky_frame_api),&sky_frame_api,last_error};
+        return match(extension,host,capability,version);
+    }
     if(version==NORTHSTARCPP_RENDER_SKY_MODULE_ABI) {
         static const NorthStarModule extension{
             sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
@@ -390,6 +520,14 @@ northstar_module_query(uint32_t host,const char* capability,uint32_t version) {
             NORTHSTARCPP_CAPABILITY_RENDER,"d3d12","1.6.0",
             NORTHSTARCPP_RENDER_TEMPORAL_INSTANCES_MODULE_ABI,
             sizeof(temporal_instances_api),&temporal_instances_api,last_error};
+        return match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_PREVIEW_MODULE_ABI) {
+        static const NorthStarModule extension{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"d3d12","1.6.0",
+            NORTHSTARCPP_RENDER_PREVIEW_MODULE_ABI,
+            sizeof(preview_api),&preview_api,last_error};
         return match(extension,host,capability,version);
     }
     if(version==NORTHSTARCPP_RENDER_POSTFX_MODULE_ABI) {
@@ -480,6 +618,20 @@ northstar_module_query(uint32_t host,const char* capability,uint32_t version) {
             sizeof(rigid_residency_api),&rigid_residency_api,last_error};
         return match(extension,host,capability,version);
     }
+    if(version==NORTHSTARCPP_RENDER_LAYER_PREWARM_MODULE_ABI) {
+        static const NorthStarModule extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.9.1",NORTHSTARCPP_RENDER_LAYER_PREWARM_MODULE_ABI,
+            sizeof(layer_prewarm_api),&layer_prewarm_api,last_error};
+        return match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_RIGID_LAYERS_MODULE_ABI) {
+        static const NorthStarModule extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.9.0",NORTHSTARCPP_RENDER_RIGID_LAYERS_MODULE_ABI,
+            sizeof(rigid_layers_api),&rigid_layers_api,last_error};
+        return match(extension,host,capability,version);
+    }
     if(version==NORTHSTARCPP_RENDER_RIGID_INSTANCES_MODULE_ABI) {
         static const NorthStarModule extension{sizeof(NorthStarModule),
             NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
@@ -499,6 +651,13 @@ northstar_module_query(uint32_t host,const char* capability,uint32_t version) {
             NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
             "d3d12","1.6.0",NORTHSTARCPP_RENDER_LIGHTS_MODULE_ABI,
             sizeof(lights_api),&lights_api,last_error};
+        return match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI) {
+        static const NorthStarModule extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.10.0",NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI,
+            sizeof(material_timing_api),&material_timing_api,last_error};
         return match(extension,host,capability,version);
     }
     if(version==NORTHSTARCPP_RENDER_TIMING_MODULE_ABI) {
@@ -554,6 +713,12 @@ northstar_render_get_lights_api(uint32_t version) {
     return version==NORTHSTARCPP_RENDER_LIGHTS_ABI?&lights_api:nullptr;
 }
 
+extern "C" NORTHSTARCPP_MODULE_EXPORT
+const NorthStarRenderMaterialTimingApi*
+northstar_render_get_material_timing_api(uint32_t version) {
+    return version==NORTHSTARCPP_RENDER_MATERIAL_TIMING_ABI?
+        &material_timing_api:nullptr;
+}
 extern "C" NORTHSTARCPP_MODULE_EXPORT const NorthStarRenderTimingApi*
 northstar_render_get_timing_api(uint32_t version) {
     return version==NORTHSTARCPP_RENDER_TIMING_ABI?&timing_api:nullptr;

@@ -15,6 +15,7 @@
 #include <string>
 #include <utility>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace northstarcpp {
 namespace {
@@ -117,6 +118,14 @@ struct EcsWorld::Impl {
     // The authoring EcsWorld remains fully populated and index-stable.
     std::vector<NsEntity> authored_handles;
     std::vector<std::uint64_t> authored_ids;
+    // Per-authored-index last successful physics -> ECS publication.
+    // Never invoke the provider's expensive set() for an unchanged position.
+    // Handles invalidate on cell eviction/recreation and scene mutations.
+    struct PositionStamp {
+        NsEntity handle=0;
+        NsPosition position{};
+    };
+    std::vector<PositionStamp> position_stamps;
     bool streaming=false;
 
     Impl() {
@@ -159,12 +168,16 @@ void EcsWorld::load(Scene const& scene)
     std::vector<std::uint64_t> stable_ids;
     handles.reserve(scene.objects.size());
     stable_ids.reserve(scene.objects.size());
+    const auto localIndex=scene_pawn::local_index(scene);
+    const std::uint64_t localId=localIndex?
+        scene.objects[*localIndex].node.id:0u;
     try {
         register_builtins(api,replacement);
         for (auto const& object : scene.objects) {
             auto id = api->create_entity(replacement);
             require(id != 0,"Create entity",api);
-            apply_record(api,replacement,id,object,scene_pawn::is_local(scene,object));
+            apply_record(api,replacement,id,object,
+                localId!=0u && object.node.id==localId);
             nodes.emplace(id, object.node);
             handles.push_back(id);
             stable_ids.push_back(object.node.id);
@@ -181,6 +194,13 @@ void EcsWorld::load(Scene const& scene)
     impl_->scene_nodes = std::move(nodes);
     impl_->authored_handles = std::move(handles);
     impl_->authored_ids = std::move(stable_ids);
+    impl_->position_stamps.clear();
+    impl_->position_stamps.reserve(scene.objects.size());
+    for(std::size_t i=0;i<scene.objects.size();++i) {
+        const auto& p=scene.objects[i].position;
+        impl_->position_stamps.push_back({impl_->authored_handles[i],
+                                          {p.x,p.y,p.z}});
+    }
     impl_->streaming = false;
 }
 
@@ -208,6 +228,7 @@ NsEntity EcsWorld::create(SceneObject const& object)
         api->destroy_entity(impl_->world,id);
         throw;
     }
+    impl_->position_stamps.clear();
     return id;
 }
 
@@ -247,6 +268,7 @@ void EcsWorld::update(NsEntity id, SceneObject const& object)
     validate_scene(current);
     apply_record(impl_->api,impl_->world,id,changed,scene_pawn::is_local(current,changed));
     impl_->scene_nodes[id] = changed.node;
+    impl_->position_stamps.clear();
 }
 
 void EcsWorld::erase(NsEntity id)
@@ -261,6 +283,7 @@ void EcsWorld::erase(NsEntity id)
     }
     require(impl_->api->destroy_entity(impl_->world,id),"Delete ECS entity",impl_->api);
     impl_->scene_nodes.erase(id);
+    impl_->position_stamps.clear();
 }
 
 bool EcsWorld::alive(NsEntity id) const { return impl_->api->is_alive(impl_->world,id) != 0; }
@@ -310,31 +333,47 @@ std::size_t EcsWorld::reconcile_scene_residency(
         throw std::runtime_error("ECS streaming authored index mismatch");
     // Keep all dynamic bodies active even if their authored cell unloads.
     // The runtime's ECS handles are not stable: authored IDs are stable.
+    // One validated pawn index for dense streaming reconciliation.
+    std::unordered_set<std::uint64_t> pawnIds;
+    for(auto const& component:source.components)
+        if(component.type==player_character::pawn_type &&
+           component.version==player_character::version &&
+           player_character::detail::pawn_valid(nullptr,component.version,
+               component.payload.data(),component.payload.size()))
+            pawnIds.insert(component.entity_id);
+    const auto localIndex=scene_pawn::local_index(source);
+    const std::uint64_t localId=localIndex?
+        source.objects[*localIndex].node.id:0u;
     std::size_t changed=0;
     for(std::size_t i=0;i<source.objects.size();++i) {
         auto const& obj=source.objects[i];
         if(obj.node.id!=ids[i] ||
            scene_world.source().objects[i].node.id!=obj.node.id)
             throw std::runtime_error("ECS streaming stable scene ID mismatch");
-        bool const wanted=scene_pawn::is_pawn(source,obj) || obj.mass>0.f || obj.node.cell.empty() ||
+        bool const wanted=pawnIds.count(obj.node.id)!=0u || obj.mass>0.f || obj.node.cell.empty() ||
                           scene_world.object_resident(i);
         auto& handle=handles[i];
         if(wanted && !handle) {
             auto id=impl_->api->create_entity(impl_->world);
             require(id!=0,"Stream ECS entity",impl_->api);
             try {
-                apply_record(impl_->api,impl_->world,id,obj,scene_pawn::is_local(source,obj));
+                apply_record(impl_->api,impl_->world,id,obj,
+                    localId!=0u && obj.node.id==localId);
                 impl_->scene_nodes.emplace(id,obj.node);
             } catch(...) {
                 impl_->api->destroy_entity(impl_->world,id);
                 throw;
             }
             handle=id;
+            if(i<impl_->position_stamps.size())
+                impl_->position_stamps[i].handle=0;
             ++changed;
         } else if(!wanted && handle) {
             require(impl_->api->destroy_entity(impl_->world,handle),
                     "Evict ECS scene entity",impl_->api);
             impl_->scene_nodes.erase(handle);
+            if(i<impl_->position_stamps.size())
+                impl_->position_stamps[i].handle=0;
             handle=0;
             ++changed;
         }
@@ -345,29 +384,44 @@ std::size_t EcsWorld::reconcile_scene_residency(
 
 void EcsWorld::sync_positions(Scene const& scene)
 {
-    if(impl_->streaming) {
-        if(scene.objects.size()!=impl_->authored_handles.size() ||
-           scene.objects.size()!=impl_->authored_ids.size())
-            throw std::runtime_error("Streamed physics/ECS index mismatch");
-        for(std::size_t i=0;i<scene.objects.size();++i) {
-            if(scene.objects[i].node.id!=impl_->authored_ids[i])
-                throw std::runtime_error("Streamed ECS authored ID changed");
-            auto const id=impl_->authored_handles[i];
-            if(!id)continue;
-            auto const& p=scene.objects[i].position;
-            NsPosition position{p.x,p.y,p.z};
-            set_component(id,NS_COMPONENT_POSITION,&position,sizeof(position));
-        }
-        return;
-    }
-    if (scene.objects.size()!=size())
+    sync_positions(scene,scene.objects.size());
+}
+void EcsWorld::sync_positions(Scene const& scene,std::size_t authored_count)
+{
+    if(authored_count>scene.objects.size())
+        throw std::runtime_error("Scene has fewer objects than authored ECS");
+    if(impl_->streaming &&
+       (authored_count!=impl_->authored_handles.size() ||
+        authored_count!=impl_->authored_ids.size()))
+        throw std::runtime_error("Streamed physics/ECS index mismatch");
+    if(!impl_->streaming && authored_count!=size())
         throw std::runtime_error("Physics/ECS entity count mismatch");
-    for (size_t i=0;i<scene.objects.size();++i) {
-        auto const& p=scene.objects[i].position;
+    // One resize only when loading/switching a scene. The common frame
+    // performs O(N) POD comparisons and O(moved) provider writes rather than
+    // O(N) Flecs mutations, for which the 5k-object benchmark paid every frame.
+    if(impl_->position_stamps.size()!=authored_count)
+        impl_->position_stamps.assign(authored_count,{});
+    for(std::size_t i=0;i<authored_count;++i) {
+        if(impl_->streaming &&
+           scene.objects[i].node.id!=impl_->authored_ids[i])
+            throw std::runtime_error("Streamed ECS authored ID changed");
+        const auto& p=scene.objects[i].position;
+        auto& old=impl_->position_stamps[i];
+        if(old.handle &&
+           old.position.x==p.x &&
+           old.position.y==p.y &&
+           old.position.z==p.z)
+            continue; // unchanged authored transform: no ECS invalidation
+        const auto id=impl_->streaming?impl_->authored_handles[i]:at(i);
+        if(!id) {old.handle=0;continue;}
         NsPosition position{p.x,p.y,p.z};
-        set_component(at(i),NS_COMPONENT_POSITION,&position,sizeof(position));
+        require(impl_->api->set(impl_->world,id,NS_COMPONENT_POSITION,
+                                &position,sizeof(position)),
+                "Sync physics position to ECS",impl_->api);
+        old={id,position};
     }
 }
+
 void EcsWorld::step(float seconds, float input_x, float input_z)
 {
     if (!std::isfinite(seconds)||seconds<=0.f||
@@ -386,6 +440,7 @@ void EcsWorld::set_component(NsEntity id,std::string const& key,void const* data
 {
     require(impl_->api->set(impl_->world,id,key.c_str(),data,bytes),
         "Set ECS component",impl_->api);
+    if(key==NS_COMPONENT_POSITION)impl_->position_stamps.clear();
 }
 void EcsWorld::get_component(NsEntity id,std::string const& key,void* data,size_t bytes) const
 {

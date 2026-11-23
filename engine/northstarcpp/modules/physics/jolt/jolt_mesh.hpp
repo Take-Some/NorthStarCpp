@@ -2,6 +2,7 @@
 #pragma once
 #include <northstarcpp/physics_plugin.h>
 #include <northstarcpp/collision_cooker.hpp>
+#include "jolt_math_bridge.hpp"
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -29,7 +30,7 @@ inline j::RefConst<j::Shape> build_hulls(
             if(!std::isfinite(xyz[0])||!std::isfinite(xyz[1])||
                !std::isfinite(xyz[2]))
                 throw std::invalid_argument("Invalid cooked hull vertex");
-            points.push_back(j::Vec3(xyz[0],xyz[1],xyz[2]));
+            points.push_back(northstarcpp::physics::jolt_math::to_jolt_xyz(xyz[0],xyz[1],xyz[2]));
         }
         for(std::uint32_t k=0;k<h.index_count;++k)
             if(h.indices[k]>=h.vertex_count)
@@ -70,7 +71,7 @@ inline j::RefConst<j::Shape> build(
             j::Vec3 p[3];
             for(int n=0;n<3;++n) {
                 auto const v=3*indices[i+n];
-                p[n]=j::Vec3(xyz[v],xyz[v+1],xyz[v+2]);
+                p[n]=northstarcpp::physics::jolt_math::to_jolt_xyz(xyz[v],xyz[v+1],xyz[v+2]);
             }
             triangles.emplace_back(p[0],p[1],p[2],0,i/3);
         }

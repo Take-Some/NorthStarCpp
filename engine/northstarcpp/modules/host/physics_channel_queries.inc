@@ -1,5 +1,9 @@
 // 16-channel filtered ray/sphere queries. Included by host/physics.cpp
 // inside namespace northstarcpp, after PhysicsScene::State definition.
+bool PhysicsScene::supports_channel_queries() const noexcept {
+    return state->channels_api!=nullptr;
+}
+
 std::optional<PhysicsCastHit> PhysicsScene::sweep_sphere_channel(
     Vector3 start,Vector3 end,float radius,std::uint32_t channel,
     bool include_overlaps,std::size_t ignore_index) const {

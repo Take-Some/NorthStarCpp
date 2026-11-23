@@ -72,4 +72,15 @@ int main() {
     CHECK(scratch.material_keys.empty());
     CHECK(scratch.material_vertices("new/project").empty());
     CHECK(scratch.active_material_draws==1);
+
+    // Dense steady scenes keep their lookups; old names age out after shrinking.
+    scratch.reset_project();
+    for (int i = 0; i < 8300; ++i)
+        scratch.material_vertices("material/" + std::to_string(i));
+    scratch.begin_frame();
+    CHECK(scratch.material_indices.size()==8300);
+    CHECK(scratch.material_vertices("material/8299").empty());
+    CHECK(scratch.material_draws[0].first=="material/8299");
+    scratch.begin_frame();
+    CHECK(scratch.material_indices.empty());
 }

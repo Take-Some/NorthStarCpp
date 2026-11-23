@@ -2,6 +2,8 @@
 // No dependency on HWND, Win32 common controls, or Shell file icons.
 #pragma once
 #include <northstarcpp/editor_asset_catalog.hpp>
+#include <northstarcpp/editor_asset_catalog_api.hpp>
+#include <northstarcpp/engine_api_registry.hpp>
 #include <QWidget>
 #include <QFutureWatcher>
 #include <QImage>
@@ -17,6 +19,7 @@
 #include <QMap>
 #include <cstdint>
 
+class QAction;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -38,7 +41,9 @@ class AssetDependencyRegistry;
 class QtContentBrowser final : public QWidget {
     Q_OBJECT
 public:
-    explicit QtContentBrowser(QWidget* parent=nullptr);
+    explicit QtContentBrowser(QWidget* parent=nullptr,
+        std::shared_ptr<api::EngineApiRegistry> registry={},
+        bool publish=true);
     ~QtContentBrowser() override;
     void setContentRoot(QString const& path);
     void setProjectScene(QString const& scene);
@@ -67,9 +72,17 @@ public:
     void focusSearch();
     // Browse to and highlight a project asset; deferred until indexing
     // completes when another scene has just been opened.
-    void revealAsset(QString const& virtualReference);
+    void revealAsset(QString const& virtualReference,bool resolveSceneReference=false);
     void refresh();
     QString selectedAsset() const;
+    // The same read-only engine.editor.assets.* contract can be consumed by
+    // native editor extensions; future V8 bindings must apply capabilities.
+    api::EngineApiRegistry const& engineApiRegistry() const noexcept {return *api_registry_;}
+    std::shared_ptr<const IAssetCatalogReader> assetCatalogApi(bool shared) const {
+        return api_registry_->resolve<IAssetCatalogReader>(
+            shared?"engine.editor.assets.shared":"engine.editor.assets.project",
+            api::ApiContext::editor);
+    }
     int recordCount() const;
     int visibleCount() const;
     void setActiveCollection(QString const& name);
@@ -82,9 +95,15 @@ public:
     // Double-click action: show read-only texture/mesh inspection in a modal.
     void openAssetPreview(QString const& virtualPath);
 signals:
+    // Metadata-only indexing telemetry; no asset contents or source paths.
+    void indexReport(quint64 generation,int projectCount,int sharedCount,
+                     qint64 elapsedMs,QString status);
     void assetActivated(QString virtualPath);
     void sceneSkyChanged();
+    void sceneSkyPreviewTime(double hour);
     void assetSelected(QString virtualPath);
+    void selectActorsUsingAssetRequested(QString reference,bool sharedAsset,
+                                         bool wholeContainer);
     void textEditorRequested(QString absolutePath,bool sharedAsset);
     void uiAssetEditorRequested(QString absolutePath,bool sharedAsset);
     // Keep additional dock instances on the same currently opened project.
@@ -96,6 +115,12 @@ protected:
     bool eventFilter(QObject* watched,QEvent* event) override;
 private:
     AssetCatalog project_catalog_,engine_catalog_;
+    std::shared_ptr<api::EngineApiRegistry> api_registry_;
+    bool publish_api_=true;
+    api::EngineApiRegistry::Lease project_api_lease_,shared_api_lease_;
+    void publishAssetApis(
+        std::shared_ptr<IAssetCatalogReader> project={},
+        std::shared_ptr<IAssetCatalogReader> shared={});
     AssetCatalog const& activeCatalog() const noexcept {
         return engine_selected_?engine_catalog_:project_catalog_;
     }
@@ -104,6 +129,7 @@ private:
     bool engine_selected_=false;
     quint64 thumbnail_generation_=0;
     QString pending_reveal_;
+    bool pending_reveal_for_scene_=false;
     bool editor_dock_mode_=false;
     bool catalog_ready_=false;
     bool import_busy_=false;
@@ -122,6 +148,7 @@ private:
     QComboBox* collections_{};
     QString active_collection_;
     QComboBox* sort_{};
+    QAction* selectActorsUsingAsset_{};
     QToolButton* back_{};
     QToolButton* forward_{};
     QToolButton* up_{};
@@ -159,6 +186,7 @@ private:
     void updateDetails();
     void completeReveal();
     void showMenu(QPoint pos);
+    AssetRecord const* selectedSceneAsset() const;
     void createFolder();
     void importFiles();
     void importSources(QStringList const& sources,QString const& folder);

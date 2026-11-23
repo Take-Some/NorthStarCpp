@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 #include <string_view>
 
@@ -14,6 +15,7 @@ struct Motion {
     float vertical_speed=0.f;   // m/s, positive = ascending
     float fall_distance=0.f;    // metres since highest airborne position
     float impact_speed=0.f;     // downward m/s at landing
+    float velocity_x=0.f,velocity_z=0.f;
     bool grounded=true;
     bool moving=false;
     bool landed=false;          // one physics tick, never a latched event
@@ -28,7 +30,14 @@ struct Event {
 // and grounded state may generate jump/fall/landing.
 class Tracker {
 public:
-    void reset() noexcept {active_=false; motion_={}; peak_y_=0.f;last_down_speed_=0.f;}
+    void reset() noexcept {
+        active_=false;
+        motion_={};
+        previous_={};
+        peak_y_=last_down_speed_=0.f;
+        last_seconds_=blocked_seconds_=probe_delay_=intent_x_=intent_z_=0.f;
+        obstacle_latched_=false;
+    }
     bool active() const noexcept {return active_;}
     Motion const& motion() const noexcept {return motion_;}
     std::vector<Event> step(std::uint64_t pawn,float x,float y,float z,
@@ -52,7 +61,9 @@ public:
         x_=x;y_=y;z_=z;
         // Teleports, streamed sector relocations and physics rewinds must not
         // manufacture impacts, falls or huge locomotion velocities.
-        if(std::hypot(dx,dz)>12.f || std::abs(dy)>12.f) {
+        const float horizontal_distance=std::hypot(dx,dz);
+        if(horizontal_distance>std::min(12.f,35.f*seconds) ||
+           std::abs(dy)>12.f || dy>30.f*seconds) {
             reset();
             active_=true;x_=x;y_=y;z_=z;peak_y_=y;
             motion_.pawn=pawn;motion_.grounded=grounded;
@@ -60,7 +71,11 @@ public:
             return events;
         }
         auto previous=motion_;
-        motion_.horizontal_speed=std::hypot(dx,dz)/seconds;
+        previous_=previous;
+        last_seconds_=seconds;
+        motion_.velocity_x=dx/seconds;
+        motion_.velocity_z=dz/seconds;
+        motion_.horizontal_speed=horizontal_distance/seconds;
         motion_.vertical_speed=dy/seconds;
         motion_.grounded=grounded;
         motion_.landed=false;
@@ -93,7 +108,8 @@ public:
             events.push_back({motion_.vertical_speed>.20f?
                 "player.jump":"player.fall",motion_,previous.state});
         } else if(!previous.grounded&&!grounded &&
-                  std::string_view(previous.state)!=motion_.state && motion_.state=="falling") {
+                  std::string_view(previous.state)!="falling" &&
+                  std::string_view(motion_.state)=="falling") {
             events.push_back({"player.apex",motion_,previous.state});
             events.push_back({"player.fall",motion_,previous.state});
         } else if(!previous.grounded&&grounded)
@@ -105,9 +121,45 @@ public:
             events.push_back({"player.state.changed",motion_,previous.state});
         return events;
     }
+    // Probe on a sharp stop or sustained lack of travel. Latch a confirmed
+    // block until the actor moves again, releases the intent or changes course.
+    template<class Probe>
+    std::optional<Event> obstacle(float intent_x,float intent_z,Probe&& blocking) {
+        const float length=std::hypot(intent_x,intent_z);
+        if(!active_||!motion_.grounded||!previous_.grounded||length<=.20f||
+           !std::isfinite(length)) {
+            blocked_seconds_=probe_delay_=intent_x_=intent_z_=0.f;
+            obstacle_latched_=false;
+            return std::nullopt;
+        }
+        const float x=intent_x/length,z=intent_z/length;
+        const float before=previous_.velocity_x*x+previous_.velocity_z*z;
+        const float now=motion_.velocity_x*x+motion_.velocity_z*z;
+        const bool changed_course=x*intent_x_+z*intent_z_<.7f;
+        intent_x_=x;
+        intent_z_=z;
+        if(changed_course || std::abs(now)>=.35f) {
+            blocked_seconds_=probe_delay_=0.f;
+            obstacle_latched_=false;
+            if(std::abs(now)>=.35f)return std::nullopt;
+        }
+        if(obstacle_latched_)return std::nullopt;
+        blocked_seconds_+=last_seconds_;
+        probe_delay_=std::max(0.f,probe_delay_-last_seconds_);
+        if(probe_delay_>0.f || (before<1.25f && blocked_seconds_<.10f))
+            return std::nullopt;
+        probe_delay_=.12f;
+        if(!blocking(x,z))
+            return std::nullopt;
+        obstacle_latched_=true;
+        return Event{"player.obstacle",motion_,previous_.state};
+    }
 private:
     bool active_=false;
     float x_=0.f,y_=0.f,z_=0.f,peak_y_=0.f,last_down_speed_=0.f;
-    Motion motion_{};
+    float last_seconds_=0.f,blocked_seconds_=0.f,probe_delay_=0.f;
+    float intent_x_=0.f,intent_z_=0.f;
+    bool obstacle_latched_=false;
+    Motion motion_{},previous_{};
 };
 } // namespace northstarcpp::player_action_events

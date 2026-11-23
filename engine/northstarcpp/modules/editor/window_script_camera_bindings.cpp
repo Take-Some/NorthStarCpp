@@ -1,4 +1,5 @@
 #include "window_script_domain_contracts.hpp"
+#include "../shared/console_diagnostics.hpp"
 #include "window_runtime_script_contracts.hpp"
 #include "window_runtime_project_files.hpp"
 #include <northstarcpp/camera_cutscene.hpp>
@@ -81,10 +82,15 @@ void collect_camera_runtime_script_bindings(
             if (args.size()!=2 || !*service.first_person)
                 throw std::invalid_argument("camera.setAngles(yaw,pitch)");
             auto yaw=runtime_script_contracts::script_number(args[0]),pitch=runtime_script_contracts::script_number(args[1]);
-            if (std::abs(yaw)>1000000 || std::abs(pitch)>1.55)
+            // FPS keeps its aiming limit; third-person can orbit vertically.
+            bool const full_orbit=service.camera() &&
+                service.camera()->mode()==CameraMode::third_person;
+            if (std::abs(yaw)>1000000 ||
+                std::abs(pitch)>(full_orbit?1000000.0:1.55))
                 throw std::invalid_argument("Camera angles outside bounds");
             *service.yaw=static_cast<float>(std::remainder(yaw,6.283185307179586));
-            *service.pitch=static_cast<float>(pitch);
+            *service.pitch=static_cast<float>(full_orbit ?
+                std::remainder(pitch,6.283185307179586) : pitch);
             return std::string("null");
         });
         bindings.add("angles",[service](std::string_view json) {
@@ -166,7 +172,7 @@ void collect_camera_runtime_script_bindings(
             if (a<0 || a>1 || t<0 || t>10) throw std::invalid_argument("Camera shake limits");
             service.camera()->shake(static_cast<float>(a),static_cast<float>(t));
             if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE"))
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WEAPON FX TRACE] camera recoil amplitude=%.4f duration=%.3f\n",a,t);
             return std::string("null");
         });
@@ -180,7 +186,7 @@ void collect_camera_runtime_script_bindings(
                 static_cast<float>(runtime_script_contracts::script_number(args[1])),
                 static_cast<float>(runtime_script_contracts::script_number(args[2])));
             if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE"))
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WEAPON FX TRACE] angular recoil pitch=%s yaw=%s\n",
                     args[0].c_str(),args[1].c_str());
             return std::string("null");

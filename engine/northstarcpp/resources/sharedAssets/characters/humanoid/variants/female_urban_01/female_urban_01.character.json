@@ -1,0 +1,83 @@
+{
+  "schema": "northstar.character.v1",
+  "id": "characters/humanoid/variants/female_urban_01",
+  "display_name": "Female Urban 01",
+  "skeleton_preset": "humanoid.female.base",
+  "model": "characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
+  "skeleton": "characters/humanoid/skeletons/female_base.ymt",
+  "appearance": {
+    "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat",
+    "textures": "characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd",
+    "original_source_material": "crowd__districts_wa_casual_01_d",
+    "original_source_mesh": "base/characters/appearances/light_crowd/proxy/crowd__districts_wa_casual_01/crowd__districts_wa_casual_01.mesh",
+    "composite_source": "crowd__districts_wa_casual_01",
+    "source_base_body_material": "01_ca_pale",
+    "base_body_source_mesh": "base/characters/common/base_bodies/woman_average/t0_000_wa_base__full_lc.mesh",
+    "hair_source": "characters/humanoid/variants/female_urban_01/source/hair/modern_bob.glb",
+    "hair_profile": "black_carbon",
+    "hair_material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@hair"
+  },
+  "animations": [
+    {
+      "state": "idle",
+      "source": "characters/humanoid/variants/female_urban_01/animations/idle.ycd",
+      "clip": "idle"
+    },
+    {
+      "state": "walk",
+      "source": "characters/humanoid/variants/female_urban_01/animations/walk.ycd",
+      "clip": "walk"
+    },
+    {
+      "state": "walk_backward",
+      "source": "characters/humanoid/variants/female_urban_01/animations/walk_backward.ycd",
+      "clip": "walk_backward"
+    },
+    {
+      "state": "run",
+      "source": "characters/humanoid/variants/female_urban_01/animations/run.ycd",
+      "clip": "run"
+    },
+    {
+      "state": "sprint",
+      "source": "characters/humanoid/variants/female_urban_01/animations/sprint.ycd",
+      "clip": "sprint"
+    },
+    {
+      "state": "jump",
+      "source": "characters/humanoid/variants/female_urban_01/animations/jump.ycd",
+      "clip": "jump"
+    },
+    {
+      "state": "fall",
+      "source": "characters/humanoid/variants/female_urban_01/animations/fall.ycd",
+      "clip": "fall"
+    },
+    {
+      "state": "land_soft",
+      "source": "characters/humanoid/variants/female_urban_01/animations/land_soft.ycd",
+      "clip": "land_soft"
+    },
+    {
+      "state": "land_medium",
+      "source": "characters/humanoid/variants/female_urban_01/animations/land_medium.ycd",
+      "clip": "land_medium"
+    },
+    {
+      "state": "land_hard",
+      "source": "characters/humanoid/variants/female_urban_01/animations/land_hard.ycd",
+      "clip": "land_hard"
+    }
+  ],
+  "authoring": {
+    "source_geometry": "13 source-backed high-definition volumetric skinned parts",
+    "materials": "RED4 original face, fabric and global normal maps; full multilayer shading pending",
+    "runtime_gpu_skinning_verified": false,
+    "full_locomotion_graph_verified": false,
+    "animation_source": "Original RED4 female woman_base animations; 30Hz export; no synthetic keys"
+  },
+  "animation_library": "characters/humanoid/variants/female_urban_01/animations/animations.xml",
+  "runtime_profile": "characters/female_urban_01/character.xml",
+  "composite_manifest": "characters/humanoid/variants/female_urban_01/hd_import_audit.json",
+  "assembly": "characters/humanoid/variants/female_urban_01/assembly.json"
+}

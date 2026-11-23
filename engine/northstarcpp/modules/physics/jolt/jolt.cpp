@@ -22,25 +22,40 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 
 #include <northstarcpp/physics_plugin.h>
+#include <northstarcpp/physics_clock_plugin.h>
+#include <northstarcpp/physics_support_motion_plugin.h>
+#include <northstarcpp/physics_ragdoll_plugin.h>
+#include <northstarcpp/physics_ragdoll_motor_plugin.h>
+#include <northstarcpp/physics_rebase_plugin.h>
 #include <northstarcpp/physics_terrain_streaming_api.h>
 #include <northstarcpp/physics_vehicle_plugin.h>
+#include <northstarcpp/physics_vehicle_frame_plugin.h>
+#include <northstarcpp/physics_vehicle_occupants_plugin.h>
 #include "module_provider.hpp"
 #include "jolt_mesh.hpp"
+#include "jolt_math_bridge.hpp"
 #include "jolt_response_layers.hpp"
+#include "jolt_direction_change.hpp"
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <optional>
 #include <map>
 #include <unordered_map>
@@ -137,6 +152,9 @@ struct Body {
     std::uint32_t object_type=0;
     std::uint32_t triangle_count=0;
     std::vector<std::uint32_t> triangle_materials;
+    // Unmoved static body poses can be served from immutable source data.
+    bool cached_static_pose_valid=false;
+    NorthStarBodyPose cached_static_pose{};
 };
 
 struct World {
@@ -180,7 +198,7 @@ struct World {
 
             float const half = input.size * 0.5f;
             j::RefConst<j::Shape> shape = new j::BoxShape(j::Vec3(half, half, half));
-            j::BodyCreationSettings setup(shape, j::RVec3(input.x, input.y + half, input.z),
+            j::BodyCreationSettings setup(shape, northstarcpp::physics::jolt_math::to_jolt_position({input.x,input.y+half,input.z}),
                 j::Quat::sIdentity(),
                 input.mass > 0.f ? j::EMotionType::Dynamic : j::EMotionType::Static,
                 input.mass > 0.f ? layers::dynamic_body : layers::static_body);
@@ -203,6 +221,12 @@ struct World {
             if (id.IsInvalid())
                 throw std::runtime_error("Jolt rigid body creation failed");
             bodies.push_back({id, half, input.mass == 0.f});
+            if(input.mass==0.f) {
+                auto& cached=bodies.back();
+                cached.cached_static_pose_valid=true;
+                cached.cached_static_pose={input.x,input.y,input.z,
+                    {1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f}};
+            }
             if (input.initially_controlled) {
                 player = id;
                 controlled_index = n;
@@ -213,6 +237,9 @@ struct World {
 
     ~World()
     {
+        for(auto& [actor,ragdoll]:ragdolls)
+            ragdoll->RemoveFromPhysicsSystem();
+        ragdolls.clear();
         for(auto& entry:vehicles) {
             if(entry.second.constraint) {
                 physics.RemoveStepListener(entry.second.constraint);
@@ -243,6 +270,8 @@ struct World {
     }
 
     void possess_body(std::uint32_t index) {
+        if(endorphin_suspended)
+            throw std::invalid_argument("Cannot switch Pawn during ragdoll");
         if(index!=UINT32_MAX &&
            (index>=bodies.size() || !bodies[index].alive ||
             !bodies[index].resident || bodies[index].is_static ||
@@ -259,6 +288,7 @@ struct World {
         sprinting=false;
         root_motion_x=root_motion_z=root_motion_duration=0.f;
         root_motion_motor_active=false;
+        direction_change.reset();
         if(!player.IsInvalid()) {
             auto const cfg=motors.find(index);
             iface.SetGravityFactor(player,cfg==motors.end()?1.f:
@@ -281,7 +311,7 @@ struct World {
            cfg.gravity_scale<0.f || cfg.gravity_scale>20.f)
             throw std::invalid_argument("Invalid Jolt CharacterMotor parameters");
         motors[index]=cfg;
-        if(index==controlled_index && !player.IsInvalid())
+        if(index==controlled_index && !player.IsInvalid() &&!endorphin_suspended)
             physics.GetBodyInterface().SetGravityFactor(player,cfg.gravity_scale);
     }
     struct AiIntent {float x=0.f,z=0.f,speed=0.f;};
@@ -310,7 +340,7 @@ struct World {
     // teleport. Collision clipping is performed by PhysicsSystem::Update.
     void queue_root_motion(std::uint32_t index,
         float dx,float dy,float dz,float duration) {
-        if(index!=controlled_index ||player.IsInvalid()||
+        if(endorphin_suspended ||index!=controlled_index ||player.IsInvalid()||
            !std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz)||
            !std::isfinite(duration)||duration<=0.f||duration>.25f||
            std::abs(dy)>.00001f || // No unswept vertical root movement.
@@ -323,13 +353,72 @@ struct World {
         root_motion_duration+=duration;
     }
 
+    // The velocity-controlled Pawn must not continuously drive itself into
+    // immovable level geometry: contact Baumgarte alone has a persistent
+    // penetration offset proportional to speed * dt.
+    // This cast is ONLY an input-motor guard against static solid bodies.
+    // Dynamic bodies and moving kinematic carriers keep Jolt impulses.
+    j::Vec3 limit_static_motor_velocity(j::Vec3 commanded) {
+        if(player.IsInvalid() || controlled_index>=bodies.size())
+            return commanded;
+        const float vx=commanded.GetX(),vz=commanded.GetZ();
+        if(!std::isfinite(vx) || !std::isfinite(vz) ||
+           std::hypot(vx,vz)<1.e-4f)return commanded;
+        const auto& controlled=bodies[controlled_index];
+        if(!controlled.alive || !controlled.resident || controlled.is_static)
+            return commanded;
+        auto& iface=physics.GetBodyInterface();
+        // The box is centred at y + half. Use slightly shrunken spherical
+        // clearance, avoiding a zero-fraction cast against the ground plane.
+        const float radius=std::clamp(controlled.half-.015f,.015f,1.95f);
+        j::SphereShape shape(radius);
+        const auto center=iface.GetPosition(player);
+        // Probe above the ground contact patch to avoid cancelling legitimate
+        // horizontal movement due to a zero-distance floor hit.
+        const j::RVec3 position(
+            center.GetX(),center.GetY()+std::max(.1f,controlled.half*.30f),
+            center.GetZ());
+        const j::Vec3 displacement{
+            vx*static_cast<float>(fixed_step),0.f,
+            vz*static_cast<float>(fixed_step)};
+        j::RShapeCast cast(&shape,j::Vec3::sReplicate(1.f),
+            j::RMat44::sTranslation(position),displacement);
+        j::ShapeCastSettings settings;
+        settings.mBackFaceModeTriangles=j::EBackFaceMode::CollideWithBackFaces;
+        settings.mBackFaceModeConvex=j::EBackFaceMode::CollideWithBackFaces;
+        struct StaticBlocking final : j::ObjectLayerFilter {
+            northstarcpp::jolt_collision::Registry const& registry;
+            j::ObjectLayer player_layer;
+            StaticBlocking(northstarcpp::jolt_collision::Registry const& r,
+                           j::ObjectLayer p):registry(r),player_layer(p){}
+            bool ShouldCollide(j::ObjectLayer other) const override {
+                return !northstarcpp::jolt_collision::dynamic(other) &&
+                    registry.pair_allowed(player_layer,other) &&
+                    !registry.pair_overlap(player_layer,other);
+            }
+        } solid(registry,iface.GetObjectLayer(player));
+        j::IgnoreSingleBodyFilter ignore(player);
+        j::ClosestHitCollisionCollector<j::CastShapeCollector> collector;
+        physics.GetNarrowPhaseQuery().CastShape(cast,settings,position,
+            collector,{},solid,ignore);
+        if(!collector.HadHit())return commanded;
+        const float portion=std::clamp(collector.mHit.mFraction-.001f,0.f,1.f);
+        // No position teleport: linear velocity is reduced before Jolt's
+        // authoritative fixed-step integration.
+        return {vx*portion,commanded.GetY(),vz*portion};
+    }
+
     void step(float delta, float input_x, float input_z)
     {
         if (!std::isfinite(delta) || delta <= 0.f)
             return;
+        // Physical ragdoll and seated actors have no Player motor state.
+        // The next controlled movement must not inherit a pending turn.
+        if(endorphin_suspended ||occupant_attached(controlled_index))
+            direction_change.reset();
 
-        float x = sanitized_input(input_x);
-        float z = sanitized_input(input_z);
+        float x = endorphin_suspended?0.f:sanitized_input(input_x);
+        float z = endorphin_suspended?0.f:sanitized_input(input_z);
         auto const cfg=motors.find(controlled_index);
         float const desired_speed=(cfg==motors.end()?
             (sprinting?player_sprint_speed:player_speed):
@@ -368,7 +457,8 @@ struct World {
         // City passengers ride the dynamic mass-bearing Jolt compound deck,
         // not its independently rendered visual tiles. The character motor
         // must preserve the carrier's velocity rather than braking it to zero.
-        if(steps>0 && !player.IsInvalid() && physics_dt>1.e-5f &&
+        if(steps>0 && !endorphin_suspended && !occupant_attached(controlled_index) &&
+           !player.IsInvalid() && physics_dt>1.e-5f &&
            iface.GetLinearVelocity(player).GetY()<1.f) {
             auto const pos=iface.GetPosition(player);
             auto const half=(controlled_index<bodies.size())?
@@ -394,7 +484,8 @@ struct World {
         // A single missed Jolt contact cannot turn base velocity off for
         // one frame and double it on the next frame's reacquisition.
         // Retain only the SAME CityRoot while the Pawn remains on its deck.
-        if(!on_kinematic_support && player_city_base &&
+        if(!endorphin_suspended && !occupant_attached(controlled_index) &&
+           !on_kinematic_support && player_city_base &&
            player_city_grace_seconds>0.f && steps>0 &&
            !player.IsInvalid() &&
            iface.GetLinearVelocity(player).GetY()<1.f) {
@@ -434,7 +525,8 @@ struct World {
         if(on_kinematic_support && !player.IsInvalid() &&
            std::hypot(support_vx,support_vz)>.001f)
             iface.ActivateBody(player);
-        if(steps>0 && !on_kinematic_support && !player.IsInvalid() &&
+        if(steps>0 && !endorphin_suspended && !occupant_attached(controlled_index) &&
+           !on_kinematic_support && !player.IsInvalid() &&
            !kinematic_platforms.empty() &&
            physics_dt>1.e-5f &&
            iface.GetLinearVelocity(player).GetY()<1.f) {
@@ -495,16 +587,26 @@ struct World {
                 remaining_root_z-=step_z;
                 remaining_root_seconds-=consumed;
             }
-            if (!player.IsInvalid()) {
-                if (x != 0.f || z != 0.f || root_vx!=0.f || root_vz!=0.f)
+            if (!player.IsInvalid() &&!endorphin_suspended) {
+                if (!occupant_attached(controlled_index) &&
+                    (x != 0.f || z != 0.f || root_vx!=0.f || root_vz!=0.f))
                     iface.ActivateBody(player);
-                if (physics.GetBodyInterface().IsActive(player)) {
+                if (!occupant_attached(controlled_index) &&
+                    physics.GetBodyInterface().IsActive(player)) {
                     float vertical = iface.GetLinearVelocity(player).GetY();
                     auto velocity=iface.GetLinearVelocity(player);
                     // An airborne pawn must retain its launch/platform
                     // velocity when there is no steering input. Do not erase
                     // inertia the first frame after leaving a moving deck.
                     bool const airborne=std::abs(vertical)>.65f;
+                    // The animation may still send old-direction root
+                    // displacement after a reverse key press. Do not let
+                    // that stale translation defeat grounded braking.
+                    if(!airborne && std::hypot(x,z)>.12f &&
+                       std::hypot(root_vx,root_vz)>.01f &&
+                       (x*root_vx+z*root_vz)<
+                           .42f*std::hypot(x,z)*std::hypot(root_vx,root_vz))
+                        root_vx=root_vz=0.f;
                     // Root motion is a sampled displacement command, not an
                     // acceleration target. Braking the root-driven motor once
                     // after consumption prevents extra substeps from replaying
@@ -525,13 +627,50 @@ struct World {
                     auto const previous_vz=on_kinematic_support?last_support_vz:0.f;
                     auto const relative_x=velocity.GetX()-previous_vx;
                     auto const relative_z=velocity.GetZ()-previous_vz;
-                    iface.SetLinearVelocity(player,j::Vec3(
-                         support_vx+relative_x+
-                             (x*desired_speed+root_vx-relative_x)*accel,
-                        vertical,
-                         support_vz+relative_z+
-                             (z*desired_speed+root_vz-relative_z)*accel));
-                    root_motion_motor_active=root_active;
+                    // Brake velocity RELATIVE to the carrier (moving
+                    // trains/cities retain their correct world motion).
+                    // The neutral-input traction path must not carry the
+                    // last animation step's velocity past its duration.
+                    auto const turn=direction_change.update(
+                        relative_x,relative_z,x*desired_speed,z*desired_speed,
+                        static_cast<float>(fixed_step),!airborne,
+                        root_active || root_stopping);
+                    if(turn.stopped &&
+                       std::getenv("NORTHSTARCPP_QA_DIRECTION_STOP")) {
+                        std::fprintf(stderr,
+                            "[QA] [engine.player.direction] phase=stopped"
+                            " tick=%llu request=(%.3f,%.3f)"
+                            " relative=(%.4f,%.4f)"
+                            " support=(%.3f,%.3f) plant=adaptive\n",
+                            static_cast<unsigned long long>(completed_ticks),
+                            x*desired_speed,z*desired_speed,
+                            turn.velocity_x,turn.velocity_z,support_vx,support_vz);
+                    }
+                    float command_x=turn.braking?turn.velocity_x:
+                        relative_x+(x*desired_speed+root_vx-relative_x)*accel;
+                    float command_z=turn.braking?turn.velocity_z:
+                        relative_z+(z*desired_speed+root_vz-relative_z)*accel;
+                    // Bound ground acceleration, not just a blend factor:
+                    // default accel=1 must not snap from rest to running
+                    // velocity in a single 120 Hz physics tick.
+                    if(!turn.braking && !root_active && !root_stopping && !airborne) {
+                        float const acceleration_limit=cfg==motors.end()?
+                            8.5f:std::clamp(cfg->second.acceleration*.75f,
+                                              5.f,11.f);
+                        float const max_delta=acceleration_limit*
+                            static_cast<float>(fixed_step);
+                        float const dx=command_x-relative_x;
+                        float const dz=command_z-relative_z;
+                        float const length=std::hypot(dx,dz);
+                        if(length>max_delta && length>1.e-6f) {
+                            float const scale=max_delta/length;
+                            command_x=relative_x+dx*scale;
+                            command_z=relative_z+dz*scale;
+                        }
+                    }
+                    iface.SetLinearVelocity(player,limit_static_motor_velocity(j::Vec3(
+                         support_vx+command_x,vertical,support_vz+command_z)));
+                    root_motion_motor_active=root_active&&!turn.braking;
                 }
             }
             // Every AI Pawn owns an independent velocity command. Jolt
@@ -539,6 +678,7 @@ struct World {
             // Collision constraints, gravity and contact forces remain active.
             for(auto const& [ai_index,intent]:ai_motor_intents) {
                 if(ai_index>=bodies.size() || ai_index==controlled_index ||
+                   occupant_attached(ai_index) ||
                    !bodies[ai_index].alive || !bodies[ai_index].resident ||
                    bodies[ai_index].is_static)continue;
                 auto const id=bodies[ai_index].id;
@@ -559,7 +699,8 @@ struct World {
             // after integration, correct only tiny solver slip in X/Z.
             // This removes one-frame chasing while preserving gravity and
             // physical player/deck collision in Y.
-            bool const lock_local_frame=current_city_base.has_value() &&
+            bool const lock_local_frame=!endorphin_suspended &&!occupant_attached(controlled_index) &&
+                current_city_base.has_value() &&
                 !player.IsInvalid() &&
                 std::abs(x)+std::abs(z)+std::abs(root_vx)+
                 std::abs(root_vz)<.0001f &&
@@ -573,6 +714,7 @@ struct World {
             // Apply project-native massive tracked city suspension and drive
             // forces at each fixed physics step, not once per render frame.
             advance_city_vehicles(static_cast<float>(fixed_step));
+            prepare_vehicle_frame_samples();
             auto error = physics.Update(static_cast<float>(fixed_step), 1,
                 &temporary_allocator, &jobs);
             if(error==j::EPhysicsUpdateError::None && lock_local_frame) {
@@ -594,9 +736,14 @@ struct World {
                         j::EActivation::Activate);
                 }
             }
+            if(error==j::EPhysicsUpdateError::None) {
+                sync_mounted_occupants();
+                capture_vehicle_frame_samples();
+            }
             if (error != j::EPhysicsUpdateError::None)
                 throw std::runtime_error("Jolt Physics Update reported an error");
             elapsed -= fixed_step;
+            ++completed_ticks;
         }
         if(stepped) {
             root_motion_x=root_motion_z=root_motion_duration=0.f;
@@ -652,7 +799,7 @@ struct World {
 
     void jump()
     {
-        if (!grounded()) return;
+        if (endorphin_suspended ||!grounded()) return;
         // Explicit jump detaches from the moving base; world-space takeoff
         // velocity is retained by the existing Jolt motor.
         player_city_base.reset();
@@ -695,6 +842,9 @@ struct World {
             moved_static_deltas.erase(index);
             return;
         }
+        // Once relocated or turned into a kinematic carrier, always read its
+        // authoritative pose from Jolt (including rotation) from now on.
+        bodies[index].cached_static_pose_valid=false;
         const bool driven=body.resident && body.collision_enabled &&
             horizontal<=6.f && std::abs(dy)<.12f;
         if(driven) {
@@ -728,6 +878,26 @@ struct World {
         iface.SetPosition(body.id,target,j::EActivation::DontActivate);
     }
 
+    // Initial rotation of a freely simulated pickup. Update the actual
+    // Jolt body quaternion: the renderer reads this authoritative pose.
+    void rotate_dynamic_body(uint32_t index,float x,float y,float z)
+    {
+        if(index>=bodies.size() || !bodies[index].alive ||
+           bodies[index].is_static)
+            throw std::invalid_argument("Dynamic Jolt body required for rotation");
+        for(float angle:{x,y,z})
+            if(!std::isfinite(angle) || std::abs(angle)>360000.f)
+                throw std::invalid_argument("Invalid dynamic Jolt body rotation");
+        constexpr float radians=0.01745329251994329577f;
+        auto const q =
+            j::Quat::sRotation(j::Vec3::sAxisZ(),z*radians) *
+            j::Quat::sRotation(j::Vec3::sAxisY(),y*radians) *
+            j::Quat::sRotation(j::Vec3::sAxisX(),x*radians);
+        auto& iface=physics.GetBodyInterface();
+        iface.SetRotation(bodies[index].id,q,j::EActivation::Activate);
+        iface.SetAngularVelocity(bodies[index].id,j::Vec3::sZero());
+    }
+
     uint32_t add_runtime_body(NorthStarRigidBody const& input)
     {
         if (bodies.size() >= 16384u || input.initially_controlled ||
@@ -757,6 +927,12 @@ struct World {
             throw std::runtime_error("Jolt runtime body allocation failed");
         try {
             bodies.push_back({id, half, input.mass == 0.f});
+            if(input.mass==0.f) {
+                auto& cached=bodies.back();
+                cached.cached_static_pose_valid=true;
+                cached.cached_static_pose={input.x,input.y,input.z,
+                    {1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f}};
+            }
         } catch (...) {
             iface.RemoveBody(id);
             iface.DestroyBody(id);
@@ -782,6 +958,8 @@ struct World {
         if (index < initial_body_count || index >= bodies.size() ||
             !bodies[index].alive)
             throw std::invalid_argument("Stale or authored Jolt body index");
+        if(mounted_occupants.count(index))
+            throw std::runtime_error("Cannot destroy a seated Pawn");
         auto& entry = bodies[index];
         auto& iface = physics.GetBodyInterface();
         if (entry.resident) iface.RemoveBody(entry.id);
@@ -1208,6 +1386,10 @@ struct World {
                 output[n].rotation[0] = output[n].rotation[4] = output[n].rotation[8] = 1.f;
                 continue;
             }
+            if(body.cached_static_pose_valid) {
+                output[n]=body.cached_static_pose;
+                continue;
+            }
             j::RVec3 pos = iface.GetPosition(body.id);
             j::Quat rot = iface.GetRotation(body.id);
             j::Vec3 x = rot.RotateAxisX();
@@ -1223,6 +1405,152 @@ struct World {
     }
 
     #include "jolt_vehicle_methods.inc"
+    #include "jolt_vehicle_occupants.inc"
+
+
+    // Reversible provider-local snapshot. Geometry/terrain shapes are body-
+    // local; shifting the body transform shifts all collision triangles.
+    struct RebaseSnapshot final {
+        World const* owner=nullptr;
+        std::uint64_t fixed_tick=0;
+        std::size_t body_count=0;
+        // Ragdoll bodies are independent Jolt physics entities.
+        std::vector<std::pair<std::uint64_t,std::vector<j::BodyID>>> ragdoll_ids;
+        std::vector<std::pair<j::BodyID,j::RVec3>> positions;
+        std::vector<std::pair<std::uint32_t,std::pair<j::RVec3,j::RVec3>>> vehicles;
+        std::unordered_map<std::uint32_t,j::RVec3> pending_platform_moves;
+    };
+    std::unique_ptr<RebaseSnapshot> capture_rebase() const {
+        auto result=std::make_unique<RebaseSnapshot>();
+        result->owner=this;
+        result->fixed_tick=completed_ticks;
+        result->body_count=bodies.size();
+        auto const& iface=physics.GetBodyInterface();
+        const auto capture=[&](j::BodyID id) {
+            if(!id.IsInvalid())
+                result->positions.emplace_back(id,iface.GetPosition(id));
+        };
+        capture(ground);
+        for(auto const& body:bodies)if(body.alive)capture(body.id);
+        for(auto id:static_meshes)capture(id);
+        for(auto const& [key,id]:terrain_bodies)capture(id);
+        for(auto const& [actor,ragdoll]:ragdolls) {
+            auto const ids=ragdoll->GetBodyIDs();
+            result->ragdoll_ids.emplace_back(actor,
+                std::vector<j::BodyID>(ids.begin(),ids.end()));
+            for(auto const id:ids)capture(id);
+        }
+        std::sort(result->ragdoll_ids.begin(),result->ragdoll_ids.end(),
+            [](auto const& a,auto const& b){return a.first<b.first;});
+        for(auto const& [index,record]:vehicles)
+            result->vehicles.push_back({index,{
+                record.previous_position,record.current_position}});
+        result->pending_platform_moves=pending_platform_moves;
+        return result;
+    }
+    static bool same_position(j::RVec3 a,j::RVec3 b) {
+        return a.GetX()==b.GetX() && a.GetY()==b.GetY() &&
+               a.GetZ()==b.GetZ();
+    }
+    bool validate_rebase(RebaseSnapshot const& s,
+                         double dx,double dy,double dz) const {
+        if(s.owner!=this || s.fixed_tick!=completed_ticks ||
+           s.body_count!=bodies.size() ||
+           !std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz) ||
+           std::max({std::abs(dx),std::abs(dy),std::abs(dz)})>1000000.)
+            return false;
+        std::size_t expected=ground.IsInvalid()?0:1;
+        for(auto const& body:bodies)if(body.alive)++expected;
+        expected+=static_meshes.size()+terrain_bodies.size();
+        if(s.ragdoll_ids.size()!=ragdolls.size())return false;
+        for(auto const& [actor,ids]:s.ragdoll_ids) {
+            auto const it=ragdolls.find(actor);
+            if(it==ragdolls.end())return false;
+            auto const actual=it->second->GetBodyIDs();
+            if(ids.size()!=actual.size() ||
+               !std::equal(ids.begin(),ids.end(),actual.begin()))
+                return false;
+            expected+=ids.size();
+        }
+        if(s.positions.size()!=expected ||
+           s.vehicles.size()!=vehicles.size() ||
+           s.pending_platform_moves.size()!=pending_platform_moves.size())
+            return false;
+        auto const& iface=physics.GetBodyInterface();
+        for(auto const& [id,p]:s.positions) {
+            if(!same_position(iface.GetPosition(id),p))return false;
+            for(double value:{
+                double(p.GetX())+dx,double(p.GetY())+dy,double(p.GetZ())+dz})
+                if(!std::isfinite(value)||std::abs(value)>10000000.)
+                    return false;
+        }
+        for(auto const& [index,pose]:s.vehicles) {
+            auto it=vehicles.find(index);
+            if(it==vehicles.end() ||
+               !same_position(it->second.previous_position,pose.first) ||
+               !same_position(it->second.current_position,pose.second))
+                return false;
+        }
+        for(auto const& [index,pos]:s.pending_platform_moves) {
+            auto it=pending_platform_moves.find(index);
+            if(it==pending_platform_moves.end() ||
+               !same_position(it->second,pos))return false;
+        }
+        return true;
+    }
+    static j::RVec3 moved(j::RVec3 p,double dx,double dy,double dz) {
+        return j::RVec3(p.GetX()+dx,p.GetY()+dy,p.GetZ()+dz);
+    }
+    bool apply_rebase(RebaseSnapshot const& snapshot,
+                      double dx,double dy,double dz) {
+        if(!validate_rebase(snapshot,dx,dy,dz))return false;
+        auto& iface=physics.GetBodyInterface();
+        for(auto const& [id,position]:snapshot.positions)
+            iface.SetPosition(id,moved(position,dx,dy,dz),
+                              j::EActivation::DontActivate);
+        // Rebase is rare. Update cached static positions once per rebase,
+        // using the same world-space translation as the Jolt physics bodies.
+        for(auto& body:bodies)
+            if(body.cached_static_pose_valid) {
+                body.cached_static_pose.x=float(double(body.cached_static_pose.x)+dx);
+                body.cached_static_pose.y=float(double(body.cached_static_pose.y)+dy);
+                body.cached_static_pose.z=float(double(body.cached_static_pose.z)+dz);
+            }
+        for(auto const& [index,pose]:snapshot.vehicles) {
+            auto& v=vehicles.at(index);
+            v.previous_position=moved(pose.first,dx,dy,dz);
+            v.current_position=moved(pose.second,dx,dy,dz);
+        }
+        for(auto const& [index,pos]:snapshot.pending_platform_moves)
+            pending_platform_moves.at(index)=moved(pos,dx,dy,dz);
+        physics.OptimizeBroadPhase();
+        return true;
+    }
+    bool restore_rebase(RebaseSnapshot const& snapshot) {
+        if(snapshot.owner!=this || snapshot.body_count!=bodies.size() ||
+           snapshot.fixed_tick!=completed_ticks)return false;
+        auto& iface=physics.GetBodyInterface();
+        for(auto const& [id,position]:snapshot.positions)
+            iface.SetPosition(id,position,j::EActivation::DontActivate);
+        // Rollback is an exceptional operation: refresh immutable poses once
+        // from Jolt rather than carrying a potentially rounded rebase delta.
+        for(auto& body:bodies)
+            if(body.alive && body.cached_static_pose_valid) {
+                const auto position=iface.GetPosition(body.id);
+                body.cached_static_pose.x=float(position.GetX());
+                body.cached_static_pose.y=float(position.GetY())-body.half;
+                body.cached_static_pose.z=float(position.GetZ());
+            }
+        for(auto const& [index,pose]:snapshot.vehicles) {
+            auto it=vehicles.find(index);
+            if(it==vehicles.end())return false;
+            it->second.previous_position=pose.first;
+            it->second.current_position=pose.second;
+        }
+        pending_platform_moves=snapshot.pending_platform_moves;
+        physics.OptimizeBroadPhase();
+        return true;
+    }
 
     Library& initialization;
     BroadPhaseLayers broad_phase;
@@ -1242,6 +1570,7 @@ struct World {
     bool sprinting=false;
     float root_motion_x=0.f,root_motion_z=0.f,root_motion_duration=0.f;
     bool root_motion_motor_active=false;
+    northstarcpp::jolt_character::StopBeforeTurn direction_change;
     std::unordered_map<std::uint32_t,AiIntent> ai_motor_intents;
     std::vector<Body> bodies;
     // A true Kinematic platform drives all Jolt dynamic objects by contact.
@@ -1262,6 +1591,12 @@ struct World {
     bool terrain_broadphase_dirty=false;
     std::vector<std::vector<std::uint32_t>> static_mesh_materials;
     double elapsed = 0.0;
+    std::uint64_t completed_ticks=0;
+    std::unordered_map<std::uint64_t,j::Ref<j::Ragdoll>> ragdolls;
+    std::unordered_set<std::uint64_t> recovering_ragdolls;
+    struct SuspendedPawn {uint64_t actor;uint32_t index;float gravity;};
+    std::optional<SuspendedPawn> endorphin_suspended;
+    j::CollisionGroup::GroupID next_ragdoll_group=1;
 };
 
 void* create(const NorthStarRigidBody* objects, uint32_t count)
@@ -1462,6 +1797,14 @@ int query_responses(void* world,uint32_t index,uint32_t* type,
         static_cast<World*>(world)->query_responses(index,type,responses,6);
     });
 }
+uint32_t drain_impact_events(void* world,
+    NorthStarPhysicsImpactEvent* events,uint32_t capacity) {
+    if(!world || capacity>1024u || (!events&&capacity))return 0;
+    return static_cast<World*>(world)->contact_events.drain_impacts(events,capacity);
+}
+const NorthStarPhysicsImpactsApi impacts_api{
+    NORTHSTARCPP_PHYSICS_IMPACTS_ABI,
+    sizeof(NorthStarPhysicsImpactsApi),drain_impact_events};
 uint32_t drain_contacts(void* world,NorthStarPhysicsContactEvent* events,
                         uint32_t capacity) {
     if(!world)return 0;
@@ -1519,6 +1862,14 @@ const NorthStarPhysicsBodyMaterialApi body_material_api{
 
 const NorthStarPhysicsRuntimeApi runtime_api{
     NORTHSTARCPP_PHYSICS_RUNTIME_ABI, add_runtime_body, remove_runtime_body};
+int rotate_dynamic_body(void* world,uint32_t index,float x,float y,float z) {
+    return guarded([&] {
+        if(!world)throw std::invalid_argument("Missing Jolt orientation world");
+        static_cast<World*>(world)->rotate_dynamic_body(index,x,y,z);
+    });
+}
+const NorthStarPhysicsBodyOrientationApi body_orientation_api{
+    NORTHSTARCPP_PHYSICS_BODY_ORIENTATION_ABI,rotate_dynamic_body};
 
 int create_vehicle(void* world,std::uint32_t index,
     NorthStarVehicleRig const* rig,float yaw) {
@@ -1561,11 +1912,24 @@ std::uint32_t get_vehicle_wheel_count(void* world,std::uint32_t index) {
     auto at=cars.find(index);
     return at==cars.end()?0u:at->second.wheel_count;
 }
+int get_interpolated_vehicle_pose(void* world,std::uint32_t index,
+    NorthStarPhysicsVehiclePose* out,float* alpha,std::uint64_t* tick) {
+    return guarded([&] {
+        if(!world||!out||!alpha||!tick||out->size<sizeof(*out))
+            throw std::invalid_argument("Invalid Jolt vehicle frame request");
+        static_cast<World const*>(world)->vehicle_interpolated_pose(
+            index,*out,*alpha,*tick);
+    });
+}
+NorthStarPhysicsVehicleFrameApi const vehicle_frame_api{
+    NORTHSTARCPP_PHYSICS_VEHICLE_FRAME_ABI,
+    sizeof(NorthStarPhysicsVehicleFrameApi),get_interpolated_vehicle_pose};
 NorthStarPhysicsVehicleApi const vehicle_api{
     NORTHSTARCPP_PHYSICS_VEHICLE_ABI,sizeof(NorthStarPhysicsVehicleApi),
     create_vehicle,destroy_vehicle,set_vehicle_controls,get_vehicle_pose,
     get_vehicle_wheel,get_vehicle_wheel_count
 };
+#include "jolt_vehicle_occupants_api.inc"
 int possess_character_body(void* world,std::uint32_t index) {
     return guarded([&] {
         if(!world)throw std::invalid_argument("Null Jolt character world");
@@ -1614,6 +1978,66 @@ const NorthStarPhysicsRootMotionApi root_motion_api{
 const NorthStarPhysicsCharacterApi character_api{
     NORTHSTARCPP_PHYSICS_CHARACTER_ABI,possess_character_body,
     set_character_sprint,configure_character_motor};
+std::uint64_t completed_physics_ticks(void const* world) {
+    return world?static_cast<World const*>(world)->completed_ticks:0;
+}
+double physics_fixed_seconds(void const*) {return fixed_step;}
+int player_support_velocity(void const* world,float* vx,float* vz) {
+    if(!vx || !vz)return 0;
+    *vx=*vz=0.f;
+    if(!world)return 0;
+    auto const& state=*static_cast<World const*>(world);
+    if(state.player.IsInvalid() ||
+       std::hypot(state.last_support_vx,state.last_support_vz)<1.e-4f)return 0;
+    *vx=state.last_support_vx;
+    *vz=state.last_support_vz;
+    return 1;
+}
+const NorthStarPhysicsSupportMotionApi support_motion_api{
+    NORTHSTARCPP_PHYSICS_SUPPORT_MOTION_ABI,
+    sizeof(NorthStarPhysicsSupportMotionApi),player_support_velocity};
+const NorthStarPhysicsClockApi clock_api{
+    NORTHSTARCPP_PHYSICS_CLOCK_ABI,sizeof(NorthStarPhysicsClockApi),
+    completed_physics_ticks,physics_fixed_seconds};
+void* capture_rebase(void const* world) {
+    if(!world)return nullptr;
+    try {
+        return static_cast<World const*>(world)->capture_rebase().release();
+    } catch(...) {return nullptr;}
+}
+int validate_rebase(void const* world,void const* saved,
+                    double dx,double dy,double dz) {
+    if(!world||!saved)return 0;
+    try {
+        return static_cast<World const*>(world)->validate_rebase(
+            *static_cast<World::RebaseSnapshot const*>(saved),dx,dy,dz)?1:0;
+    }catch(...) {return 0;}
+}
+int apply_rebase(void* world,void const* saved,
+                 double dx,double dy,double dz) {
+    if(!world||!saved)return 0;
+    return guarded([&]{
+        if(!static_cast<World*>(world)->apply_rebase(
+            *static_cast<World::RebaseSnapshot const*>(saved),dx,dy,dz))
+            throw std::runtime_error("Stale Jolt rebase snapshot");
+    });
+}
+int restore_rebase(void* world,void const* saved) {
+    if(!world||!saved)return 0;
+    return guarded([&]{
+        if(!static_cast<World*>(world)->restore_rebase(
+            *static_cast<World::RebaseSnapshot const*>(saved)))
+            throw std::runtime_error("Jolt rebase rollback failed");
+    });
+}
+void release_rebase(void* saved) {
+    delete static_cast<World::RebaseSnapshot*>(saved);
+}
+const NorthStarPhysicsRebaseApi rebase_api{
+    NORTHSTARCPP_PHYSICS_REBASE_ABI,sizeof(NorthStarPhysicsRebaseApi),
+    capture_rebase,validate_rebase,apply_rebase,restore_rebase,release_rebase};
+#include "jolt_endorphin_ragdoll.inc"
+#include "jolt_endorphin_motor.inc"
 const NorthStarPhysicsApi api{create, destroy, step, read_poses, jump, move_static,
     sweep_sphere, add_static_mesh, apply_impulse};
 const NorthStarModule module{sizeof(NorthStarModule), NORTHSTARCPP_MODULE_ABI,
@@ -1624,6 +2048,20 @@ const NorthStarModule module{sizeof(NorthStarModule), NORTHSTARCPP_MODULE_ABI,
 extern "C" const NorthStarModule* northstar_module_query(uint32_t host,
     char const* capability, uint32_t version)
 {
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_MOTOR_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_MOTOR_MODULE_ABI,
+            sizeof(endorphin_motor_api),&endorphin_motor_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_MODULE_ABI,
+            sizeof(endorphin_ragdoll_api),&endorphin_ragdoll_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
     if(version==NORTHSTARCPP_PHYSICS_TERRAIN_MODULE_ABI) {
         static NorthStarModule const ext{sizeof(NorthStarModule),
             NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
@@ -1653,6 +2091,27 @@ extern "C" const NorthStarModule* northstar_module_query(uint32_t host,
             sizeof(character_api),&character_api,last_error};
         return northstarcpp::module_provider::match(
             extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_VEHICLE_FRAME_MODULE_ABI) {
+        static NorthStarModule const extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_VEHICLE_FRAME_MODULE_ABI,
+            sizeof(vehicle_frame_api),&vehicle_frame_api,last_error};
+        return northstarcpp::module_provider::match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_IMPACTS_MODULE_ABI) {
+        static NorthStarModule const extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_IMPACTS_MODULE_ABI,
+            sizeof(impacts_api),&impacts_api,last_error};
+        return northstarcpp::module_provider::match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_VEHICLE_OCCUPANTS_MODULE_ABI) {
+        static NorthStarModule const extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_VEHICLE_OCCUPANTS_MODULE_ABI,
+            sizeof(vehicle_occupants_api),&vehicle_occupants_api,last_error};
+        return northstarcpp::module_provider::match(extension,host,capability,version);
     }
     if(version==NORTHSTARCPP_PHYSICS_VEHICLE_MODULE_ABI) {
         static NorthStarModule const extension{sizeof(NorthStarModule),
@@ -1709,11 +2168,37 @@ extern "C" const NorthStarModule* northstar_module_query(uint32_t host,
             &collider_api, last_error};
         return northstarcpp::module_provider::match(extension, host, capability, version);
     }
+    if (version == NORTHSTARCPP_PHYSICS_BODY_ORIENTATION_MODULE_ABI) {
+        static NorthStarModule const extension{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_BODY_ORIENTATION_MODULE_ABI,
+            sizeof(body_orientation_api),&body_orientation_api,last_error};
+        return northstarcpp::module_provider::match(extension,host,capability,version);
+    }
     if (version == NORTHSTARCPP_PHYSICS_RUNTIME_MODULE_ABI) {
         static NorthStarModule const extension{sizeof(NorthStarModule), NORTHSTARCPP_MODULE_ABI,
             NORTHSTARCPP_CAPABILITY_PHYSICS, "Jolt", "5.6.0",
             NORTHSTARCPP_PHYSICS_RUNTIME_MODULE_ABI, sizeof(runtime_api), &runtime_api, last_error};
         return northstarcpp::module_provider::match(extension, host, capability, version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_REBASE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_PHYSICS,"Jolt","5.6.0",
+            NORTHSTARCPP_PHYSICS_REBASE_ABI,sizeof(rebase_api),&rebase_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_SUPPORT_MOTION_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_SUPPORT_MOTION_ABI,
+            sizeof(support_motion_api),&support_motion_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_CLOCK_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_PHYSICS,"Jolt","5.6.0",
+            NORTHSTARCPP_PHYSICS_CLOCK_ABI,sizeof(clock_api),&clock_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
     }
     if (version == NORTHSTARCPP_PHYSICS_RESIDENCY_MODULE_ABI) {
         static NorthStarModule const extension{sizeof(NorthStarModule), NORTHSTARCPP_MODULE_ABI,

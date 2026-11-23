@@ -1,0 +1,77 @@
+{
+  "schema": "northstar.character.extended-hair-bind.v1",
+  "id": "corporate_hair",
+  "sourceGLB": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\common\\hair\\hh_088_wa__corpo_bob\\hh_088_waf__corpo_bob.glb",
+  "sourceGLBSHA256": "3170d21dae8c5c35bebdc696ccfbe2b95d7b71a3e52f391689f156e4b6cb4d13",
+  "sourceJointCount": 1,
+  "nativeSkeletonJointCount": 71,
+  "combinedPaletteJointCount": 71,
+  "sourceToCombinedPalette": [
+    22
+  ],
+  "extraJointsRequireParentVerification": true,
+  "nativeJointAnchors": 1,
+  "sourceJoints": [
+    {
+      "sourcePaletteIndex": 0,
+      "nodeIndex": 1,
+      "name": "Head",
+      "nativeAnchor": 22,
+      "combinedPaletteIndex": 22,
+      "originalParentIndex": null,
+      "requiresParentVerification": false,
+      "originalInverseBindMatrix": [
+        1.343591833347091e-07,
+        0.9999998807907104,
+        1.204772956953093e-06,
+        0.0,
+        0.9999998807907104,
+        1.343591833347091e-07,
+        -3.1444031822758234e-09,
+        0.0,
+        -3.1444031822758234e-09,
+        1.204772956953093e-06,
+        -0.9999997019767761,
+        0.0,
+        -1.6397151947021484,
+        4.661413299800188e-07,
+        0.04033207520842552,
+        1.0
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "sourceMeshIndex": 0,
+      "vertexCount": 15064,
+      "skinByteOffset": 0,
+      "skinByteCount": 723072,
+      "sourceMaterialIndex": 0,
+      "attributesPresent": [
+        "COLOR_0",
+        "JOINTS_0",
+        "NORMAL",
+        "POSITION",
+        "TANGENT",
+        "TEXCOORD_0",
+        "TEXCOORD_1",
+        "WEIGHTS_0"
+      ],
+      "hasTangents": true,
+      "hasUV1": true
+    }
+  ],
+  "sourceMaterialSlots": [
+    "blonde_platinum_cards",
+    "blonde_platinum_cards",
+    "blonde_platinum_cards",
+    "blonde_platinum_cards"
+  ],
+  "skinStreamFormat": "LE 4xU16 4xF32 4xU16 4xF32",
+  "uncompressedSkinBytes": 723072,
+  "skinStreamSHA256": "9a0362d15999490c3b7769fd5e5c768517f56d2f3c5964bb78618d8fd3608b56",
+  "compressedStreamSHA256": "9fbef15e7f9b0cf00b45cab629d713695df610ce0b17691ee8ba6e732cee655c",
+  "compressedStream": "corporate_hair.skin8.zlib",
+  "renderVisualApproved": false,
+  "runtimeExtensionImplemented": false
+}

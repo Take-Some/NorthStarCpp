@@ -3,7 +3,7 @@ from pathlib import Path
 import os,subprocess,tempfile,shutil,time
 root=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix="northstar-pose-") as directory:
- base=Path(directory);game=base/"game";shutil.copytree(root/"Projects/AbbyPistolDemo",game)
+ base=Path(directory);game=base/"game";shutil.copytree(root.parent/"Projects/AbbyPistolDemo",game)
  s=game/"assets/scripts/main.js"
  arms_only=os.environ.get("POSE_VIEWMODE")=="arms"
  s.write_text(s.read_text("utf8")+"""

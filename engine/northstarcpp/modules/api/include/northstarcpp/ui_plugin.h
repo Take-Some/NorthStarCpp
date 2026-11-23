@@ -168,6 +168,33 @@ typedef struct NorthStarUIRasterLayersApi {
         NorthStarUIHandle target,uint32_t mode);
 } NorthStarUIRasterLayersApi;
 
+// Optional ABI 5: browser-provided HTML/CSS authoring. The same engine.ui
+// context and event bridge are used; native providers may omit this extension.
+// Callers must load trusted project/shared assets through the normal VFS;
+// HTML is a fragment inside a provider-owned logical panel, not a remote URL.
+// CSS applies within this context. Script tags in fragments are not executed.
+#define NORTHSTARCPP_UI_HTML_ABI 5u
+typedef struct NorthStarUIHtmlApi {
+    uint32_t size;
+    uint32_t flags; // zero
+    int32_t (*set_markup)(void* context, NorthStarUIHandle panel,
+                          NorthStarUIString trusted_html);
+    int32_t (*set_stylesheet)(void* context,NorthStarUIString trusted_css);
+} NorthStarUIHtmlApi;
+
+// Optional ABI 6: provider-neutral raster frame generation / damage polling.
+// A monotonically advancing serial identifies new pixel content or a cleared
+// framebuffer after resize. The renderer may reuse its last GPU texture while
+// the serial, dimensions and UI document remain unchanged. The provider is
+// still pumped every frame to service input and asynchronous browser tasks.
+// Serial 0 is reserved to mean "not yet observed" by consumers.
+#define NORTHSTARCPP_UI_FRAME_ABI 6u
+typedef struct NorthStarUIFrameApi {
+    uint32_t size;
+    uint32_t flags; // zero
+    int32_t (*get_serial)(void* context,uint64_t* out_serial);
+} NorthStarUIFrameApi;
+
 // Optional ABI 3: text input, IME composition, wheel and keyboard focus.
 // ABI 1 and raster ABI 2 retain their exact original layouts.
 #define NORTHSTARCPP_UI_INPUT_ABI 3u

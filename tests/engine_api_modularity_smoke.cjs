@@ -27,7 +27,9 @@ for (const name of names) {
     assert(data.length > 0 && data.length <= MAX_MODULE_BYTES,
         name + " exceeds the engine SDK module size budget");
     const text = data.toString("utf8");
-    buffers.push(data);
+    // Composer canonicalizes CRLF checkouts to LF before concatenation.
+    // Verify byte-identical generated source after the same normalization.
+    buffers.push(Buffer.from(data.toString("utf8").replace(/\r\n/g,"\n")));
     for (const match of text.matchAll(/^    class\s+([A-Za-z_]\w*)\s*\{/gm)) {
         const previous = declarations.get(match[1]);
         assert(!previous, "Duplicate SDK class " + match[1] +

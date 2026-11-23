@@ -16,9 +16,9 @@ const imports=/^\s*import\s*\{([^}]+)\}\s*from\s*["']@northstar\/engine["'];?/gm
 const directNative=/\bengine\.(?:scene|physics|vehicle|audio|save|rendering|ui|ecs)\s*\./;
 let scripts=0,namedImports=0;
 for(const project of projects){
-    const folder=path.join(repo,"Projects",project,"assets","scripts");
+    const folder=path.join(repo,"..","Projects",project,"assets","scripts");
     assert.ok(fs.statSync(folder).isDirectory(),project+": missing assets/scripts");
-    assert.ok(fs.existsSync(path.join(repo,"Projects",project,"jsconfig.json")),
+    assert.ok(fs.existsSync(path.join(repo,"..","Projects",project,"jsconfig.json")),
         project+": missing strict project SDK type checking");
     function visit(directory){
         for(const item of fs.readdirSync(directory,{withFileTypes:true})){
@@ -46,7 +46,7 @@ for(const project of projects){
     visit(folder);
 }
 for(const [project,template] of [["AbbyPistolDemo","tools/templates/abby_pistol_demo/scripts/main.js"],["MovingCitiesPrototype","tools/templates/moving_cities/main.js"]]) {
-  const a=fs.readFileSync(path.join(repo,"Projects",project,"assets/scripts/main.js"),"utf8").replace(/\r\n/g,"\n");
+  const a=fs.readFileSync(path.join(repo,"..","Projects",project,"assets/scripts/main.js"),"utf8").replace(/\r\n/g,"\n");
   const b=fs.readFileSync(path.join(repo,template),"utf8").replace(/\r\n/g,"\n");
   assert.equal(a,b,project+": generated script must match its canonical SDK-compatible template");
 }

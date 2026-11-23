@@ -27,7 +27,7 @@ from pathlib import Path
 from blake3 import blake3
 
 DEFAULT_SOURCE = (Path(__file__).resolve().parents[1] /
-    "engine/northstarcpp/resources/sharedAssets/characters/ellie/source/actor97")
+    "../Shared/Source/NorthStarCpp/characters/ellie/actor97")
 DEFAULT_YMT = (Path(__file__).resolve().parents[1] /
     "engine/northstarcpp/resources/sharedAssets/characters/ellie/models/ellie.ymt")
 
@@ -241,7 +241,8 @@ def ymt_xml(rig) -> bytes:
     return ET.tostring(doc, encoding="utf-8", xml_declaration=True)
 
 
-def pack_ymt(data: bytes, logical_path: str) -> bytes:
+def pack_ymt(data: bytes, logical_path: str, *,
+             source_path: str = "common.psarc/actor97/ellie-skel.pak") -> bytes:
     if not data or len(data) >= 64*1024*1024:
         raise PakError("Invalid native skeleton XML size")
     info = {
@@ -249,7 +250,7 @@ def pack_ymt(data: bytes, logical_path: str) -> bytes:
         "logical_path": logical_path,
         "content_kind": "opaque:10",
         "authored_by": "NorthStarCpp native PAK reader",
-        "source": "common.psarc/actor97/ellie-skel.pak",
+        "source": source_path,
         "build_profile": "native-reconstructed-skeleton",
         "entries": [],
         "dependencies": [],
@@ -270,6 +271,8 @@ def main() -> int:
     parser.add_argument("--input", type=Path, default=DEFAULT_SOURCE/"ellie-skel.pak")
     parser.add_argument("--output", type=Path, default=DEFAULT_YMT)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--logical-path", default="characters/ellie/models/ellie.ymt")
+    parser.add_argument("--source-path", default="common.psarc/actor97/ellie-skel.pak")
     parser.add_argument("--extract-skeleton", action="store_true")
     parser.add_argument("--inspect", action="store_true")
     parser.add_argument("--force", action="store_true")
@@ -285,7 +288,7 @@ def main() -> int:
             xml_bones = xml.find("Skeleton").findall("Joint")
             if len(xml_bones) != rig["joint_count"]:
                 raise PakError("Skeleton XML roundtrip failed")
-            ymt = pack_ymt(payload, "characters/ellie/models/ellie.ymt")
+            ymt = pack_ymt(payload, args.logical_path, source_path=args.source_path)
             decoded = zlib.decompress(ymt[len(ymt) - struct.unpack_from("<Q",ymt,16)[0]:], -15)
             if decoded != payload or blake3(decoded).digest() != ymt[32:64]:
                 raise PakError("NEF8 compressed payload failed validation")

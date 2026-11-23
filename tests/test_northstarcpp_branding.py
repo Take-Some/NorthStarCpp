@@ -12,7 +12,7 @@ from tools.dev.cli import ROOT
 PUBLIC = (
     "README.md",
     "docs/START_HERE.md",
-    "docs/GCC_DEVELOPMENT_SHELL.md",
+    "docs/release/GCC_DEVELOPMENT_SHELL.md",
     "CMakeLists.txt",
     "tools/dev/cli.py",
     "tools/dev/launcher.py",

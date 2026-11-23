@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = ROOT / "Projects" / "NorthStarFirstPersonPlatform"
+PROJECT = ROOT.parent / "Projects" / "NorthStarFirstPersonPlatform"
 
 
 def verify(player: Path, timeout: int = 60) -> None:

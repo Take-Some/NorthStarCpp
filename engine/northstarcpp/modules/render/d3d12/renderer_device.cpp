@@ -1,6 +1,6 @@
 // Device subsystem: independent D3D12 implementation.
 #include "renderer_private.hpp"
-#include "../shared/height_fog.hpp"
+#include "../shared/fog/height_fog.hpp"
 namespace northstarcpp::render::d3d12::detail {
 RendererState::RendererState(HWND window,bool software):hwnd(window){
         height_fog_density=
@@ -38,16 +38,21 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
             "NORTHSTARCPP_ENABLE_SHADOWS",enable_shadows,sizeof(enable_shadows));
         shadows_enabled=shadow_setting==0 ||
             (shadow_setting==1 && enable_shadows[0]=='1');
-        char enable_pcss[8]{};
-        const DWORD pcss_setting=GetEnvironmentVariableA(
-            "NORTHSTARCPP_ENABLE_PCSS",enable_pcss,sizeof(enable_pcss));
-        pcss_enabled=shadows_enabled &&
-            (pcss_setting==0 || (pcss_setting==1 && enable_pcss[0]=='1'));
+        pcss_settings=northstarcpp::render::load_pcss_settings();
+        pcss_enabled=shadows_enabled && pcss_settings.enabled;
+        std::fprintf(stderr,
+            "[INFO] [render.d3d12.shadow] CSM=%s PCSS=%s quality=%d "
+            "sun_radius=%.2fdeg max_filter=%.1fpx\n",
+            shadows_enabled?"on":"off",pcss_enabled?"on":"off",
+            pcss_settings.quality,double(pcss_settings.angular_radius_degrees),
+            double(pcss_settings.max_filter_radius_texels));
         // Experimental eight-tap ambient depth occlusion; opt in for QA.
         char gbuffer_version[8]{};
         gbuffer_v2=GetEnvironmentVariableA("NORTHSTARCPP_GBUFFER_VERSION",
             gbuffer_version,sizeof(gbuffer_version))>0 &&
             gbuffer_version[0]=='2' && gbuffer_version[1]=='\0';
+        char normal_format_env[8]{};
+        gbuffer_normal_snorm8=GetEnvironmentVariableA("NORTHSTARCPP_GBUFFER_NORMAL_SNORM8",normal_format_env,sizeof(normal_format_env))==1 && normal_format_env[0]=='1';
         char enable_ssao[4]{};
         ssao_enabled=GetEnvironmentVariableA("NORTHSTARCPP_ENABLE_SSAO",
             enable_ssao,sizeof(enable_ssao))>0 &&
@@ -60,7 +65,7 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
         if(debug_length>0 && debug_length<sizeof(debug_mode)) {
             gbuffer_debug_mode=static_cast<unsigned>(
                 northstarcpp::render::parse_gbuffer_debug(debug_mode));
-            if(gbuffer_debug_mode>=9 && !gbuffer_v2)
+            if(gbuffer_debug_mode>=9 && gbuffer_debug_mode<=11 && !gbuffer_v2)
                 throw std::invalid_argument(
                     "GBuffer auxiliary debug requires NORTHSTARCPP_GBUFFER_VERSION=2");
         }
@@ -100,6 +105,26 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
                     D3D12_HEAP_FLAG_NONE,&bytes,D3D12_RESOURCE_STATE_COPY_DEST,
                     nullptr,IID_PPV_ARGS(&timestamp_readback))))
                     timestamp_heap.Reset();
+            }
+        }
+        // Material timing is a debug-only, fixed-capacity query pool.
+        // It is deliberately independent from the five frame-pass queries.
+        if(auto const* enabled=std::getenv("NORTHSTARCPP_MATERIAL_TIMING");
+           enabled && enabled[0]=='1' && enabled[1]=='\0' &&
+           timestamp_frequency) {
+            D3D12_QUERY_HEAP_DESC scope_desc{};
+            scope_desc.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+            scope_desc.Count=2u*NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES;
+            if(SUCCEEDED(device->CreateQueryHeap(&scope_desc,
+                IID_PPV_ARGS(&material_timing_heap)))) {
+                auto readback=heap(D3D12_HEAP_TYPE_READBACK);
+                auto bytes=memory(
+                    UINT64(scope_desc.Count)*sizeof(UINT64));
+                if(FAILED(device->CreateCommittedResource(
+                    &readback,D3D12_HEAP_FLAG_NONE,&bytes,
+                    D3D12_RESOURCE_STATE_COPY_DEST,nullptr,
+                    IID_PPV_ARGS(&material_timing_readback))))
+                    material_timing_heap.Reset();
             }
         }
         check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
@@ -243,7 +268,7 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
         geometry_pso.PS={gbuffer_ps->GetBufferPointer(),gbuffer_ps->GetBufferSize()};
         geometry_pso.NumRenderTargets=gbuffer_v2?4:3;
         geometry_pso.RTVFormats[0]=DXGI_FORMAT_R8G8B8A8_UNORM;
-        geometry_pso.RTVFormats[1]=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        geometry_pso.RTVFormats[1]=gbuffer_normal_snorm8?DXGI_FORMAT_R8G8B8A8_SNORM:DXGI_FORMAT_R16G16B16A16_FLOAT;
         geometry_pso.RTVFormats[2]=DXGI_FORMAT_R16G16B16A16_FLOAT;
         geometry_pso.RTVFormats[3]=gbuffer_v2?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_UNKNOWN;
         for(UINT i=0;i<(gbuffer_v2?4u:3u);++i)
@@ -331,7 +356,7 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
         // remain direct-to-backbuffer and share the depth buffer.
         material_pso.NumRenderTargets=gbuffer_v2?4:3;
         material_pso.RTVFormats[0]=DXGI_FORMAT_R8G8B8A8_UNORM;
-        material_pso.RTVFormats[1]=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        material_pso.RTVFormats[1]=gbuffer_normal_snorm8?DXGI_FORMAT_R8G8B8A8_SNORM:DXGI_FORMAT_R16G16B16A16_FLOAT;
         material_pso.RTVFormats[2]=DXGI_FORMAT_R16G16B16A16_FLOAT;
         material_pso.RTVFormats[3]=gbuffer_v2?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_UNKNOWN;
         for(UINT i=0;i<(gbuffer_v2?4u:3u);++i)
@@ -359,6 +384,112 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
         check(device->CreateGraphicsPipelineState(&rigid_pso,
             IID_PPV_ARGS(&rigid_shadow_pipeline)),
             "Create indexed rigid shadow pipeline");
+        // True indexed GPU instancing uses the existing material pixel shader
+        // but a separate VS/RSV root signature with t5 as a vertex root SRV.
+        // No changes to non-instanced materials, transparencies, or skinning.
+        D3D12_ROOT_PARAMETER instanced_params[4]{};
+        std::copy(std::begin(mat_params),std::end(mat_params),
+                  std::begin(instanced_params));
+        instanced_params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+        instanced_params[3].Descriptor.ShaderRegister=5;
+        instanced_params[3].Descriptor.RegisterSpace=0;
+        instanced_params[3].ShaderVisibility=D3D12_SHADER_VISIBILITY_VERTEX;
+        auto instanced_root=material_root;
+        instanced_root.NumParameters=4;
+        instanced_root.pParameters=instanced_params;
+        binary.Reset();error.Reset();
+        check(D3D12SerializeRootSignature(&instanced_root,
+            D3D_ROOT_SIGNATURE_VERSION_1,&binary,&error),
+            "Serialize indexed rigid instancing root");
+        check(device->CreateRootSignature(0,binary->GetBufferPointer(),
+            binary->GetBufferSize(),
+            IID_PPV_ARGS(&rigid_instanced_signature)),
+            "Create indexed rigid instancing root");
+        auto instanced_vs=compile_material_variant(
+            std::string("#define NS_GPU_RIGID_INSTANCED 1\n")+
+                authored_material_shader,
+            "material_instanced_vs","vs_5_0");
+        auto instanced_pso=rigid_pso;
+        instanced_pso.pRootSignature=rigid_instanced_signature.Get();
+        instanced_pso.VS={instanced_vs->GetBufferPointer(),
+                          instanced_vs->GetBufferSize()};
+        // Shadow-free pixel stage is restored first for the GBuffer variant.
+        instanced_pso.NumRenderTargets=material_pso.NumRenderTargets;
+        instanced_pso.RTVFormats[0]=material_pso.RTVFormats[0];
+        instanced_pso.RTVFormats[1]=material_pso.RTVFormats[1];
+        instanced_pso.RTVFormats[2]=material_pso.RTVFormats[2];
+        instanced_pso.RTVFormats[3]=material_pso.RTVFormats[3];
+        instanced_pso.PS=material_pso.PS;
+        instanced_pso.RasterizerState.DepthBias=material_pso.RasterizerState.DepthBias;
+        instanced_pso.RasterizerState.SlopeScaledDepthBias=
+            material_pso.RasterizerState.SlopeScaledDepthBias;
+        for(UINT i=0;i<instanced_pso.NumRenderTargets;++i)
+            instanced_pso.BlendState.RenderTarget[i].RenderTargetWriteMask=
+                D3D12_COLOR_WRITE_ENABLE_ALL;
+        check(device->CreateGraphicsPipelineState(&instanced_pso,
+            IID_PPV_ARGS(&rigid_instanced_material_pipeline)),
+            "Create indexed GPU instancing GBuffer pipeline");
+        instanced_pso.NumRenderTargets=0;
+        for(auto& format:instanced_pso.RTVFormats)
+            format=DXGI_FORMAT_UNKNOWN;
+        instanced_pso.PS={nullptr,0};
+        instanced_pso.RasterizerState.DepthBias=1200;
+        instanced_pso.RasterizerState.SlopeScaledDepthBias=1.5f;
+        check(device->CreateGraphicsPipelineState(&instanced_pso,
+            IID_PPV_ARGS(&rigid_instanced_shadow_pipeline)),
+            "Create indexed GPU instancing CSM pipeline");
+        // Native multilayer rigid pipeline: t6..t11 are six independent
+        // Texture2DArray resources, t12 is the per-instance LayerParams SRV.
+        // The indexed mesh remains immutable, and SV_InstanceID selects
+        // tint/UV/roughness/mask without a per-instance draw call.
+        D3D12_ROOT_PARAMETER layered_root_params[6]{};
+        std::copy(std::begin(instanced_params),std::end(instanced_params),
+                  std::begin(layered_root_params));
+        D3D12_DESCRIPTOR_RANGE layered_range{};
+        layered_range.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        layered_range.NumDescriptors=6;
+        layered_range.BaseShaderRegister=6;
+        layered_root_params[4].ParameterType=
+            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        layered_root_params[4].DescriptorTable.NumDescriptorRanges=1;
+        layered_root_params[4].DescriptorTable.pDescriptorRanges=&layered_range;
+        layered_root_params[4].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        layered_root_params[5].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+        layered_root_params[5].Descriptor.ShaderRegister=12;
+        layered_root_params[5].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        auto layered_root=instanced_root;
+        layered_root.NumParameters=6;
+        layered_root.pParameters=layered_root_params;
+        binary.Reset();error.Reset();
+        check(D3D12SerializeRootSignature(&layered_root,
+            D3D_ROOT_SIGNATURE_VERSION_1,&binary,&error),
+            "Serialize native layered rigid root");
+        check(device->CreateRootSignature(0,binary->GetBufferPointer(),
+            binary->GetBufferSize(),
+            IID_PPV_ARGS(&layered_rigid_signature)),
+            "Create native layered rigid root");
+        std::string const layered_shader=
+            std::string("#define NS_GPU_RIGID_INSTANCED 1\n")+
+            "#define NS_GPU_LAYERED 1\n"+
+            (gbuffer_v2?std::string("#define NS_GBUFFER_V2 1\n"):std::string())+
+            authored_material_shader;
+        auto layer_vs=compile_material_variant(layered_shader,
+            "material_instanced_vs","vs_5_0");
+        auto layer_ps=compile_material_variant(layered_shader,
+            "material_gbuffer_ps","ps_5_0");
+        auto layer_pso=material_pso;
+        layer_pso.pRootSignature=layered_rigid_signature.Get();
+        layer_pso.VS={layer_vs->GetBufferPointer(),layer_vs->GetBufferSize()};
+        layer_pso.PS={layer_ps->GetBufferPointer(),layer_ps->GetBufferSize()};
+        check(device->CreateGraphicsPipelineState(&layer_pso,
+            IID_PPV_ARGS(&layered_rigid_pipeline)),
+            "Create native GPU layered GBuffer pipeline");
+        auto layer_shadow_pso=instanced_pso;
+        layer_shadow_pso.pRootSignature=layered_rigid_signature.Get();
+        layer_shadow_pso.VS={layer_vs->GetBufferPointer(),layer_vs->GetBufferSize()};
+        check(device->CreateGraphicsPipelineState(&layer_shadow_pso,
+            IID_PPV_ARGS(&layered_rigid_shadow_pipeline)),
+            "Create native GPU layered shadow pipeline");
         D3D12_DESCRIPTOR_HEAP_DESC material_heap{};
         material_heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         material_heap.NumDescriptors=static_cast<UINT>(material_batch_capacity*5u);

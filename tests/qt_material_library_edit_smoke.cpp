@@ -2,6 +2,7 @@
 // Two native formats: kind 4 XML and kind 30 JSON. A save must preserve
 // sibling materials, metadata, record order, custom params, and bindings.
 #include "qt_material_authoring.hpp"
+#include "qt_material_library_edit.hpp"
 #include <northstarcpp/material_ymat_authoring.hpp>
 #include <northstarcpp/shared_assets.hpp>
 #include <northstarcpp/material.hpp>
@@ -60,14 +61,14 @@ int main(int argc,char** argv) {
         check(temporary.isValid(),"Cannot create isolated YMAT test root");
         fs::path root=fs::u8path(temporary.path().toUtf8().toStdString());
         fs::path demoSource=repo/"tests/fixtures/materials/MultiMaterialDemo.ymat";
-        fs::path xmlSource=repo/"Projects/NorthStarFirstPersonPlatform/assets/materials/skydome.ymat";
+        fs::path xmlSource=repo.parent_path()/"Projects/NorthStarFirstPersonPlatform/assets/materials/skydome.ymat";
         fs::path demoTarget=root/"materials/TwoMaterials.ymat";
         fs::path xmlTarget=root/"materials/Skydome.ymat";
         copyFixture(demoSource,demoTarget);
         copyFixture(xmlSource,xmlTarget);
 
         auto demo=bytes(repo/
-            "Projects/NorthStarFirstPersonPlatform/assets/materials/SoftTintDemo.ymat");
+            "../Projects/NorthStarFirstPersonPlatform/assets/materials/SoftTintDemo.ymat");
         // A pre-migration kind-30 header must be rejected everywhere.
         auto obsolete=demo;
         obsolete.at(8)=30;
@@ -251,6 +252,39 @@ int main(int argc,char** argv) {
         catch(std::exception const&){rejected=true;}
         check(rejected && bytes(xmlTarget)==updatedXml,
               "Unsafe GLSL link overwrote native YMAT library");
+        // Revisioned native XML material transactions must reject stale writes
+        // and support an atomic Undo without affecting unrelated entries.
+        fs::path casTarget=root/"materials/CasMaterials.ymat";
+        copyFixture(demoSource,casTarget);
+        QString const casRef="materials/CasMaterials.ymat@Blue Ceramic";
+        auto const originalCas=bytes(casTarget);
+        auto const casRevision=northstarcpp::editor::material_library_edit::revision(root,casRef);
+        check(casRevision.size()==64,"YMAT revision is not SHA-256");
+        auto casDescriptor=northstarcpp::editor::material_library_edit::load(root,casRef);
+        casDescriptor["roughness"]=0.29;
+        northstarcpp::editor::material_library_edit::save(
+            root,casRef,casDescriptor,casRevision);
+        auto const editedCasRevision=
+            northstarcpp::editor::material_library_edit::revision(root,casRef);
+        check(editedCasRevision!=casRevision,
+              "YMAT edit did not advance revision");
+        bool staleWrite=false;
+        try {
+            northstarcpp::editor::material_library_edit::save(
+                root,casRef,casDescriptor,casRevision);
+        }catch(std::exception const&) {staleWrite=true;}
+        check(staleWrite,"Stale material edit overwrote the newer library");
+        northstarcpp::editor::material_library_edit::restore(
+            root,casRef,originalCas,editedCasRevision);
+        check(bytes(casTarget)==originalCas &&
+              northstarcpp::editor::material_library_edit::revision(root,casRef)==casRevision,
+              "YMAT revisioned Undo did not restore exact original bytes");
+        bool staleUndo=false;
+        try {
+            northstarcpp::editor::material_library_edit::restore(
+                root,casRef,originalCas,editedCasRevision);
+        }catch(std::exception const&) {staleUndo=true;}
+        check(staleUndo,"Stale material Undo bypassed revision check");
         std::cout<<"NEF8 kind30/4 material entry edit, sibling preservation, "
                     "custom parameters, textures and rollback: PASS\n";
         return 0;

@@ -1,8 +1,18 @@
     class Character {
+        // Public @northstar/engine facade; implementation and slots belong
+        // to the native NorthStar character appearance provider.
+        static get appearance() { return NorthStar.character.appearance; }
         static createController(options = {}) {
             return NorthStar.character.createController(options);
         }
         static get Controller() { return NorthStar.character.Controller; }
+
+        static on(action, handler) {
+            if (typeof action !== "string" ||
+                !/^(action|jump|apex|fall|land|obstacle|move\.(start|stop)|state\.changed)$/.test(action))
+                throw new TypeError("Unknown character action");
+            return Events.on("character." + action, handler);
+        }
     }
 
     // Non-owning authored-entity handle. Keep stable identity, not just
@@ -59,6 +69,14 @@
 
     // Clear, minimal facades over the replaceable host capability namespaces.
     class Scene {
+        /** Native scene capability stays behind the Scene adapter. */
+        static readPrefab(path) {
+            Contracts.vfs(path, ".nprefab", "prefabs/");
+            return engine.scene.prefabs.read(path);
+        }
+        static available() {
+            return typeof engine.scene?.entities?.objects === "function";
+        }
         // Allocated once per V8 isolate, not on every entity spawn.
         static #spawnOptionNames = new Set([
             "name", "position", "size", "mass", "color", "asset", "layer",
@@ -191,11 +209,33 @@
         }
 
         static findPawn() {
-            const index = engine.player.controller.controlledIndex();
+            const index = Player.index;
             return index < 0 ? null : Scene.get(index);
         }
         // Deprecated name retained as a thin alias; no duplicate O(n) scan.
         static findPlayer() { return Scene.findPawn(); }
+
+        static moveRuntime(id, position) {
+            if (typeof id !== "string" || !/^[0-9]+$/.test(id))
+                throw new TypeError("Runtime scene ID must be stable");
+            Contracts.vector(position, "Runtime scene position");
+            return engine.scene.transforms.moveRuntime(
+                id, position.x, position.y, position.z);
+        }
+
+        static rotateRuntime(id, rotation) {
+            if (typeof id !== "string" || !/^[0-9]+$/.test(id))
+                throw new TypeError("Runtime scene ID must be stable");
+            Contracts.vector(rotation, "Runtime scene rotation");
+            return engine.scene.transforms.rotateRuntime(
+                id, rotation.x, rotation.y, rotation.z);
+        }
+
+        static destroyRuntime(id) {
+            if (typeof id !== "string" || !/^[0-9]+$/.test(id))
+                throw new TypeError("Runtime scene ID must be stable");
+            return engine.scene.entities.destroy(id);
+        }
 
         static moveStatic(index, position) {
             if (!position || ![position.x, position.y, position.z].every(Number.isFinite))
@@ -241,6 +281,9 @@
             const right = settings.right ?? 0;
             // Explicitly tag aim-down-sights; no arbitrary drop-height heuristic.
             const ads = settings.ads === true;
+            const weaponReload = settings.weaponReload === true;
+            if (settings.weaponReload !== undefined && typeof settings.weaponReload !== "boolean")
+                throw new TypeError("Weapon reload presentation state must be boolean");
             const recoilBack = settings.recoilBack ?? 0;
             const recoilArm = settings.recoilArm ?? 0;
             if (settings.ads !== undefined && typeof settings.ads !== "boolean")
@@ -252,7 +295,7 @@
                 Math.abs(pitch) > 180 || Math.abs(right) > 1)
                 throw new RangeError("Invalid first-person presentation/grip offsets");
             return engine.scene.animation.setVisualMode(index, mode, forward, drop,
-                pitch, right, ads, recoilBack, recoilArm);
+                pitch, right, ads, recoilBack, recoilArm, weaponReload);
         }
 
         // Per-entity native 8-weight YDD/YMT playback. The C++ host owns
@@ -290,6 +333,26 @@
             return engine.scene.animation.detachBone(childIndex);
         }
 
+        // Opt-in native 2D/1D AnimationGraph. The graph is sampled and
+        // blended by the C++ skeletal renderer, never by JavaScript.
+        static setAnimationGraph(index, graphReference) {
+            if(!Number.isSafeInteger(index)||index<0 ||
+               typeof graphReference!=="string" ||
+               (graphReference!=="" && (!/^(?:characters\/|animations\/)[a-zA-Z0-9_./-]+\.nagraph\.xml$/.test(graphReference) ||
+                  graphReference.includes("..") ||graphReference.includes("//"))))
+                throw new TypeError("Expected safe .nagraph.xml graph VFS path");
+            return engine.scene.animation.setAnimationGraph(index,graphReference);
+        }
+
+        static setAnimationGraphParameter(index, parameter, value) {
+            if(!Number.isSafeInteger(index)||index<0 ||
+               typeof parameter!=="string" ||
+               !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(parameter) ||
+               !Number.isFinite(value) ||Math.abs(value)>1000)
+                throw new TypeError("Invalid native AnimationGraph parameter");
+            return engine.scene.animation.setAnimationGraphParameter(index,parameter,value);
+        }
+
         static playAnimation(index, clipReference, playbackRate = 1) {
             if (!Number.isFinite(playbackRate) || playbackRate < 0.1 || playbackRate > 4)
                 throw new RangeError("Animation playback rate must be 0.1..4");
@@ -299,6 +362,22 @@
                 clipReference.includes("..") || clipReference.length > 512)
                 throw new TypeError("Expected native YCD dictionary@clip reference");
             return engine.scene.animation.setAnimation(index, clipReference, playbackRate);
+        }
+
+        /** Steer the rendered head and neck in world space. Pass null to release. */
+        static setLookDirection(index, direction, weight = 1) {
+            if (!Number.isSafeInteger(index) || index < 0)
+                throw new RangeError("Scene look index must be nonnegative");
+            const animation = engine.scene?.animation;
+            const available = typeof animation?.setLookDirection === "function";
+            if (direction === null) return available && animation.setLookDirection(index);
+            Contracts.vector(direction,"Scene look direction");
+            Contracts.number(weight,"Scene look weight",0,1);
+            const {x,y,z} = direction;
+            const length = Math.hypot(x,y,z);
+            if (!Number.isFinite(length) || length < 1e-6)
+                throw new RangeError("Scene look direction must be nonzero");
+            return available && animation.setLookDirection(index,x/length,y/length,z/length,weight);
         }
 
         static stopAnimation(index) {

@@ -78,6 +78,7 @@ public:
         if(!finite(start) || !finite(goal))return false;
         Vector3 localGoal=goal;
         const float distance=std::hypot(goal.x-start.x,goal.z-start.z);
+        if(!std::isfinite(distance))return false;
         const float maxDistance=std::max(2.f,
             float(settings_.max_side-3)*settings_.cell_size-
             2.f*settings_.padding);
@@ -88,6 +89,7 @@ public:
             localGoal.y=start.y+(goal.y-start.y)*portion;
             partial_coverage_=true;
         }
+        if(!finite(localGoal))return false;
         min_x_=std::min(start.x,localGoal.x)-settings_.padding;
         min_z_=std::min(start.z,localGoal.z)-settings_.padding;
         max_x_=std::max(start.x,localGoal.x)+settings_.padding;
@@ -114,7 +116,9 @@ public:
             probes.push_back(goal.y+settings_.level_spacing);
             probes.push_back(goal.y-settings_.level_spacing);
         }
-        probes_=std::move(probes);
+        for(float probe:probes)
+            if(std::find(probes_.begin(),probes_.end(),probe)==probes_.end())
+                probes_.push_back(probe);
         return true;
     }
 
@@ -254,11 +258,21 @@ public:
             simplified.push_back(backwards[i]);
         }
         const auto end=nodes_[*destination].point;
-        const bool completed=!partial_coverage_ &&
+        bool completed=!partial_coverage_ &&
             std::hypot(end.x-goal.x,end.z-goal.z)<=
                 settings_.cell_size*1.8f &&
             std::abs(end.y-goal.y)<=std::max(settings_.max_step,1.2f);
-        if(completed && !simplified.empty())simplified.back()=goal;
+        if(completed) {
+            const auto from=simplified.empty()?start:end;
+            const bool final_segment=std::hypot(
+                from.x-goal.x,from.y-goal.y,from.z-goal.z)>.001f;
+            if(final_segment && blocked && blocked({from.x,from.y+.55f,from.z},
+                                                   {goal.x,goal.y+.55f,goal.z})) {
+                completed=false;
+            } else if(simplified.empty() || final_segment) {
+                simplified.push_back(goal);
+            }
+        }
         result.status=completed?NavRoute::Status::Complete:
                                 NavRoute::Status::Partial;
         result.waypoints=std::move(simplified);

@@ -12,7 +12,7 @@ spec.loader.exec_module(module)
 
 PROJECTS=["AbbyPistolDemo","KaylaNightCity","NorthStarFirstPersonPlatform"]
 for name in PROJECTS:
-    project=ROOT/"Projects"/name
+    project=ROOT.parent/"Projects"/name
     sources=project/"assets"/"scripts"
     assert sources.is_dir() and (sources/"main.js").is_file(),name
     assert not (project/"scripts").exists(),name

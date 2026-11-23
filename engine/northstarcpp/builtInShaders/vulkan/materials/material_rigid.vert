@@ -1,0 +1,58 @@
+#version 450
+
+layout(location=0) in vec3 local_position;
+layout(location=3) in vec4 world_row0;
+layout(location=4) in vec4 world_row1;
+layout(location=5) in vec4 world_row2;
+layout(location=6) in vec4 world_row3;
+
+#if NS_RIGID_SHADOW
+layout(set=0,binding=0,std140) uniform ShadowMatrices {
+    mat4 light_vp[3];
+    vec4 cascade_splits;
+} matrices;
+layout(push_constant) uniform ShadowCascade { uint cascade_index; } push_data;
+#else
+layout(location=1) in vec2 input_uv;
+layout(location=2) in vec3 local_normal;
+layout(location=0) out vec2 vertex_uv;
+layout(location=1) out vec3 vertex_normal;
+layout(location=2) out vec4 vertex_tint;
+layout(location=3) out vec4 vertex_params;
+layout(location=4) out vec3 vertex_world;
+layout(push_constant) uniform RigidMaterial {
+    vec4 eye;
+    vec4 angles;
+    vec4 projection;
+    vec4 tint;
+    vec4 params;
+} push_data;
+#endif
+
+void main() {
+    // The ABI stores row-vector transforms. GLSL constructs the transpose
+    // directly from those rows and multiplies a column vector.
+    mat4 world = mat4(world_row0, world_row1, world_row2, world_row3);
+    vec4 position = world * vec4(local_position, 1.0);
+#if NS_RIGID_SHADOW
+    gl_Position = matrices.light_vp[push_data.cascade_index] * position;
+#else
+    vec3 delta = position.xyz - push_data.eye.xyz;
+    float horizontal = delta.x * push_data.angles.x - delta.z * push_data.angles.y;
+    float forward_z = delta.x * push_data.angles.y + delta.z * push_data.angles.x;
+    float vertical = delta.y * push_data.angles.z - forward_z * push_data.angles.w;
+    float distance_z = delta.y * push_data.angles.w + forward_z * push_data.angles.z;
+    float near_z = push_data.projection.z;
+    float far_z = push_data.projection.w;
+    gl_Position = vec4(horizontal * push_data.projection.x,
+        -vertical * push_data.projection.y,
+        (far_z * distance_z - far_z * near_z) / (far_z - near_z), distance_z);
+    vertex_uv = input_uv;
+    vec3 normal = mat3(world) * local_normal;
+    float normal_length = length(normal);
+    vertex_normal = normal_length > 0.0 ? normal / normal_length : vec3(0.0);
+    vertex_tint = push_data.tint;
+    vertex_params = push_data.params;
+    vertex_world = position.xyz;
+#endif
+}

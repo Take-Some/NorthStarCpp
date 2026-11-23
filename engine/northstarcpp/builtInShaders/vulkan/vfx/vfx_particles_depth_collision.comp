@@ -1,0 +1,68 @@
+#version 450
+// Optional NorthStar GPU particle depth collision. Not in Render Graph yet.
+// Run after opaque depth write / before alpha VFX. 48-byte ParticleState ABI.
+layout(local_size_x=64,local_size_y=1,local_size_z=1) in;
+struct ParticleState {
+    vec4 position_age;
+    vec4 velocity_drag;
+    vec4 params; // life,gravity,size,kind
+};
+layout(std430,set=0,binding=0) buffer Particles {
+    ParticleState items[];
+} particles;
+layout(set=0,binding=1) uniform sampler2D scene_depth;
+layout(std140,set=0,binding=2) uniform Collision {
+    mat4 view_projection;
+    mat4 inverse_view_projection;
+    vec4 options;  // radius, restitution, depth_window, reverse_z
+    vec4 extent;   // width, height, flip_y, enable
+} camera;
+
+vec2 screen_uv(vec2 ndc) {
+    vec2 uv=ndc*.5+.5;
+    if(camera.extent.z>.5)uv.y=1.0-uv.y;
+    return uv;
+}
+vec3 reconstruct_world(vec2 uv,float depth) {
+    if(camera.extent.z>.5)uv.y=1.0-uv.y;
+    vec4 p=camera.inverse_view_projection*vec4(uv*2.0-1.0,depth,1.0);
+    return p.xyz/max(abs(p.w),1e-6)*sign(p.w);
+}
+void main() {
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=particles.items.length()||camera.extent.w<.5)return;
+    ParticleState p=particles.items[id];
+    if(p.position_age.w>=p.params.x||p.params.x<=0.0)return;
+    float speed2=dot(p.velocity_drag.xyz,p.velocity_drag.xyz);
+    if(speed2<.01)return;
+    vec4 clip=camera.view_projection*vec4(p.position_age.xyz,1.0);
+    if(clip.w<=.001)return;
+    vec3 ndc=clip.xyz/clip.w;
+    vec2 uv=screen_uv(ndc.xy);
+    if(any(lessThan(uv,vec2(.002)))||any(greaterThan(uv,vec2(.998)))||
+       ndc.z<0.0||ndc.z>1.0)return;
+    ivec2 extent=textureSize(scene_depth,0);
+    ivec2 pixel=clamp(ivec2(uv*vec2(extent)),ivec2(1),extent-ivec2(2));
+    float depth=texelFetch(scene_depth,pixel,0).r;
+    if(depth<=0.00001||depth>=.99999)return;
+    float delta=(camera.options.w>.5)?(depth-ndc.z):(ndc.z-depth);
+    if(delta<0.0||delta>camera.options.z)return;
+    vec2 center=(vec2(pixel)+.5)/vec2(extent);
+    vec2 step=1.0/vec2(extent);
+    float dx=texelFetch(scene_depth,pixel+ivec2(1,0),0).r;
+    float dy=texelFetch(scene_depth,pixel+ivec2(0,1),0).r;
+    if(dx<=0.00001||dx>=.99999||dy<=0.00001||dy>=.99999)return;
+    vec3 world=reconstruct_world(center,depth);
+    vec3 wx=reconstruct_world(center+vec2(step.x,0.0),dx);
+    vec3 wy=reconstruct_world(center+vec2(0.0,step.y),dy);
+    vec3 geometric=cross(wx-world,wy-world);
+    float n2=dot(geometric,geometric);
+    if(n2<1e-10)return;
+    vec3 normal=geometric*inversesqrt(n2);
+    if(dot(normal,p.velocity_drag.xyz)>0.0)normal=-normal;
+    if(length(world-p.position_age.xyz)>.60)return;
+    p.position_age.xyz=world+normal*max(.005,camera.options.x);
+    p.velocity_drag.xyz=reflect(p.velocity_drag.xyz,normal)*
+        clamp(camera.options.y,0.0,1.0);
+    particles.items[id]=p;
+}

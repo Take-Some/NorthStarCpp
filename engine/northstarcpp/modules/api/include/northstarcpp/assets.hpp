@@ -14,6 +14,13 @@
 #include <vector>
 
 namespace northstarcpp {
+struct AssetMountStats {
+    std::uint64_t directory_mounts=0;
+    std::uint64_t archive_mounts=0;
+    std::uint64_t directory_unmounts=0;
+    std::uint64_t archive_unmounts=0;
+    std::uint64_t nsp_mounts=0; // Subset of archive_mounts.
+};
 // The host owns the plugin context and never depends on any provider's C++ types.
 // Use asset paths relative to a mounted namespace. A higher-priority mount shadows
 // an existing file with the same virtual path.
@@ -25,6 +32,13 @@ public:
     AssetStore& operator=(AssetStore const&) = delete;
 
     std::string provider_name() const;
+    // Runtime NSP folder discovered using the same policy as mount_runtime_archives.
+    static std::filesystem::path runtime_archives_directory();
+    // Counts successfully completed provider calls for this independent VFS context.
+    AssetMountStats mount_stats() const;
+    std::uint64_t mount_generation() const noexcept;
+    // Successful provider mount operations across all AssetStore contexts in this host.
+    static AssetMountStats process_mount_stats();
     void mount_directory(std::string const& prefix, std::filesystem::path const& root,
                          int32_t priority = 0);
     void unmount_directory(std::string const& prefix, std::filesystem::path const& root);
@@ -35,11 +49,9 @@ public:
                          std::filesystem::path const& data);
     // Shared content is a base VFS layer. Project mounts can override it.
     void mount_shared_assets(std::filesystem::path const& root);
-    // Search ./archive adjacent to the host executable. Editor tools under
-    // bin/qt_tools also search their parent directory. With an explicit root,
-    // mount all .nsp packs from that directory without changing the provider ABI.
-    // northstar_shared.nsp is the base layer (-100), other packs override it
-    // (-50, sorted by filename; later names win).
+    // Automatically discover *.nsp files from ./archive next to the EXE
+    // (Qt tools also search their parent bin/). No .active pointers needed.
+    // Built-in packs: -100; addon packs: -50; project roots: 0 / +100.
     void mount_runtime_archives(std::filesystem::path const& root = {});
     // Default VFS overlay: sharedAssets (-100), project root (0),
     // project/assets (+100). Project resources shadow engine defaults.

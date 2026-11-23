@@ -1,0 +1,35 @@
+#version 450
+// NorthStar Engine.VFX GPU particle state update. Shared std430 layout:
+// 48 bytes/particle: position_age, velocity_drag, parameters.
+// This is actual compute simulation, not a vertex-shader approximation.
+// The graphics provider retains the SSBO across frames.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+struct ParticleState {
+    vec4 position_age;  // xyz world position; w elapsed seconds
+    vec4 velocity_drag; // xyz metres/sec; w linear damping coefficient
+    vec4 params;        // x life seconds; y gravity m/s²; z size; w kind
+};
+layout(std430,set=0,binding=0) buffer ParticleBuffer {
+    ParticleState particles[];
+} particle_buffer;
+layout(push_constant) uniform Step {
+    float delta_seconds;
+    uint particle_count;
+} step;
+void main() {
+    uint index=gl_GlobalInvocationID.x;
+    if(index>=step.particle_count)return;
+    ParticleState p=particle_buffer.particles[index];
+    if(p.position_age.w>=p.params.x || p.params.x<=0.0)return;
+    float dt=min(step.delta_seconds,max(0.0,p.params.x-p.position_age.w));
+    float damp=max(0.0,p.velocity_drag.w);
+    float decay=exp(-damp*dt);
+    float travel=damp>0.0001? (1.0-decay)/damp : dt;
+    p.position_age.xyz += p.velocity_drag.xyz*travel;
+    p.position_age.y -= 0.5*p.params.y*dt*dt;
+    p.velocity_drag.xyz=vec3(p.velocity_drag.x*decay,
+        p.velocity_drag.y*decay-p.params.y*dt,
+        p.velocity_drag.z*decay);
+    p.position_age.w+=dt;
+    particle_buffer.particles[index]=p;
+}

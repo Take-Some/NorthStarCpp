@@ -3,6 +3,9 @@
 #include <northstarcpp/render_plugin.h>
 #include <northstarcpp/render_ui_api.h>
 #include <northstarcpp/render_triangles_api.h>
+#include <northstarcpp/render_materials_api.h>
+#include <northstarcpp/render_capture_api.h>
+#include <northstarcpp/render_rigid_residency_api.h>
 #include <northstarcpp/render_timing_api.h>
 #include <northstarcpp/render_postfx_api.h>
 #ifndef NOMINMAX
@@ -64,6 +67,11 @@ int main(int argc,char** argv) {
         REQUIRE(query_triangles!=nullptr);
         geometry=query_triangles(NORTHSTARCPP_RENDER_TRIANGLES_ABI);
         REQUIRE(geometry&&geometry->set_triangles);
+        auto query_materials=reinterpret_cast<NorthStarRenderGetMaterialsApi>(
+            GetProcAddress(dll,"northstar_render_get_materials_api"));
+        REQUIRE(query_materials!=nullptr);
+        auto materials=query_materials(NORTHSTARCPP_RENDER_MATERIALS_ABI);
+        REQUIRE(materials && materials->set_batches);
         REQUIRE(query_triangles(999)==nullptr);
         auto query_timing=reinterpret_cast<NorthStarRenderGetTimingApi>(
             GetProcAddress(dll,"northstar_render_get_timing_api"));
@@ -137,6 +145,94 @@ int main(int argc,char** argv) {
         REQUIRE(geometry->set_triangles(backend,crossing,3));
         frame.verify_pixels=9;
         REQUIRE(render->draw(backend,&frame));
+        // Regression: authored (YMAT/YDD) material triangles crossing the near
+        // plane must survive exactly like plain color triangles. Previously,
+        // collect_material_vertices discarded all three when one distance
+        // was <= camera_near_clip, leaving holes in large scene meshes.
+        REQUIRE(geometry->set_triangles(backend,nullptr,0));
+        NorthStarMaterialVertex near_material_vertices[]{
+            {-2.f,-2.f,2.f,0.f,0.f,-1.f,0.f,1.f},
+            { 2.f,-2.f,2.f,0.f,0.f,-1.f,1.f,1.f},
+            { 0.f, 2.f,-.5f,0.f,0.f,-1.f,.5f,0.f}};
+        std::uint8_t const green_pixel[]{0u,255u,0u,255u};
+        NorthStarMaterialBatch near_material{};
+        near_material.vertices=near_material_vertices;
+        near_material.vertex_count=3;
+        near_material.base_color[0]=0.f;
+        near_material.base_color[1]=1.f;
+        near_material.base_color[2]=0.f;
+        near_material.base_color[3]=1.f;
+        near_material.roughness=1.f;
+        near_material.unlit=1u;
+        near_material.textures[0]={green_pixel,1u,1u,4u};
+        REQUIRE(materials->set_batches(backend,&near_material,1));
+        frame.verify_pixels=9;
+        REQUIRE(render->draw(backend,&frame));
+        REQUIRE(materials->set_batches(backend,nullptr,0));
+        const auto* rigid_module=query(NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_RIGID_INSTANCES_MODULE_ABI);
+        const auto* residency_module=query(NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_RIGID_RESIDENCY_MODULE_ABI);
+        const auto* capture_module=query(NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_CAPTURE_MODULE_ABI);
+        REQUIRE(rigid_module && residency_module && capture_module);
+        auto const& rigid=*static_cast<const NorthStarRenderRigidInstancesApi*>(rigid_module->api);
+        auto const& residency=*static_cast<const NorthStarRenderRigidResidencyApi*>(residency_module->api);
+        auto const& capture=*static_cast<const NorthStarRenderCaptureApi*>(capture_module->api);
+        NorthStarMaterialVertex local[]{
+            {-.42f,-.45f,0.f,0.f,0.f,-1.f,0.f,1.f},
+            { .42f,-.45f,0.f,0.f,0.f,-1.f,1.f,1.f},
+            {0.f,.45f,0.f,0.f,0.f,-1.f,.5f,0.f}};
+        std::uint32_t indices[]{0,1,2};
+        const NorthStarRigidMesh mesh{41,local,3,indices,3};
+        REQUIRE(rigid.upload_mesh(backend,&mesh));
+        REQUIRE(rigid.upload_mesh(backend,&mesh)); // idempotent by key
+        local[0].x=999.f;
+        indices[0]=99; // upload copied both source arrays synchronously
+        NorthStarRigidInstance instances[2]{};
+        for(unsigned i=0;i<2;++i) {
+            auto& item=instances[i];
+            item.mesh_key=mesh.key;
+            item.entity_id=i+1;
+            item.index_count=3;
+            item.world[0]=item.world[5]=item.world[10]=item.world[15]=1.f;
+            item.world[12]=i?.85f:-.85f;
+            item.world[14]=3.f;
+            item.material=near_material;
+            item.material.vertices=nullptr;
+            item.material.vertex_count=0;
+        }
+        REQUIRE(rigid.set_instances(backend,instances,2));
+        REQUIRE(!residency.release_meshes(backend,&mesh.key,1));
+        REQUIRE(capture.request(backend));
+        frame.verify_pixels=1;
+        REQUIRE(render->draw(backend,&frame));
+        std::uint32_t width=0,height=0;
+        REQUIRE(capture.read(backend,nullptr,0,&width,&height));
+        std::vector<std::uint8_t> rigid_pixels(width*height*4);
+        REQUIRE(capture.read(backend,rigid_pixels.data(),
+            static_cast<std::uint32_t>(rigid_pixels.size()),&width,&height));
+        const float focal=float(height)/(2.f*std::tan(70.f*3.1415926535f/360.f));
+        for(const float x:{-.85f,.85f}) {
+            const auto pixel_x=std::uint32_t(float(width)*.5f+(x/3.f)*focal);
+            const auto offset=(std::size_t(height/2)*width+pixel_x)*4;
+            REQUIRE(rigid_pixels[offset+1]>100);
+            REQUIRE(rigid_pixels[offset+1]>rigid_pixels[offset]+40);
+            REQUIRE(rigid_pixels[offset+1]>rigid_pixels[offset+2]+40);
+        }
+        NorthStarRigidInstanceStats rigid_stats{};
+        rigid_stats.struct_size=sizeof(rigid_stats);
+        REQUIRE(rigid.read_stats(backend,&rigid_stats));
+        REQUIRE(rigid_stats.resident_meshes==1);
+        REQUIRE(rigid_stats.active_draws==1); // two matrices in one indexed draw
+        REQUIRE(rigid_stats.last_transform_bytes==128);
+        REQUIRE(rigid_stats.last_drawn_indices==6);
+        REQUIRE(rigid_stats.lifetime_geometry_uploaded_bytes==sizeof(local)+sizeof(indices));
+        REQUIRE(rigid.set_instances(backend,nullptr,0));
+        REQUIRE(residency.release_meshes(backend,&mesh.key,1));
+        REQUIRE(rigid.read_stats(backend,&rigid_stats));
+        REQUIRE(rigid_stats.resident_meshes==0);
+        frame.verify_pixels=9;
         // Test exactly the authored 50x50m bottom-anchored Jolt platform.
         // A steep-down camera necessarily crosses its top face at z=0.1.
         REQUIRE(geometry->set_triangles(backend,nullptr,0));

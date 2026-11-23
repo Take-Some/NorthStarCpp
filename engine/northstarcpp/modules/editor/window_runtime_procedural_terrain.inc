@@ -34,11 +34,11 @@
                             terrain_contact_provider=std::move(checked);
                             terrain_authoring_asset=std::move(fresh);
                             terrain_edit_stamp=edit_stamp;
-                            std::fprintf(stderr,
+                            northstarcpp::diagnostics::console::logf(
                                 "[INFO] [terrain.authoring] revision swap dirty_height=%d dirty_paint=%d\n",
                                 int(dirty.heights),int(dirty.weights));
                         } catch(std::exception const& e) {
-                            std::fprintf(stderr,
+                            northstarcpp::diagnostics::console::logf(
                                 "[WARN] [terrain.authoring] keeping last valid XML: %s\n",
                                 e.what());
                         }
@@ -117,14 +117,14 @@
                             throw std::runtime_error(
                                 "Procedural terrain requires safe project YMAT");
                         terrain_config_enabled=true;
-                        std::fprintf(stderr,
+                        northstarcpp::diagnostics::console::logf(
                             "[INFO] [terrain.streaming] enabled seed=%u width=%.1f radius=%u relief=%.1f\n",
                             terrain_settings.seed,terrain_settings.width_m,
                             terrain_settings.radius,terrain_settings.vertical_scale_m);
                     }
                   } catch(std::exception const& error) {
                     terrain_config_enabled=false;
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [terrain.authoring] invalid config ignored: %s\n", error.what());
                   }
                 }
@@ -166,7 +166,7 @@
                     }
                 } catch(std::exception const& e) {
                     terrain_config_enabled=false;
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [terrain.entity] invalid scene landscape: %s\n",
                         e.what());
                 }
@@ -264,7 +264,7 @@
         terrain_last_focus=focus;
         terrain_have_focus=true;
         if(!delta.uploaded.empty()||!delta.evicted.empty())
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[INFO] [terrain.streaming] generation=%llu loaded=%zu evicted=%zu resident=%zu at=%.1f,%.1f\n",
                 static_cast<unsigned long long>(delta.generation),
                 delta.uploaded.size(),delta.evicted.size(),
@@ -341,7 +341,7 @@ public:
                                 (current.z-first_pose.z)));
                         }
                         max_height=std::max(max_height,current.y);
-                        std::fprintf(stderr,
+                        northstarcpp::diagnostics::console::logf(
                             "[INFO] [rustsea.longdrive] second=%d city_z=%.2f city_y=%.2f pawn_z=%.2f relative_error=%.3f resident=%zu\n",
                             (tick+1)/60,current.z,current.y,pawn_z,
                             max_relative_error,terrain_visual_chunks.size());
@@ -362,13 +362,13 @@ public:
                 if(std::abs(deck_z-(last_pose.z-12.f))>.04f)
                     throw std::runtime_error(
                         "Sea of Rust: visual deck is one frame behind physics");
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [rustsea.drive.debug] heading=%.5f x=%.3f y=%.3f z=%.3f deck_z=%.3f deck_y=%.3f\n",
                     std::atan2(last_pose.rotation[6],last_pose.rotation[8]),
                     last_pose.x,last_pose.y,last_pose.z,deck_z,deck_y);
                 const float pawn_delta=pawn_index?
                     preview->scene().objects[*pawn_index].position.z-initial_pawn_z:0.f;
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [rustsea.drive.qa] city_delta_z=%.3f pawn_delta_z=%.3f chassis_mass_kg=25000000\n",
                     travelled,pawn_delta);
                 if(qa_seconds>=30 &&
@@ -380,7 +380,7 @@ public:
                    std::abs(last_pose.y-first_pose.y)>2.f)
                     throw std::runtime_error(
                         "Sea of Rust: physical Bastion stopped or bounced off terrain");
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [rustsea.enemy.qa] dz=%.4f dy=%.4f y=%.3f vz=%.3f vy=%.3f\\n",
                     enemy_travelled,enemy_end.y-enemy_start.y,enemy_end.y,
                     enemy_end.linear_velocity[2],enemy_end.linear_velocity[1]);
@@ -393,7 +393,7 @@ public:
                    std::abs(pawn_delta-travelled)>1.5f)
                     throw std::runtime_error(
                         "Sea of Rust: dynamic deck lost physical Pawn contact");
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [rustsea.drive.qa] enemy_delta_z=%.3f enemy_delta_y=%.3f contact=stable\n",
                     enemy_travelled,enemy_end.y-enemy_start.y);
             }

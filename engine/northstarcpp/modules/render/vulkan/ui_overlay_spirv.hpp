@@ -1,8 +1,8 @@
 #pragma once
-// Generated from ui_overlay.vert / ui_overlay.frag using glslc (Vulkan 1.3).
+// Generated from builtInShaders/vulkan/ui/ (do not hand-edit).
 #include <cstdint>
 namespace northstarcpp::render::vulkan::shaders {
-inline constexpr std::uint32_t ui_vert[] = {
+inline constexpr std::uint32_t ui_vert[]={
     0x07230203u,0x00010600u,0x000d000bu,0x00000032u,0x00000000u,0x00020011u,0x00000001u,0x0006000bu,
     0x00000001u,0x4c534c47u,0x6474732eu,0x3035342eu,0x00000000u,0x0003000eu,0x00000000u,0x00000001u,
     0x0008000fu,0x00000000u,0x00000004u,0x6e69616du,0x00000000u,0x0000000bu,0x00000020u,0x0000002fu,
@@ -33,7 +33,7 @@ inline constexpr std::uint32_t ui_vert[] = {
     0x00050041u,0x0000002cu,0x0000002du,0x00000020u,0x00000021u,0x0003003eu,0x0000002du,0x0000002bu,
     0x0003003eu,0x0000002fu,0x0000001bu,0x000100fdu,0x00010038u,
 };
-inline constexpr std::uint32_t ui_frag[] = {
+inline constexpr std::uint32_t ui_frag[]={
     0x07230203u,0x00010600u,0x000d000bu,0x00000066u,0x00000000u,0x00020011u,0x00000001u,0x0006000bu,
     0x00000001u,0x4c534c47u,0x6474732eu,0x3035342eu,0x00000000u,0x0003000eu,0x00000000u,0x00000001u,
     0x0009000fu,0x00000004u,0x00000004u,0x6e69616du,0x00000000u,0x0000000au,0x00000018u,0x0000001cu,
@@ -86,4 +86,4 @@ inline constexpr std::uint32_t ui_frag[] = {
     0x00000055u,0x0003003eu,0x00000018u,0x00000059u,0x000200f9u,0x0000005au,0x000200f8u,0x0000005au,
     0x000100fdu,0x00010038u,
 };
-}
+} // namespace northstarcpp::render::vulkan::shaders

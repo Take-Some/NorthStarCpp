@@ -27,6 +27,7 @@ struct Options {
     bool explore = false;
     bool fps_ui_smoke = false;
     bool packaged_game = false;
+    bool no_startup_logos = false;
     bool inspect_providers = false;
     // Embed gameplay as a Win32 child of the Qt Editor full-client overlay.
     // This is a renderer surface parent, not an HWND opened as a separate app.

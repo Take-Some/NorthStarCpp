@@ -76,6 +76,9 @@ int main(int argc,char** argv) {
         IID_PPV_ARGS(rtv_heap.GetAddressOf()))));
     auto rtv=rtv_heap->GetCPUDescriptorHandleForHeapStart();
     device->CreateRenderTargetView(texture.Get(),nullptr,rtv);
+    auto const storage=enhanced_usage(ResourceAccess::StorageWrite);
+    REQUIRE(storage.access==D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+    REQUIRE(storage.layout==D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
     auto to_rtv=enhanced_texture_barrier(texture.Get(),
         {0,ResourceAccess::Present,ResourceAccess::ColorAttachment});
     REQUIRE(to_rtv.Subresources.IndexOrFirstMipLevel==UINT32_MAX);

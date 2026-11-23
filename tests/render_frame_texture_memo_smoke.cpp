@@ -1,6 +1,6 @@
 // Non-GPU test of the full-resolution per-submission texture memo.
 // Alias identity is safe ONLY inside one synchronous material submission.
-#include "../engine/northstarcpp/modules/render/shared/frame_texture_memo.hpp"
+#include "../engine/northstarcpp/modules/render/shared/resources/frame_texture_memo.hpp"
 #include <array>
 #include <cassert>
 #include <cstdio>

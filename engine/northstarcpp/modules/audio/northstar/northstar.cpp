@@ -1,6 +1,7 @@
 // NorthStar Audio: replaceable first-party C++ engine.audio provider.
 // Implements the legacy PCM ABI 1 and optional multivoice ABI 2.
 #include <northstarcpp/audio_plugin.h>
+#include <northstarcpp/audio_environment_plugin.h>
 #include "module_provider.hpp"
 #include "native_mixer.hpp"
 #include "native_device.hpp"
@@ -92,8 +93,19 @@ int listener(void* p, NorthStarAudioListener const* value) {
     });
 }
 void update(void*, float) { /* Device thread drives the audio clock independently. */ }
+int set_underwater(void* p,float wet) {
+    return guarded([&] {
+        auto& out=checked(p);
+        std::lock_guard<std::mutex> lock(out.mutex);
+        if(!out.mixer.set_underwater(wet))
+            throw std::invalid_argument("Audio underwater wet must be within [0,1]");
+    });
+}
 
 NorthStarAudioApi const api{create,destroy,play,stop};
+NorthStarAudioEnvironmentApi const environment{
+    NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI,
+    sizeof(NorthStarAudioEnvironmentApi),set_underwater};
 NorthStarAudioVoicesApi const voices{
     NORTHSTARCPP_AUDIO_VOICES_ABI,sizeof(NorthStarAudioVoicesApi),
     play_voice,stop_voice,gain,position,listener,update
@@ -102,7 +114,10 @@ NorthStarModule const descriptors[]{
     {sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_AUDIO,
      "NorthStar Audio","0.1.0",NORTHSTARCPP_AUDIO_ABI,sizeof(api),&api,last_error},
     {sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_AUDIO,
-     "NorthStar Audio","0.1.0",NORTHSTARCPP_AUDIO_VOICES_ABI,sizeof(voices),&voices,last_error}
+     "NorthStar Audio","0.1.0",NORTHSTARCPP_AUDIO_VOICES_ABI,sizeof(voices),&voices,last_error},
+    {sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_AUDIO,
+     "NorthStar Audio","0.2.0",NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI,
+     sizeof(environment),&environment,last_error}
 };
 } // namespace
 

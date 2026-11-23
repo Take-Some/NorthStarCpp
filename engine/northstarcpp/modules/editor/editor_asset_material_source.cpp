@@ -2,10 +2,12 @@
 // YMAT and all referenced YTD entries are resolved by engine.assets.
 // No independent filesystem read, ad-hoc NEF8 parser or private search path.
 #include "editor_asset_material_source.hpp"
+#include "editor_vfs_session_manager.hpp"
 #include <northstarcpp/assets.hpp>
 #include <northstarcpp/editor_asset_catalog.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -14,7 +16,7 @@ namespace northstarcpp::editor {
 namespace fs=std::filesystem;
 
 MaterialPreviewSource loadMaterialPreviewSource(
-    fs::path const& root,std::string const& reference)
+    AssetStore& assets,std::string const& reference)
 {
     MaterialPreviewSource result;
     auto const at=reference.rfind('@');
@@ -25,8 +27,6 @@ MaterialPreviewSource loadMaterialPreviewSource(
        selected.find_first_of("/\\@:")!=std::string::npos)
         throw std::runtime_error("Unsafe material entry");
 
-    AssetStore assets;
-    assets.mount_content_assets(root);
     if(assets.size(library)>64u*1024u*1024u)
         throw std::length_error("Material library exceeds preview size limit");
     auto materials=shared_assets::load_materials(assets,library);
@@ -70,5 +70,13 @@ MaterialPreviewSource loadMaterialPreviewSource(
         }
     }
     return result;
+}
+
+// The registry retains contexts across different preview workers and jobs.
+MaterialPreviewSource loadMaterialPreviewSource(
+    fs::path const& root,std::string const& reference)
+{
+    auto assets=EditorVfsSessionManager::instance().acquire_content(root);
+    return loadMaterialPreviewSource(*assets,reference);
 }
 } // namespace northstarcpp::editor

@@ -6,6 +6,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
     bool smoke = false;
     bool arguments_parsed = false;
     std::unique_ptr<northstarcpp::Logger> process_logger;
+    std::unique_ptr<northstarcpp::diagnostics::console::ScopedSink> nativeLogs;
     bool startup_sink_bound=false;
     northstarcpp::diagnostics::StartupReport startup;
     startup.info("process.begin",
@@ -40,6 +41,21 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
                     }
                     northstarcpp::prepare_application_log_console(logging);
                     process_logger=std::make_unique<northstarcpp::Logger>(logging.options);
+                    nativeLogs=std::make_unique<
+                        northstarcpp::diagnostics::console::ScopedSink>(
+                        [&process_logger](auto severity,std::string_view channel,
+                                          std::string_view message) {
+                            using L=northstarcpp::diagnostics::console::Level;
+                            if(!process_logger)return;
+                            process_logger->write(
+                                severity==L::fatal?northstarcpp::LogLevel::fatal:
+                                severity==L::error?northstarcpp::LogLevel::error:
+                                severity==L::warn?northstarcpp::LogLevel::warn:
+                                severity==L::debug?northstarcpp::LogLevel::debug:
+                                severity==L::trace?northstarcpp::LogLevel::trace:
+                                                    northstarcpp::LogLevel::info,
+                                channel,message);
+                        },(logging.options.sinks & NORTHSTAR_LOG_SINK_CONSOLE)==0);
                     auto folder=logging.options.directory;
                     if(folder.empty()) {
                         std::array<wchar_t,32768> env{};
@@ -103,12 +119,22 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
                 assets.resolved_materials, assets.resolved_textures, assets.unsupported_skeletons);
             for (auto const& reference : assets.missing_references)
                 std::printf("Missing asset: %s\n", reference.c_str());
+            for (auto const& error : assets.invalid_assets)
+                std::printf("Invalid asset: %s\n", error.c_str());
+            for (auto const& warning : assets.optional_missing_references)
+                std::printf("Optional missing asset: %s\n", warning.c_str());
             startup.info("assets.inventory",
                 "materials="+std::to_string(assets.materials)+
                 " drawables="+std::to_string(assets.drawables)+
                 " textures="+std::to_string(assets.textures)+
-                " missing="+std::to_string(assets.missing_references.size()));
-            startup.complete(assets.missing_references.empty()?"READY":"READY_WITH_WARNINGS");
+                " missing="+std::to_string(assets.missing_references.size())+
+                " invalid="+std::to_string(assets.invalid_assets.size())+
+                " optional_missing="+
+                    std::to_string(assets.optional_missing_references.size()));
+            startup.complete(assets.missing_references.empty() &&
+                assets.invalid_assets.empty() &&
+                assets.optional_missing_references.empty()?
+                    "READY":"READY_WITH_WARNINGS");
             if(process_logger)process_logger->flush();
             return 0;
         }
@@ -215,6 +241,21 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
                 if (logging.enabled) {
                     northstarcpp::prepare_application_log_console(logging);
                     process_logger=std::make_unique<northstarcpp::Logger>(logging.options);
+                    nativeLogs=std::make_unique<
+                        northstarcpp::diagnostics::console::ScopedSink>(
+                        [&process_logger](auto severity,std::string_view channel,
+                                          std::string_view message) {
+                            using L=northstarcpp::diagnostics::console::Level;
+                            if(!process_logger)return;
+                            process_logger->write(
+                                severity==L::fatal?northstarcpp::LogLevel::fatal:
+                                severity==L::error?northstarcpp::LogLevel::error:
+                                severity==L::warn?northstarcpp::LogLevel::warn:
+                                severity==L::debug?northstarcpp::LogLevel::debug:
+                                severity==L::trace?northstarcpp::LogLevel::trace:
+                                                    northstarcpp::LogLevel::info,
+                                channel,message);
+                        },(logging.options.sinks & NORTHSTAR_LOG_SINK_CONSOLE)==0);
                     auto folder=logging.options.directory;
                     if(folder.empty()) {
                         std::array<wchar_t,32768> env{};
@@ -233,8 +274,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
                             std::to_string(GetCurrentProcessId())+"-startup.json"));
                 }
             } catch(std::exception const& logging_error) {
-                std::fprintf(stderr,"Logger emergency initialization: %s\n",
-                             logging_error.what());
+                northstarcpp::diagnostics::console::logf(
+                    "[ERROR] [engine.startup] Logger emergency initialization: %s",
+                    logging_error.what());
             }
         }
         if(process_logger && !startup_sink_bound) {
@@ -256,7 +298,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
             } catch (std::exception const&) {}
         }
         OutputDebugStringA(error.what());
-        std::fprintf(stderr, "%s\n", error.what());
+        northstarcpp::diagnostics::console::logf(
+            "[ERROR] [engine.startup] %s",error.what());
         // Invalid command lines fail immediately in CI/terminal contexts.
         // A modal dialog here would deadlock unattended release verification.
         if (!smoke && arguments_parsed)

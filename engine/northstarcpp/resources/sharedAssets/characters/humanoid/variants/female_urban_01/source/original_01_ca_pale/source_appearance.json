@@ -1,0 +1,99 @@
+{
+  "mesh": "base/characters/common/base_bodies/woman_average/t0_000_wa_base__full_lc.mesh",
+  "appearance": "01_ca_pale",
+  "sections": [
+    {
+      "section": 0,
+      "name": "section_00",
+      "vertices": 561,
+      "triangles": 962,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@skin",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 1,
+      "name": "section_01",
+      "vertices": 166,
+      "triangles": 230,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@skin",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 2,
+      "name": "section_02",
+      "vertices": 341,
+      "triangles": 580,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@jacket",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 3,
+      "name": "section_03",
+      "vertices": 470,
+      "triangles": 706,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@jacket",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 4,
+      "name": "section_04",
+      "vertices": 758,
+      "triangles": 1364,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@pants",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 5,
+      "name": "section_05",
+      "vertices": 260,
+      "triangles": 424,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@pants",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 6,
+      "name": "section_06",
+      "vertices": 324,
+      "triangles": 484,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@pants",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 7,
+      "name": "section_07",
+      "vertices": 586,
+      "triangles": 920,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@boots",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 8,
+      "name": "section_08",
+      "vertices": 446,
+      "triangles": 770,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@jacket",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 9,
+      "name": "section_09",
+      "vertices": 578,
+      "triangles": 1028,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@jacket",
+      "original_material": "01_ca_pale"
+    },
+    {
+      "section": 10,
+      "name": "section_10",
+      "vertices": 2802,
+      "triangles": 4934,
+      "previous_material": "characters/humanoid/variants/female_urban_01/materials/urban.ymat@skin",
+      "original_material": "01_ca_pale"
+    }
+  ],
+  "textures": {
+    "albedo": "base/characters/common/base_bodies/woman_average/textures/t0_000_wa__c_base_d02.xbm",
+    "normal": "base/characters/common/base_bodies/woman_average/textures/t0_000_wa__c_base_n02.xbm",
+    "roughness": "base/characters/common/base_bodies/woman_average/textures/t0_000_wa__c_base_rm02.xbm"
+  }
+}

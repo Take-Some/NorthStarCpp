@@ -2,6 +2,18 @@
 #include <northstarcpp/player_blueprint_core.hpp>
 
 namespace northstarcpp::player_blueprint {
+inline void require_model_reference(std::string const& reference) {
+    auto const selector=reference.find('@');
+    auto const path=reference.substr(0,selector);
+    auto const extension=path.size()>4?path.substr(path.size()-4):std::string{};
+    bool const native=extension==".ydd" || extension==".ydr";
+    if(!safe_asset(reference) || path.size()>256 ||
+       path.find("..")!=std::string::npos ||
+       (!native && (extension!=".obj" || selector!=std::string::npos)) ||
+       (selector!=std::string::npos && selector+1==reference.size()))
+        throw std::invalid_argument("Character requires a model asset (.ydd, .ydr or .obj)");
+}
+
 struct Mesh {
     Vector3 offset{0.f,-.9f,0.f};
     bool hide_in_first_person=true;

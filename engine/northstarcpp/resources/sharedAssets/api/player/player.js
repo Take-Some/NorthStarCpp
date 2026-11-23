@@ -1,10 +1,22 @@
     class Player {
         static configure(definition) { return NorthStar.player.configure(definition); }
         static get config() { return NorthStar.player.config; }
+        /** Replace only the visual character; Pawn, controller and camera persist. */
+        static switchCharacter(prefab) { return NorthStar.player.switchCharacter(prefab); }
         static get enabled() { return NorthStar.player.enabled; }
         static get index() { return engine.player.controller.controlledIndex(); }
         static get entityId() { return engine.player.controller.controlledEntity(); }
         static get hasPawn() { return Player.index >= 0; }
+        /** Persistent inventory of the currently possessed Pawn. */
+        static get inventory() {
+            if(!Player.hasPawn || !Player.entityId)
+                throw new Error("Player.inventory requires a possessed Pawn");
+            return PlayerInventory.forOwner("player."+Player.entityId,{
+                playerDriven:true,
+                holder:()=>Scene.handleByName?.(
+                    Player.config?.character?.entityName??"SkeletalMesh")??null
+            });
+        }
         static requirePawn() {
             const pawn = Scene.findPawn();
             if (!pawn)
@@ -21,18 +33,18 @@
         static motion() { return engine.player.motion.motion(); }
         /** Provider-independent post-physics state, or null before first tick. */
         static motionState() { return engine.player.motion.motionState(); }
+        static #actionEvent(action) {
+            if (typeof action !== "string" ||
+                !/^[a-zA-Z][a-zA-Z0-9_.]{0,63}$/.test(action))
+                throw new TypeError("Invalid Player action name");
+            return "player." + action;
+        }
         /** Subscribe to player.jump / player.fall / player.land / move events. */
         static on(action, handler) {
-            if(typeof action!=="string" ||
-               !/^[a-zA-Z][a-zA-Z0-9_.]{0,63}$/.test(action))
-                throw new TypeError("Invalid Player action name");
-            return Events.on("player."+action,handler);
+            return Events.on(Player.#actionEvent(action), handler);
         }
         static once(action, handler) {
-            if(typeof action!=="string" ||
-               !/^[a-zA-Z][a-zA-Z0-9_.]{0,63}$/.test(action))
-                throw new TypeError("Invalid Player action name");
-            return Events.once("player."+action,handler);
+            return Events.once(Player.#actionEvent(action), handler);
         }
         static ground() { return engine.player.motion.ground(); }
         static jump() { return engine.player.motion.jump(); }

@@ -3,7 +3,6 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -12,6 +11,9 @@
 namespace northstarcpp {
 class AssetStore;
 class SceneWorld;
+namespace core { struct RuntimeFrameEpoch; }
+namespace math { class WorldOrigin; }
+namespace task_scheduler { class RuntimeTaskGraph; }
 
 struct SceneChunkInfo {
     std::string cell;  // empty: persistent document and scene-level records
@@ -42,7 +44,11 @@ public:
     std::vector<SceneChunkRecord> load(std::string const& cell) const;
     bool native_range_reads() const noexcept;
 private:
+    friend class SceneCellAsyncResidency;
     struct Impl;
+    struct PackedChunk;
+    std::shared_ptr<PackedChunk> read_packed(std::string const& cell) const;
+    static std::vector<SceneChunkRecord> decode_packed(PackedChunk const& packed);
     std::shared_ptr<Impl> impl_;
 };
 
@@ -61,27 +67,64 @@ private:
 
 // Nonblocking staged I/O driven by SceneWorld's currently desired cell set.
 // Must be polled on the owning frame thread. Reads/decompression run in
-// background workers (bounded by max_in_flight). Unloaded cells never become
-// resident even if a previously queued read completes later.
+// the shared task scheduler (bounded by max_in_flight and a byte target).
+// Obsolete reads never publish, even if the cell becomes desired again
+// before their result reaches the owning thread.
 class SceneCellAsyncResidency final {
 public:
     explicit SceneCellAsyncResidency(std::filesystem::path file,
                                      std::size_t max_in_flight=4);
     SceneCellAsyncResidency(AssetStore const& assets, std::string virtual_path,
                             std::size_t max_in_flight=4);
-    void apply(SceneWorld const& world);
+    ~SceneCellAsyncResidency();
+    SceneCellAsyncResidency(SceneCellAsyncResidency&&) noexcept;
+    SceneCellAsyncResidency& operator=(SceneCellAsyncResidency&&) noexcept;
+    // The caller may bound *new* I/O tasks without suspending completion,
+    // cancellation, eviction, root/chunk safety or existing in-flight reads.
+    // At least one task must remain permitted for forward progress.
+    void apply(SceneWorld const& world); // preserve previous C++ entrypoint
+    void apply(SceneWorld const& world,std::size_t max_new_starts);
+    std::size_t last_issued() const noexcept {return last_issued_;}
+    std::size_t last_deferred() const noexcept {return last_deferred_;}
     bool loaded(std::string const& cell) const;
     bool has_chunk(std::string const& cell) const;
     std::vector<SceneChunkRecord> const* records(std::string const& cell) const;
     std::string error(std::string const& cell) const;
     std::size_t resident_cell_count() const noexcept {return resident_.size();}
     std::size_t pending_cell_count() const noexcept {return pending_.size();}
+    std::size_t pending_bytes() const noexcept {return pending_bytes_;}
+    std::size_t failed_cell_count() const noexcept {return errors_.size();}
+    // Cells published or evicted by the latest poll.
+    std::vector<std::string> const& changes() const noexcept {return changes_;}
+
 private:
+    struct ReadPayload;
+    struct PendingRead {
+        std::unique_ptr<task_scheduler::RuntimeTaskGraph> graph;
+        std::shared_ptr<ReadPayload> payload;
+        std::size_t bytes=0;
+        bool obsolete=false;
+    };
+    void set_source(std::shared_ptr<SceneChunkReader> source);
+    bool schedule(SceneChunkInfo const& info,core::RuntimeFrameEpoch const& epoch);
+    void cancel_pending() noexcept;
+
+    AssetStore const* assets_=nullptr; // Outlives all graphs and reads.
+    std::string virtual_path_;
+    std::uint64_t asset_generation_=0;
     std::shared_ptr<SceneChunkReader> source_;
-    std::vector<SceneChunkInfo> available_; // immutable cache; avoid per-frame index copies
+    std::vector<SceneChunkInfo> available_;
+    std::unordered_map<std::string,std::size_t> lookup_;
     std::unordered_map<std::string,std::vector<SceneChunkRecord>> resident_;
-    std::unordered_map<std::string,std::future<std::vector<SceneChunkRecord>>> pending_;
+    std::unordered_map<std::string,PendingRead> pending_;
     std::unordered_map<std::string,std::string> errors_;
+    std::vector<std::string> changes_;
     std::size_t max_in_flight_;
+    std::size_t pending_bytes_ = 0;
+    std::size_t last_issued_=0,last_deferred_=0;
+    SceneWorld const* last_world_=nullptr;
+    std::weak_ptr<math::WorldOrigin const> last_world_origin_;
+    std::uint64_t last_generation_=0;
+    bool settled_=false;
 };
 } // namespace northstarcpp

@@ -255,3 +255,13 @@ typedef struct NorthStarPhysicsRuntimeApi {
 } NorthStarPhysicsRuntimeApi;
 typedef const NorthStarPhysicsRuntimeApi*
     (*NorthStarPhysicsGetRuntimeApi)(uint32_t requested_version);
+
+// Optional provider API: author an initial rigid-body orientation without
+// converting a dynamic pickup to a static/visual-only object.
+#define NORTHSTARCPP_PHYSICS_BODY_ORIENTATION_ABI 1u
+#define NORTHSTARCPP_PHYSICS_BODY_ORIENTATION_MODULE_ABI 0x50485209u
+typedef struct NorthStarPhysicsBodyOrientationApi {
+    uint32_t abi_version;
+    int (*rotate_dynamic)(void* world,uint32_t index,
+                          float euler_x_deg,float euler_y_deg,float euler_z_deg);
+} NorthStarPhysicsBodyOrientationApi;

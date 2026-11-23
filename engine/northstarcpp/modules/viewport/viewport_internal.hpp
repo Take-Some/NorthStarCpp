@@ -5,8 +5,15 @@
 // Updated: 2026
 
 #include "viewport.hpp"
+#include "viewport_appearance.hpp"
+#include <northstarcpp/character_secondary_motion.hpp>
+#include <northstarcpp/endorphin_ragdoll_bridge.hpp>
+#include <northstarcpp/endorphin_recovery.hpp>
+#include "viewport_ui_shader_materials.hpp"
+#include "viewport_pie_badge.hpp"
 #include <northstarcpp/sky_environment.hpp>
 #include "../shared/frame_profiler.hpp"
+#include "../shared/console_diagnostics.hpp"
 #include <northstarcpp/collision_wireframe.hpp>
 #include "viewport_collision_wireframe.hpp"
 #include "viewport_material_batches.hpp"
@@ -21,6 +28,7 @@
 #include "viewport_frame_submission.hpp"
 #include "viewport_procedural_geometry.hpp"
 #include "viewport_skin_cache.hpp"
+#include "viewport_arm_visibility.hpp"
 #include "viewport_skeletal_animation.hpp"
 #include "viewport_npc_procedural.hpp"
 #include "viewport_skeletal_basis.hpp"
@@ -41,15 +49,19 @@
 #include <northstarcpp/render_pick_api.h>
 #include <northstarcpp/render_capture_api.h>
 #include <northstarcpp/render_sky_api.h>
+#include <northstarcpp/render_sky_layers_api.h>
 #include <northstarcpp/render_feature_requirements.hpp>
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_material_layers_api.h>
+#include <northstarcpp/render_layer_prewarm_api.h>
 #include <northstarcpp/render_rigid_residency_api.h>
 #include <northstarcpp/render_shader_reload_api.h>
 #include <northstarcpp/render_postfx_api.h>
+#include <northstarcpp/render_preview_api.h>
 #include <northstarcpp/render_lights_api.h>
-#include "../render/shared/render_light_components.hpp"
+#include "../render/shared/lighting/render_light_components.hpp"
 #include <northstarcpp/material.hpp>
 #include <northstarcpp/render_surfaces_api.h>
 #include <northstarcpp/render_character_api.h>
@@ -58,6 +70,7 @@
 #include <northstarcpp/scene_pawn.hpp>
 #include <northstarcpp/mesh_asset.hpp>
 #include <northstarcpp/native_model.hpp>
+#include <northstarcpp/native_material_cache.hpp>
 #include <northstarcpp/geometry_scene.hpp>
 #include <northstarcpp/geometry_service.hpp>
 #include <northstarcpp/assets.hpp>
@@ -137,6 +150,12 @@ inline void require_provider_render_features(
     if(provider.query_extension<NorthStarRenderLightsApi>(
         NORTHSTARCPP_RENDER_LIGHTS_MODULE_ABI))
         apis|=NS_RENDER_FEATURE_DYNAMIC_LIGHTS;
+    if(auto extension=provider.query_extension<NorthStarRenderRigidLayersApi>(
+        NORTHSTARCPP_RENDER_RIGID_LAYERS_MODULE_ABI);
+        extension && extension->abi_version==NORTHSTARCPP_RENDER_RIGID_LAYERS_ABI &&
+        extension->struct_size>=sizeof(NorthStarRenderRigidLayersApi) &&
+        extension->set_instances_v2)
+        apis|=NS_RENDER_FEATURE_GPU_MULTILAYER_MATERIALS;
     if(provider.query_extension<NorthStarRenderTimingApi>(
         NORTHSTARCPP_RENDER_TIMING_MODULE_ABI))
         apis|=NS_RENDER_FEATURE_GPU_TIMING;

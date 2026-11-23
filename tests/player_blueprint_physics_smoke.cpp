@@ -9,7 +9,7 @@
 int main() {
     using namespace northstarcpp;
     Scene authored;authored.version=3;authored.name="Player Runtime Attachments";
-    auto ids=player_blueprint::create(authored,"Player",{9.f,0.f,9.f},true);
+    auto ids=player_blueprint::create(authored,"Player",{9.f,0.f,9.f},"models/player.ydd");
     player_blueprint::Animation graph;
     graph.idle="animations/idle.ycd";
     graph.walk="animations/walk.ycd";
@@ -134,7 +134,7 @@ int main() {
     Scene constrained;constrained.version=3;
     constrained.name="Root Motion Collision QA";
     auto subject=player_blueprint::create(constrained,
-        "RootMotionPawn",{0.f,0.f,0.f},true);
+        "RootMotionPawn",{0.f,0.f,0.f},"models/player.ydd");
     SceneObject wall;
     wall.node.id=987654;
     wall.position={0.f,0.f,2.4f};
@@ -169,7 +169,7 @@ int main() {
     Scene frame_batch;frame_batch.version=3;
     frame_batch.name="Root Motion Fixed Step Conservation";
     auto batch_ids=player_blueprint::create(frame_batch,
-        "SubstepPawn",{0.f,0.f,0.f},true);
+        "SubstepPawn",{0.f,0.f,0.f},"models/player.ydd");
     PhysicsScene one_step(frame_batch),three_steps(frame_batch);
     auto const batch_pawn=gameplay::entity_index(
         frame_batch,batch_ids.pawn).value();
@@ -189,8 +189,8 @@ int main() {
     // Multiple physical Pawns: AI velocity is integrated by Jolt at the
     // fixed step without possessing the player's controller or teleporting.
     Scene ai_scene; ai_scene.version=3; ai_scene.name="Jolt Multi-Agent QA";
-    auto local=player_blueprint::create(ai_scene,"Human",{0.f,0.f,-4.f},true);
-    auto npc=player_blueprint::create(ai_scene,"Autonomous",{2.f,0.f,0.f},false);
+    auto local=player_blueprint::create(ai_scene,"Human",{0.f,0.f,-4.f},"models/player.ydd");
+    auto npc=player_blueprint::create(ai_scene,"Autonomous",{2.f,0.f,0.f},"models/player.ydd",false);
     SceneObject obstacle;
     obstacle.node.id=999001;
     obstacle.name="AI Collision Wall";

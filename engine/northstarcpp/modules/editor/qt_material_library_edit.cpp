@@ -14,6 +14,7 @@
 #include <QMap>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QCryptographicHash>
 #include <QSet>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -41,6 +42,10 @@ Reference split(QString const& reference) {
                    entry.contains('/')||entry.contains('\\')||entry.contains(':'))))
         throw std::invalid_argument("Expected YMAT path or YMAT@material-name");
     return {path,entry};
+}
+std::string sha256(std::vector<std::uint8_t> const& contents) {
+ auto bytes=QByteArray(reinterpret_cast<char const*>(contents.data()),qsizetype(contents.size()));
+ return QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex().toStdString();
 }
 std::vector<std::uint8_t> read(fs::path const& root,QString const& file) {
     auto path=material_authoring::resolve_existing(root,file);
@@ -443,6 +448,14 @@ QByteArray patch_xml(QString const& document,QString const& name,
     return output;
 }
 } // namespace
+std::string patch_descriptor_xml(std::string const& xml,
+    QString const& entry,QJsonObject const& edited) {
+    if(xml.empty() || xml.size()>64u*1024u*1024u ||
+       edited.value("name").toString()!=entry || entry.isEmpty())
+        throw std::invalid_argument("Invalid selected XML YMAT material");
+    auto const source=QString::fromUtf8(xml.data(),qsizetype(xml.size()));
+    return patch_xml(source,entry,edited).toStdString();
+}
 QJsonObject load(fs::path const& root,QString const& reference) {
     auto ref=split(reference);
     auto original=read(root,ref.file);
@@ -457,8 +470,11 @@ QJsonObject load(fs::path const& root,QString const& reference) {
     auto descriptor=material_descriptor(*it);
     return descriptor;
 }
+std::string revision(fs::path const& root,QString const& reference) {
+ return sha256(read(root,split(reference).file));
+}
 void save(fs::path const& root,QString const& reference,
-          QJsonObject const& document) {
+          QJsonObject const& document,std::string const& expected_revision) {
     auto ref=split(reference);
     auto target=material_authoring::resolve_existing(root,ref.file);
     // Serialize concurrent editor windows before reading and replacing
@@ -468,6 +484,8 @@ void save(fs::path const& root,QString const& reference,
     if(!lock.tryLock(5000))
         throw std::runtime_error("YMAT library is being saved by another editor");
     auto original=read(root,ref.file);
+    if(!expected_revision.empty() && sha256(original)!=expected_revision)
+        throw std::runtime_error("YMAT revision conflict; reload before editing");
     auto library=shared_assets::read_ymat_library(original);
     auto before=shared_assets::load_materials_from_bytes(original,bytes(ref.file));
     auto selected=selected_name(ref.entry,before);
@@ -502,5 +520,38 @@ void save(fs::path const& root,QString const& reference,
         reinterpret_cast<char const*>(packed.data()),qsizetype(packed.size()));
     if(output.write(bytesToWrite)!=bytesToWrite.size() || !output.commit())
         throw std::runtime_error("Cannot atomically replace YMAT library");
+}
+void restore(fs::path const& root,QString const& reference,
+             std::vector<std::uint8_t> const& snapshot,
+             std::string const& expected_revision) {
+    if(expected_revision.size()!=64 || snapshot.size()<128 ||
+       snapshot.size()>64u*1024u*1024u)
+        throw std::invalid_argument("Invalid YMAT Undo revision or snapshot");
+    auto ref=split(reference);
+    auto target=material_authoring::resolve_existing(root,ref.file);
+    QLockFile lock(string(target)+".lock");
+    lock.setStaleLockTime(30000);
+    if(!lock.tryLock(5000))
+        throw std::runtime_error("YMAT library is locked");
+    auto current=read(root,ref.file);
+    if(sha256(current)!=expected_revision)
+        throw std::runtime_error("YMAT revision conflict; Undo rejected");
+    auto const snapshotLibrary=shared_assets::read_ymat_library(snapshot);
+    if(snapshotLibrary.kind!=4)
+        throw std::invalid_argument("Undo requires canonical XML YMAT");
+    auto previous=shared_assets::load_materials_from_bytes(snapshot,bytes(ref.file));
+    auto latest=shared_assets::load_materials_from_bytes(current,bytes(ref.file));
+    if(previous.size()!=latest.size())
+        throw std::invalid_argument("Undo cannot change material count");
+    for(std::size_t i=0;i<previous.size();++i)
+        if(previous[i].name!=latest[i].name)
+            throw std::invalid_argument("Undo cannot alter material identity/order");
+    QSaveFile output(string(target));
+    if(!output.open(QIODevice::WriteOnly))
+        throw std::runtime_error("Cannot begin atomic YMAT Undo");
+    QByteArray toWrite(reinterpret_cast<char const*>(snapshot.data()),
+                       qsizetype(snapshot.size()));
+    if(output.write(toWrite)!=toWrite.size() || !output.commit())
+        throw std::runtime_error("Cannot atomically restore YMAT library");
 }
 } // namespace northstarcpp::editor::material_library_edit

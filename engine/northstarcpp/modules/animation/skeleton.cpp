@@ -85,21 +85,21 @@ CanonicalHumanoidSkeleton detect_canonical_humanoid_skeleton(Skeleton const& rig
         }
         return H::missing;
     };
-    map.pelvis=find({"pelvis","hips"});
-    map.spine=find({"spineb","spine","spine_01"});
-    map.chest=find({"spined","chest","spine_03"});
-    map.neck=find({"neck","neckb","neck_01"});
-    map.head=find({"headb","head"});
-    map.r_clavicle=find({"r_clavicle","r_collar","clavicle_r"});
-    map.l_clavicle=find({"l_clavicle","l_collar","clavicle_l"});
-    map.r_upperarm=find({"r_shoulder","r_upperarm","upperarm_r"});
-    map.l_upperarm=find({"l_shoulder","l_upperarm","upperarm_l"});
-    map.r_forearm=find({"r_elbow","r_forearm","lowerarm_r"});
-    map.l_forearm=find({"l_elbow","l_forearm","lowerarm_l"});
-    map.r_hand=find({"r_wrist","r_hand","hand_r"});
-    map.l_hand=find({"l_wrist","l_hand","hand_l"});
-    map.r_hand_prop=find({"r_hand_prop_attachment","r_weapon_socket"});
-    map.l_hand_prop=find({"l_hand_prop_attachment","l_weapon_socket"});
+    map.pelvis=find({"pelvis","hips","Hips"});
+    map.spine=find({"spineb","spine","spine_01","Spine","Spine1"});
+    map.chest=find({"spined","chest","spine_03","Spine3","Spine2"});
+    map.neck=find({"neck","neckb","neck_01","Neck","Neck1"});
+    map.head=find({"headb","head","Head"});
+    map.r_clavicle=find({"r_clavicle","r_collar","clavicle_r","RightShoulder"});
+    map.l_clavicle=find({"l_clavicle","l_collar","clavicle_l","LeftShoulder"});
+    map.r_upperarm=find({"r_shoulder","r_upperarm","upperarm_r","RightArm"});
+    map.l_upperarm=find({"l_shoulder","l_upperarm","upperarm_l","LeftArm"});
+    map.r_forearm=find({"r_elbow","r_forearm","lowerarm_r","RightForeArm"});
+    map.l_forearm=find({"l_elbow","l_forearm","lowerarm_l","LeftForeArm"});
+    map.r_hand=find({"r_wrist","r_hand","hand_r","RightHand"});
+    map.l_hand=find({"l_wrist","l_hand","hand_l","LeftHand"});
+    map.r_hand_prop=find({"r_hand_prop_attachment","r_weapon_socket","WeaponRight"});
+    map.l_hand_prop=find({"l_hand_prop_attachment","l_weapon_socket","WeaponLeft"});
     auto descends=[&](std::size_t child,std::size_t ancestor) {
         if(child==H::missing || ancestor==H::missing)return false;
         std::size_t limit=rig.joints.size();
@@ -697,9 +697,11 @@ std::optional<math::float3> SkeletonPose::consume_visual_root_motion(
 }
 
 bool SkeletonPose::adjust_local_joint(Skeleton const& rig,
-    std::string_view name,math::float3 offset,math::float3 axis,float radians) {
+    std::string_view name,math::float3 offset,math::float3 axis,float radians,
+    float rotation_limit) {
     if(!offset.valid()||!axis.valid()||!std::isfinite(radians)||
-       std::abs(radians)>.2f||offset.magnitude()>.3f ||
+       !std::isfinite(rotation_limit)||rotation_limit<=0.f||rotation_limit>.85f||
+       std::abs(radians)>rotation_limit||offset.magnitude()>.3f ||
        rig.joints.size()!=local_.size())return false;
     auto const id=rig.joint_index(name);
     if(id>=local_.size())return false;

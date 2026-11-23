@@ -1,0 +1,21 @@
+
+animations/native/
+animations/*.ycd
+animations/*.iceanim
+# Only NorthStar-authored YCD clips may be tracked.
+!animations/idle.ycd
+!animations/walk.ycd
+!animations/run.ycd
+!animations/sprint.ycd
+!animations/walk_backward.ycd
+!animations/run_backward.ycd
+!animations/walk_strafe_left.ycd
+!animations/walk_strafe_right.ycd
+!animations/run_strafe_left.ycd
+!animations/run_strafe_right.ycd
+!animations/jump.ycd
+!animations/fall.ycd
+!animations/land_soft.ycd
+!animations/land_medium.ycd
+!animations/land_hard.ycd
+!animations/crouch_idle.ycd

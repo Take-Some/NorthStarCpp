@@ -96,6 +96,51 @@ class PipelineSmoke(unittest.TestCase):
         self.assertEqual(first["assets"]["models/vehicle.ydr"]["id"],
                          moved["assets"]["models/car.ydr"]["id"])
 
+    def test_retain_missing_identity_without_exporting_tombstones(self):
+        first = self.build()
+        path = self.root / "models" / "vehicle.ydr"
+        old_id = first["assets"]["models/vehicle.ydr"]["id"]
+        original = path.read_bytes()
+        path.unlink()
+        # The config references the missing model; no silent broken member
+        # or resource is allowed in the active graph.
+        (self.root / "configs" / "car.json").write_text(
+            '{"material":"materials/vehicle.ymat@body"}', encoding="utf-8")
+        retired = self.build(first, retain_missing=True)
+        self.assertNotIn("models/vehicle.ydr", retired["assets"])
+        self.assertEqual(retired["retired_assets"]["models/vehicle.ydr"]["id"],
+                         old_id)
+        self.assertEqual(set(retired["assets"]), {name for name, _, _, _ in inventory(self.root)})
+        validate_inventory(retired, inventory(self.root))
+        verify_registry(self.root, retired)
+        state = self.base / "retained.json"
+        state.write_bytes(canonical(retired))
+        target = self.base / "retained.nsp"
+        pack(self.root, target, asset_registry=state)
+        self.assertEqual(verify(target)[0], 2)
+        # A future checkout restoring the file must reuse the same UUID.
+        path.write_bytes(original)
+        restored = self.build(retired, retain_missing=True)
+        self.assertEqual(restored["assets"]["models/vehicle.ydr"]["id"], old_id)
+        self.assertNotIn("models/vehicle.ydr", restored["retired_assets"])
+        verify_registry(self.root, restored)
+
+    def test_tombstone_explicit_move_preserves_uuid(self):
+        first = self.build()
+        old = self.root / "models" / "vehicle.ydr"
+        original = old.read_bytes()
+        old.unlink()
+        (self.root / "configs" / "car.json").write_text(
+            '{"material":"materials/vehicle.ymat@body"}', encoding="utf-8")
+        retired = self.build(first, retain_missing=True)
+        new = self.root / "models" / "world_traffic.ydr"
+        new.write_bytes(original)
+        moved = self.build(retired, moves=[
+            "models/vehicle.ydr=models/world_traffic.ydr"], retain_missing=True)
+        self.assertEqual(first["assets"]["models/vehicle.ydr"]["id"],
+                         moved["assets"]["models/world_traffic.ydr"]["id"])
+        self.assertNotIn("models/vehicle.ydr", moved["retired_assets"])
+
     def test_fail_closed_material_identity(self):
         before = self.build()
         material = self.root / "materials" / "vehicle.ymat"

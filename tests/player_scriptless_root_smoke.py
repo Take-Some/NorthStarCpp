@@ -33,7 +33,7 @@ Events.on("stop", () => {
 def verify(player):
     with tempfile.TemporaryDirectory(prefix="northstar-scriptless-root-") as tmp:
         project = Path(tmp) / "project"
-        shutil.copytree(ROOT / "Projects/NorthStarFirstPersonPlatform", project)
+        shutil.copytree(ROOT.parent / "Projects/NorthStarFirstPersonPlatform", project)
         (project / "assets/scripts/main.js").unlink()
         # The shared default config must discover the authored player
         # rather than relying on a project-local Player.configure() script.

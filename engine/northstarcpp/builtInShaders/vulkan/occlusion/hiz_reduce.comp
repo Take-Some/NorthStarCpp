@@ -1,0 +1,25 @@
+#version 450
+// NorthStarCpp Hi-Z max/min depth reduction. This is a standalone GPU kernel;
+// backend command recording and resource-view allocation are separate work.
+layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
+layout(set=0,binding=0) uniform sampler2D source_depth;
+layout(set=0,binding=1,r32f) uniform writeonly image2D output_hiz;
+layout(push_constant) uniform HiZParams {
+    ivec2 source_size;
+    ivec2 output_size;
+    uint reversed_z;
+} p;
+void main() {
+    ivec2 destination=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(destination,p.output_size))) return;
+    ivec2 at=destination*2;
+    float z=p.reversed_z!=0u?1.0:0.0;
+    for(int y=0;y<2;++y)
+        for(int x=0;x<2;++x) {
+            ivec2 pixel=min(at+ivec2(x,y),p.source_size-ivec2(1));
+            float sample_z=texelFetch(source_depth,pixel,0).r;
+            if(isnan(sample_z)||isinf(sample_z))sample_z=p.reversed_z!=0u?0.0:1.0;
+            z=p.reversed_z!=0u?min(z,sample_z):max(z,sample_z);
+        }
+    imageStore(output_hiz,destination,vec4(z,0.0,0.0,0.0));
+}

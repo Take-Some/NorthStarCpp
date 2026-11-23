@@ -1,0 +1,30 @@
+{
+  "folders": [
+    { "name": "00 Repository and Build", "path": "." },
+    { "name": "01 Engine Modules", "path": "engine/northstarcpp/modules" },
+    { "name": "02 Public Engine API", "path": "engine/northstarcpp/modules/api/include/northstarcpp" },
+    { "name": "03 Game Projects", "path": "../Projects" },
+    { "name": "04 Tests and QA", "path": "tests" },
+    { "name": "05 Development Tools", "path": "tools" },
+    { "name": "06 Module Ownership", "path": "architecture" },
+    { "name": "07 Documentation", "path": "docs" }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/*.bak-*": true,
+      "**/*.pre-streaming-*": true,
+      "**/.northstarcpp/backups": true,
+      "**/out": true,
+      "**/dist": true
+    },
+    "search.exclude": {
+      "**/sdk/vendor/**": true,
+      "**/out/**": true,
+      "**/dist/**": true
+    },
+    "explorer.sortOrder": "type",
+    "files.associations": {
+      "*.inc": "cpp"
+    }
+  }
+}

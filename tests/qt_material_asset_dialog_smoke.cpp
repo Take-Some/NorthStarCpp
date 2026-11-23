@@ -15,6 +15,9 @@
 #include <QPushButton>
 #include <QTabWidget>
 #include <QTimer>
+#include <QTemporaryDir>
+#include <QDir>
+#include <QColor>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,6 +33,47 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     try {
         fs::path root=fs::u8path(argv[1]);
+        // Copied project-local paths and decoded thumbnails must be safe.
+        QTemporaryDir localTextures;
+        check(localTextures.isValid(),"Texture picker test root unavailable");
+        QDir project(localTextures.path());
+        check(project.mkpath("Textures"),"Cannot create fixture texture folder");
+        QImage bitmap(8,8,QImage::Format_ARGB32);
+        bitmap.fill(QColor(64,128,192));
+        check(bitmap.save(project.filePath("Textures/Sample.png")),
+              "Cannot write Base Color test texture");
+        auto const textureRoot=fs::path(localTextures.path().toStdWString());
+        auto const relative=material_authoring::project_texture_from_clipboard(
+            textureRoot,"Textures\\\\Sample.png");
+        check(relative=="Textures/Sample.png",
+              "Clipboard did not normalize project texture path");
+        auto const absolute=material_authoring::project_texture_from_clipboard(
+            textureRoot,project.filePath("Textures/Sample.png"));
+        check(absolute==relative,
+              "Absolute project path normalized incorrectly");
+        auto const decodedTexture=material_authoring::preview_texture_reference(
+            textureRoot,relative,96);
+        check(!decodedTexture.isNull() &&
+              decodedTexture.pixelColor(decodedTexture.width()/2,
+                                        decodedTexture.height()/2)==
+                  QColor(64,128,192),
+              "Base Color thumbnail lost decoded RGB data");
+        bool rejected=false;
+        try {
+            (void)material_authoring::project_texture_from_clipboard(
+                textureRoot,"../../../outside/texture.png");
+        }catch(std::exception const&) {rejected=true;}
+        check(rejected,"Clipboard allowed an external path");
+        rejected=false;
+        try {
+            (void)material_authoring::project_texture_from_clipboard(
+                textureRoot,"Textures/Sample.exe");
+        }catch(std::exception const&) {rejected=true;}
+        check(rejected,"Clipboard accepted a non-texture extension");
+        if(qgetenv("NORTHSTAR_BASE_COLOR_QA_ONLY")=="1") {
+            std::cout<<"Base Color clipboard, project-local paths, preview: PASS\n";
+            return 0;
+        }
         auto reference=QStringLiteral("materials/SoftTintDemo.ymat");
         auto doc=material_authoring::load_descriptor(root,reference);
         check(doc.value("graph").isObject(),

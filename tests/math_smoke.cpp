@@ -5,6 +5,11 @@
 #include <northstarcpp/collision_queries.hpp>
 #include <northstarcpp/geometry.hpp>
 #include <northstarcpp/core/math_standalone.h>
+#include <northstarcpp/core/world_space.hpp>
+#include <northstarcpp/core/spatial_math.hpp>
+#include <northstarcpp/core/render_matrix_bridge.hpp>
+#include <northstarcpp/core/world_origin.hpp>
+#include <type_traits>
 #include <northstarcpp/geometry_utils.h>
 #include <northstarcpp/strings_functions.h>
 #include <northstarcpp/buffer_string.h>
@@ -20,6 +25,64 @@ static_assert(NORTHSTARCPP_PLATFORM_WINDOWS_64 == (sizeof(void*) == 8));
 int main()
 {
     using namespace northstarcpp::math;
+
+    // One canonical math ABI, independently exercised through the original smoke test.
+    static_assert(sizeof(float3) == 3 * sizeof(float));
+    static_assert(sizeof(float4x4) == 16 * sizeof(float));
+    static_assert(sizeof(quaternion) == 4 * sizeof(float));
+    static_assert(std::is_same_v<northstarcpp::core::f32, float>);
+    static_assert(!std::is_convertible_v<northstarcpp::core::EntityId, northstarcpp::core::AssetId>);
+    static_assert(conventions::row_vectors && conventions::translation_in_fourth_row);
+    static_assert(conventions::to_radians(180.0) > 3.14159 && conventions::to_radians(180.0) < 3.14160);
+    if (northstarcpp::core::EntityId{} || !northstarcpp::core::EntityId{1} ||
+        northstarcpp::core::EntityId{3} == northstarcpp::core::EntityId{4})
+        return 101;
+    WorldPosition const origin{10000000000.0, -5000000000.0, 7500000000.0};
+    WorldPosition const target{10000000003.0, -4999999998.0, 7500000005.0};
+    auto const local = local_from_world(target, origin);
+    if (!local || !local->similar(float3(3.f, 2.f, 5.f)))
+        return 102;
+    auto const roundtrip = world_from_local(*local, origin);
+    if (!roundtrip || roundtrip->x != target.x || roundtrip->y != target.y || roundtrip->z != target.z)
+        return 103;
+    if (local_from_world({std::numeric_limits<double>::infinity(), 0.0, 0.0}, origin))
+        return 104;
+
+    // Shared double-precision CSM vector operations; no private Vulkan math.
+    const double3 axis_a{1.,0.,0.},axis_b{0.,0.,1.};
+    const auto cross_axis=cross(axis_a,axis_b);
+    if (cross_axis.x!=0. || cross_axis.y!=-1. || cross_axis.z!=0. ||
+        dot(axis_a,axis_b)!=0. || !finite(unit(double3{3.,4.,0.})))
+        return 105;
+    const auto zero_fallback=unit(double3{0.,0.,0.});
+    if(zero_fallback.x!=0. || zero_fallback.y!=1. || zero_fallback.z!=0.)
+        return 106;
+    const auto normalized=unit(float3{3.f,4.f,0.f});
+    if(!similar(normalized.magnitude(),1.f))return 107;
+    const auto space_translation=create_translation(float3{2.f,3.f,5.f});
+    const auto matrix_bytes=row_major_bytes(space_translation);
+    const std::array<float,4> probe{7.f,11.f,13.f,1.f};
+    auto const hlsl_clip=clip_from_row_major(matrix_bytes,probe);
+    auto const glsl_clip=clip_from_glsl_column_major_bytes(matrix_bytes,probe);
+    for(std::size_t i=0;i<4;++i)
+        if(hlsl_clip[i]!=glsl_clip[i])return 108;
+    if(hlsl_clip[0]!=9.f || hlsl_clip[1]!=14.f ||
+       hlsl_clip[2]!=18.f || hlsl_clip[3]!=1.f)
+        return 109;
+    if(!similar(translation(space_translation),float3{2.f,3.f,5.f}))
+        return 110;
+    WorldOrigin authority(origin);
+    auto const first_origin=authority.snapshot();
+    if(first_origin.revision!=0 || first_origin.position.x!=origin.x)
+        return 111;
+    if(authority.publish_rebased(target,5))return 112;
+    const auto published=authority.publish_rebased(target,0);
+    if(!published || published->revision!=1 ||
+       !authority.snapshot().revision ||
+       authority.publish_rebased(origin,0))
+        return 113;
+    if(local_components_from_world(target,origin)!=std::optional<std::array<float,3>>({3.f,2.f,5.f}))
+        return 114;
 
     float3 const small(1.e-20f, -2.e-20f, 3.e-20f);
     if (!similar(normalize_precise(small), normalize(float3(1.f, -2.f, 3.f))))

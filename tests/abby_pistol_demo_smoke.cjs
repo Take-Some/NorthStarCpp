@@ -4,7 +4,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const assert=require("node:assert/strict");
-const project=path.join(__dirname,"..","Projects","AbbyPistolDemo");
+const project=path.join(__dirname,"..","..","Projects","AbbyPistolDemo");
 const source=fs.readFileSync(path.join(project,"assets","scripts","main.js"),"utf8")
     .replace(/^import \{[^\n]+\} from "@northstar\/engine";\s*/m,"");
 const listeners={start:[],update:[],stop:[]};
@@ -12,6 +12,11 @@ const animations=[],spawned=[],sounds=[],shakes=[],impulses=[],colors=[],effects
 const attachments=[],detached=[],visualModes=[],warnings=[];
 let socketReady=true;
 let pressed=false,reload=false,aiming=false,mode="first_person",ammoHud="";
+let interact=false, lookingAtWorld=false;
+const pickupHints=[];
+const viewportSize={width:1280,height:720};
+let activeRenderProvider="Vulkan";
+const crosshairRoots=[];
 let nextIndex=40;
 let physicsMotion=null;
 const actionListeners=new Map();
@@ -24,6 +29,7 @@ const sceneVisual={index:43,id:"44",alive:true,position:null,rotation:null,
     setPosition(value){this.position=value;return this;},
     setRotation(value){this.rotation=value;return this;}};
 const config={
+    interaction:{useKey:69},
     character:{
         prefab:"prefabs/characters/abby.nprefab",
         firstPersonViewmodel:{forward:0.52,drop:0.24,right:0.12,armPitch:0},
@@ -61,12 +67,30 @@ const config={
 };
 class Script {
     install(){
-        for(const name of ["start","update","stop"])
-            listeners[name].push(payload=>this[name](payload));
+        this.installed=true;
+        this.__handlers=[];
+        for(const name of ["start","update","stop"]) {
+            const fn=payload=>this[name]?.(payload);
+            listeners[name].push(fn);
+            this.__handlers.push([name,fn]);
+        }
         return this;
+    }
+    uninstall(){
+        if(!this.installed)return false;
+        this.installed=false;
+        for(const [name,fn] of this.__handlers) {
+            const i=listeners[name].indexOf(fn);
+            if(i>=0)listeners[name].splice(i,1);
+        }
+        this.__handlers.length=0;
+        this.stop?.();
+        return true;
     }
 }
 const context={
+    engine:{render:{provider:{name:()=>activeRenderProvider}},
+        ui:{viewport:{viewportSize:()=>({...viewportSize})}}},
     Script,
     API:{render:{sky:{configure:options=>{
         assert.equal(options.enabled,true);
@@ -75,9 +99,9 @@ const context={
         assert.ok(options.dayLengthSeconds>=1200);
         return options;
     }}}},
-    Player:{enabled:true,index:0,entityId:"1",paused:false,
+    Player:{enabled:true,index:0,entityId:"1",hasPawn:true,paused:false,
         config,motionState:()=>physicsMotion,eye:()=>({x:0,y:2.35,z:-8})},
-    Events:{scope:()=>{
+    Events:{emit:()=>{},scope:()=>{
         const owned=[];
         return {
             on(name,fn) {
@@ -95,14 +119,18 @@ const context={
         assert.ok(Object.values(config.weapon).includes(ref) ||
             ref===config.character.prefab);
         if(ref===config.weapon.prefab) {
-            assert.equal(opts.physics,"visual","Equipped weapon must not simulate as a rigid body");
-            assert.notEqual(opts.collision,true);
+            if (opts.physics === "visual")
+                assert.notEqual(opts.collision,true);
+            else
+                assert.equal(opts.physics,"authored",
+                    "Ground pistol must use its authored Jolt body");
         }
         const actor={reference:ref,index:nextIndex++,alive:true,
             position:null,rotation:null,root:null,
             destroy(){this.alive=false;}};
         actor.root={
-            index:actor.index,
+            index:actor.index,id:String(1000+actor.index),
+            get alive(){return actor.alive;},
             setPosition(value){actor.position=value;return this;},
             setRotation(value){actor.rotation=value;return this;}
         };
@@ -154,16 +182,46 @@ const context={
                                   recoil.recoverySeconds]);return true;}
     },
     Input:{mouseDown:id=>id===1?aiming:id===0 && pressed,
-        isDown:id=>id===82 && reload},
+        isDown:id=>id===82 && reload,
+        firstGamepad:()=>null,
+        createAction:()=>({pressed:()=>{const yes=interact;interact=false;return yes;},
+            reset:()=>{interact=false;}})},
     Keys:{R:82},
-    Physics:{sweepSphere:(from,to,radius,ignore)=>{
+    Physics:{ragdollState:()=>({requested:false,active:false,getupRequested:false}),
+        raycast:()=>null,
+        sweepSphere:(from,to,radius,ignore)=>{
+        if (radius === 0.07) {
+            const world = spawned.find(x=>x.reference === config.weapon.prefab && x.alive);
+            return lookingAtWorld && world ? {index:world.index,fraction:.35} :
+                {index:27,fraction:.35};
+        }
         assert.equal(ignore,0);
         assert.equal(radius,aiming?0.006:0.055);
         assert.deepEqual(Object.keys(from).sort(),["x","y","z"]);
         assert.ok(Number.isFinite(to.x) && Number.isFinite(to.z));
         return {index:27,fraction:0.25};
     },applyImpulse:(index,value)=>impulses.push([index,value])},
-    UI:{loadAsset:(asset,options)=>{
+    UI:{viewportSize:()=>({...viewportSize}),createRoot:layer=>{
+        if(layer==="crosshair") {
+            const root={nodes:new Map(),mounted:false,disposed:false,
+                batch(fn){fn(this);return this;},
+                panel(id,props){this.nodes.set(id,{...props});return this;},
+                set(id,props){Object.assign(this.nodes.get(id),props);return this;},
+                mount(){this.mounted=true;return this;},
+                unmount(){this.mounted=false;return this;},
+                dispose(){this.unmount();this.disposed=true;return this;}
+            };
+            crosshairRoots.push(root);
+            return root;
+        }
+        return {
+            panel(){return this;},text(){return this;},
+            setText(_id,value){pickupHints.push(value);return this;},
+            mount(){pickupHints.push("visible");return this;},
+            unmount(){pickupHints.push("hidden");return this;},
+            dispose(){return this;}
+        };
+    },loadAsset:(asset,options)=>{
         assert.equal(asset,"ui/weapon_hud.nui");
         assert.equal(options.layer,"weapon");
         return {batch:(fn)=>fn(),setText:(id,text)=>{
@@ -184,8 +242,11 @@ const context={
     }},
     Logger:{info(){},warn(m){warnings.push(m)}}
 };
+// Match the public GPU provider accessor used by the gameplay crosshair.
+context.API.render.provider={name:()=>activeRenderProvider};
 context.NorthStar={sceneTypes:{Prefab:context.Prefab},
-    modules:{engine:{Keys:context.Keys}}};
+    modules:{engine:{Keys:{...context.Keys,E:69},
+        GamepadButtons:{Interact:1}}}};
 const controllerSource=fs.readFileSync(path.join(__dirname,"..",
     "engine","northstarcpp","resources","sharedAssets","api",
     "weapon","weapon.js"),"utf8");
@@ -199,15 +260,73 @@ vm.runInNewContext(contractsSource+
     "weapon: options => new WeaponController(options)};\n" +
     "globalThis.Factory=Factory;\n"+
     controllerSource+"\nglobalThis.WeaponController = WeaponController;",context);
+for(const name of ["pickup/inventory.js","player/inventory.js",
+                   "weapon/catalog.js","weapon/stat_rules.js","weapon/inventory.js",
+                   "pickup/pickups.js","character/endorphin.js",
+                   "character/locomotion_direction.js","character/player_visual.js"]) {
+    const moduleSource=fs.readFileSync(path.join(__dirname,"..",
+        "engine","northstarcpp","resources","sharedAssets","api",
+        ...name.split("/")),"utf8");
+    vm.runInNewContext(moduleSource,context,{filename:name});
+}
+vm.runInNewContext("globalThis.PlayerInventory=PlayerInventory;"+
+    "globalThis.Weapon=Weapon;globalThis.WeaponInventory=WeaponInventory;"+
+    "globalThis.PickupSystem=PickupSystem;globalThis.Engine={Weapon};"+
+    "globalThis.PlayerCharacterVisual=PlayerCharacterVisual;",
+    context);
+Object.defineProperty(context.Player,"inventory",{
+    configurable:true,get(){
+        if(!context._playerInventory)
+            context._playerInventory=new context.PlayerInventory({
+                ownerId:"player.1",holder:()=>sceneVisual,playerDriven:true});
+        return context._playerInventory;
+    }
+});
 vm.runInNewContext(source,context,{filename:"AbbyPistolDemo/scripts/main.js"});
 const emit=(name,value)=>listeners[name].forEach(fn=>fn(value));
-const pistol=()=>spawned.find(x=>x.reference===config.weapon.prefab);
+const pistol=()=>[...spawned].reverse().find(x=>x.reference===config.weapon.prefab && x.alive);
 const body=()=>sceneVisual;
 const gunClip=track=>animations.some(x=>x.index===pistol().index &&
         x.ref.endsWith("/military-pistol.ycd@"+track));
 emit("start");
-assert.equal(spawned.length,1,"Authored visual must be reused; only weapon spawns");
+assert.equal(crosshairRoots.length,1,"One screen-space crosshair root");
+assert.equal(crosshairRoots[0].mounted,true,"Crosshair visible with a Pawn");
+assert.deepEqual(crosshairRoots[0].nodes.get("outline"),
+    {x:637,y:357,width:6,height:6,padding:0,gap:0,background:"#090c10d9"});
+assert.deepEqual(crosshairRoots[0].nodes.get("dot"),
+    {x:638,y:358,width:4,height:4,padding:0,gap:0,background:"#f8f9f8ff"});
+assert.equal(spawned.length,0,
+    "The player must spawn unarmed, with no pistol in the hand");
+assert.equal(context.Player.inventory.weapons.equipped,null);
+assert.equal(attachments.length,0);
+aiming=true;
+emit("update",0.08);
+assert.equal(spawned.length,1,
+    "The original pistol must be a world pickup, not equipped");
+assert.equal(spawned[0].alive,true);
+assert.equal(spawned[0].rotation.x,90,"World pistol lies horizontally");
+assert.equal(attachments.length,0,"World pickup is not attached to Abby");
+assert.equal(context.Player.inventory.weapons.equipped,null);
+assert.notEqual(visualModes.at(-1).settings.ads,true);
+assert.equal(ammoHud,"","Weapon HUD must not appear before pickup");
+aiming=false;
+interact=true;
+emit("update",0.08);
+assert.equal(spawned.length,1,"Pressing E without aiming cannot loot");
+lookingAtWorld=true;
+emit("update",0.08);
+assert.ok(pickupHints.some(x=>x.includes("Подобрать: Pistol")));
+interact=true;
+emit("update",0.08);
+assert.equal(spawned.length,2,
+    "Interaction spawns the equipped pistol only after collection");
+assert.equal(spawned[0].alive,false,
+    "Collected world pistol visual must be despawned");
 assert.ok(pistol().alive && body().alive);
+assert.equal(context.Player.inventory.weapons.equipped,"demo.pistol");
+assert.ok(context.Player.inventory.list().some(x=>
+    x.kind==="weapon" && x.definitionId==="demo.pistol"));
+emit("update",0.08); // refresh armed presentation after pickup
 assert.equal(body().position,null,
     "Native Pawn attachment already updates authored SkeletalMesh position");
 assert.equal(pistol().position,null,"Gun follows wrist, not camera teleport");
@@ -222,7 +341,7 @@ assert.equal(visualModes.at(-1).mode,"first_person_body");
 assert.equal(visualModes.at(-1).settings.right,0.063);
 assert.equal(visualModes.at(-1).settings.drop,0.115);
 assert.equal(visualModes.at(-1).settings.ads,true);
-assert.equal(spawned.length,1,"ADS must not clone or replace Abby");
+assert.equal(spawned.length,2,"ADS must not clone or replace Abby");
 aiming=false;emit("update",0.08);
 assert.equal(visualModes.at(-1).mode,"first_person_body");
 assert.equal(visualModes.at(-1).settings.drop,0.24);
@@ -249,33 +368,39 @@ assert.ok(gunClip("p-reload"));assert.ok(sounds.includes("reload"));
 for(let i=0;i<14;i++)emit("update",0.14);
 assert.equal(ammoHud,"12 / 71");
 assert.equal(animations.at(-1).ref.endsWith("@idle"),true);
+const attachmentsBeforeTPS=attachments.length;
 mode="third_person";emit("update",0.1);
 assert.equal(body().alive,true,"Camera toggle must not destroy Abby");
-assert.equal(spawned.length,1,"No character spawn on 3P camera");
-assert.equal(attachments.length,2);
-assert.equal(attachments[1].parent,body().index);
-assert.equal(attachments[1].alignment,"socket",
+assert.equal(spawned.length,2,"No character spawn on 3P camera");
+assert.equal(attachments.length,attachmentsBeforeTPS+1);
+assert.equal(attachments.at(-1).parent,body().index);
+assert.equal(attachments.at(-1).alignment,"socket",
     "TPS pistol must follow the animated hand socket");
 assert.equal(visualModes.at(-1).mode,"world");
 assert.ok(animations.some(x=>x.index===body().index &&
     x.ref.endsWith("@abby-mm-explore-idle")));
+const attachmentsBeforeFPS=attachments.length;
 mode="first_person";emit("update",0.1);
 assert.equal(body().alive,true,"Returning to FPS retains Abby identity");
-assert.equal(spawned.length,1,"No FPS-specific Abby instance");
-assert.equal(attachments.length,3);
-assert.equal(attachments[2].parent,body().index);
-assert.equal(attachments[2].alignment,"camera_forward");
+assert.equal(spawned.length,2,"No FPS-specific Abby instance");
+assert.equal(attachments.length,attachmentsBeforeFPS+1);
+assert.equal(attachments.at(-1).parent,body().index);
+assert.equal(attachments.at(-1).alignment,"camera_forward");
 assert.equal(visualModes.at(-1).mode,"first_person_body");
-// A temporarily unavailable socket must never suppress mechanical
-// YCD fire animation or recoil, even though muzzle VFX cannot be placed.
+// A temporarily unavailable muzzle socket is NOT a valid shot.
+// Neither ammunition nor fire audio/VFX or recoil may be committed.
 socketReady=false;
+const animationsBefore=animations.length;
+const shakesBefore=shakes.length;
 pressed=true;
 emit("update",0.24);
-assert.equal(ammoHud,"11 / 71");
-assert.ok(animations.at(-1).ref.endsWith("@p-fire"));
+assert.equal(ammoHud,"12 / 71");
+assert.equal(animations.length,animationsBefore,
+    "An invalid socket must not play a fake firing animation");
 assert.equal(effects.length,1,"No fabricated camera-origin muzzle FX");
-assert.equal(shakes.length,2,"Recoil survives a missing socket");
-assert.ok(warnings.some(x=>x.includes("Missing weapon socket snapshot")));
+assert.equal(shakes.length,shakesBefore,
+    "An invalid socket must not create phantom recoil");
+assert.ok(warnings.some(x=>x.includes("Shot deferred")));
 // Native physics events must override horizontal gait and choose one-shot
 // landing responses from real fall impact. Weapon and body stay one entity.
 pressed=false;
@@ -294,15 +419,40 @@ for(const [impact,distance,expected] of [
     [5,1.4,"abby-mm-med-landing"],
     [8,3.4,"abby-mm-hard-landing"]
 ]) {
-    emitAction("player.land",{impactSpeed:impact,fallDistance:distance});
+    emitAction("character.action",{pawn:"1",action:"land",impactSpeed:impact,fallDistance:distance});
     emit("update",.10);
     assert.ok(animations.some(a=>a.index===body().index &&
         a.ref.endsWith("@"+expected)), "Missing "+expected);
     for(let i=0;i<7;i++)emit("update",.10);
 }
+// Crosshair remains pixel-centered after resize, without creating a second root.
+viewportSize.width=1920;
+viewportSize.height=1080;
+emit("update",.14);
+assert.equal(crosshairRoots.length,1);
+assert.equal(crosshairRoots[0].nodes.get("outline").x,957);
+assert.equal(crosshairRoots[0].nodes.get("outline").y,537);
+assert.equal(crosshairRoots[0].nodes.get("dot").x,958);
+assert.equal(crosshairRoots[0].nodes.get("dot").y,538);
+context.Player.paused=true;
+emit("update",.01);
+assert.equal(crosshairRoots[0].mounted,false,"Pause hides crosshair immediately");
+context.Player.paused=false;
+emit("update",.01);
+assert.equal(crosshairRoots[0].mounted,true,"Resume restores crosshair");
+activeRenderProvider="Direct3D 11";
+emit("update",.12);
+assert.equal(crosshairRoots[0].mounted,false,
+    "D3D11 without a GPU compositor must never mount a UI overlay");
+activeRenderProvider="Vulkan";
+emit("update",.12);
+assert.equal(crosshairRoots[0].mounted,true,
+    "Switching back to a supported UI renderer restores the dot");
 emit("stop");
-assert.equal(actionListeners.get("player.land")?.size,0,
+assert.equal(crosshairRoots[0].mounted,false,"Stop unmounts crosshair");
+assert.equal(crosshairRoots[0].disposed,true,"Stop releases crosshair root");
+assert.equal(actionListeners.get("character.action")?.size,0,
     "Landing event subscription must be removed at script stop");
 assert.ok(spawned.every(x=>!x.alive));
 assert.equal(sceneVisual.alive,true,"Authored visual must survive script stop");
-console.log("PASS: one authored Abby across cameras, true FPS body, TPS pistol socket, YCD, NAC, HUD, cleanup");
+console.log("PASS: Abby crosshair centered/resized/paused, world pistol pickup, E interaction, Player.inventory, FPS/TPS ADS, NAC, YCD, cleanup");

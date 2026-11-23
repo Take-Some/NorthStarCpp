@@ -9,7 +9,7 @@ from tools.dev.scene_binary import read_nef8_scene_records
 from tools.dev.install_nightcity_npcs import SCENE,name_of,encode_component
 
 def read_ycd(slug):
- p=ROOT/"Projects/KaylaNightCity/assets/animations/npcs"/(slug+"_locomotion.ycd")
+ p=ROOT.parent/"Projects/KaylaNightCity/assets/animations/npcs"/(slug+"_locomotion.ycd")
  d=unpack(p)
  v,entries,table,strings,_,payload=struct.unpack_from("<IIQQQQ",d)
  assert v==3 and entries==2

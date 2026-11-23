@@ -73,6 +73,135 @@
                     Clock::now()-entity_start).count()));
     }
 
+    // The Player mod V8 realms are independent of scripts/main.js.
+    // Reconcile on this same gameplay thread. Mod exceptions never stop
+    // simulation, main-game JavaScript or the graphics backend.
+    void sample_player_mod_heap() noexcept {
+        static bool const enabled=[] {
+            auto const* flag=std::getenv("NORTHSTARCPP_PROFILE_V8_HEAP");
+            return flag && flag[0]=='1';
+        }();
+        if(!enabled)return;
+        auto report=[&](std::string const& id,
+                        NorthStarScriptHeapStats const& stats) {
+            if(stats.kind==NORTHSTARCPP_SCRIPT_HEAP_EXACT)
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.scripting.heap] id=%s kind=exact "
+                    "used_bytes=%llu total_bytes=%llu limit_bytes=%llu external_bytes=%llu\n",
+                    id.c_str(),
+                    static_cast<unsigned long long>(stats.heap_used_bytes),
+                    static_cast<unsigned long long>(stats.heap_total_bytes),
+                    static_cast<unsigned long long>(stats.heap_limit_bytes),
+                    static_cast<unsigned long long>(stats.external_bytes));
+            else if(stats.kind==NORTHSTARCPP_SCRIPT_HEAP_JS_ESTIMATE)
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.scripting.heap] id=%s kind=js_estimate "
+                    "estimate_bytes=%llu lower_bytes=%llu upper_bytes=%llu\n",
+                    id.c_str(),
+                    static_cast<unsigned long long>(stats.js_estimate_bytes),
+                    static_cast<unsigned long long>(stats.js_range_low_bytes),
+                    static_cast<unsigned long long>(stats.js_range_high_bytes));
+        };
+        try {
+            if(script_runtime)
+                if(auto const stats=script_runtime->heap_statistics())
+                    report("project",*stats);
+            if(player_mod_host)
+                for(auto const& sample:player_mod_host->heap_samples())
+                    report(sample.id,sample.metrics);
+        }catch(std::exception const& error) {
+            northstarcpp::diagnostics::console::logf(
+                "[WARN] [engine.scripting.heap] phase=sample reason=%s\n",
+                error.what());
+        }
+    }
+
+    void refresh_player_mods() noexcept {
+        if(!script_assets || !runtime_engine_api_registry)return;
+        try {
+            auto manifests=player_mods::load_index(*script_assets);
+            if(!player_mod_host && manifests.empty())return;
+            if(!player_mod_host) {
+                player_mods::PlayerModHost::GameBinder binder=
+                    [this](ScriptRuntime& runtime,
+                           script_extensions::Manifest const&,
+                           player_mods::Permissions const& permissions) {
+                        if(permissions.scene_read)
+                            runtime.bind("engine.game","getControlledActor",
+                                [this](std::string_view args)->std::string {
+                                    if(args!="[]")
+                                        throw std::invalid_argument(
+                                            "getControlledActor takes no arguments");
+                                    if(!preview)return "null";
+                                    auto const index=preview->controlled_index();
+                                    if(!index || *index>=preview->scene().objects.size())
+                                        return "null";
+                                    auto const& actor=preview->scene().objects[*index];
+                                    return std::string("{\"id\":\"")+
+                                        std::to_string(actor.node.id)+
+                                        "\",\"x\":"+std::to_string(actor.position.x)+
+                                        ",\"y\":"+std::to_string(actor.position.y)+
+                                        ",\"z\":"+std::to_string(actor.position.z)+"}";
+                                });
+                        if(permissions.input_read)
+                            runtime.bind("engine.game","getMoveAxes",
+                                [this](std::string_view args)->std::string {
+                                    if(args!="[]")
+                                        throw std::invalid_argument(
+                                            "getMoveAxes takes no arguments");
+                                    return std::string("{\"x\":")+
+                                        std::to_string(script_move_x)+
+                                        ",\"z\":"+std::to_string(script_move_z)+"}";
+                                });
+                    };
+                player_mod_host=std::make_unique<player_mods::PlayerModHost>(
+                    runtime_engine_api_registry,std::move(binder));
+            }
+            auto const identity=file_path.empty()?
+                std::string("packaged-runtime"):
+                file_path.lexically_normal().generic_string();
+            player_mod_host->mount(identity,"gameplay-readonly.v1",
+                [this](std::string const& virtual_path)->std::string {
+                    if(!script_assets)
+                        throw std::runtime_error("Player mod VFS unmounted");
+                    auto const size=script_assets->size(virtual_path);
+                    if(!size || size>512u*1024u)
+                        throw std::length_error("Player mod source is absent or too large");
+                    auto const bytes=script_assets->read(virtual_path);
+                    if(bytes.size()!=size)
+                        throw std::runtime_error("Incomplete Player mod source");
+                    return std::string(reinterpret_cast<char const*>(bytes.data()),
+                                       bytes.size());
+                });
+            auto const reloadStarted=Clock::now();
+            auto report=player_mod_host->reconcile(manifests);
+            auto const reloadMs=std::chrono::duration<double,std::milli>(
+                Clock::now()-reloadStarted).count();
+            if(report.scripts.updated)
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.player.mods] phase=reconcile updated=%zu installed=%zu rejected=%zu duration_ms=%.3f\n",
+                    report.scripts.updated,report.scripts.installed.size(),
+                    report.scripts.rejected.size(),reloadMs);
+            if(!report.scripts.rejected.empty()) {
+                auto const error=report.scripts.rejected.front().error;
+                if(error!=player_mod_last_error)
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.player.mods] phase=reconcile status=partial failures=%zu reason=%s\n",
+                        report.scripts.rejected.size(),error.c_str());
+                player_mod_last_error=error;
+            }else player_mod_last_error.clear();
+            if(report.scripts.updated)sample_player_mod_heap();
+        }catch(std::exception const& error) {
+            if(player_mod_host)player_mod_host->shutdown();
+            if(player_mod_last_error!=error.what()) {
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.player.mods] phase=reconcile status=reject reason=%s\n",
+                    error.what());
+                player_mod_last_error=error.what();
+            }
+        }
+    }
+
         void notify_script_entities(ScriptRuntime& runtime,char const* event,float dt=-1.f) {
         if (!preview) return;
         auto const& scene=preview->scene();
@@ -206,11 +335,23 @@
                     " reason="+e.what());}catch(...){}
             }
             OutputDebugStringA(e.what());
-            std::fprintf(stderr,"Project script reload rejected: %s\n",e.what());
+            northstarcpp::diagnostics::console::logf("Project script reload rejected: %s\n",e.what());
         }
     }
 
     void stop_project_scripts() {
+        if(player_mod_host) {
+            try {player_mod_host->dispatch("northstar.player.stop","null");}
+            catch(std::exception const&) {}
+            northstarcpp::diagnostics::console::logf(
+                "[INFO] [engine.player.mods] phase=shutdown delivered=%llu rejected=%llu\n",
+                static_cast<unsigned long long>(player_mod_events_delivered),
+                static_cast<unsigned long long>(player_mod_events_rejected));
+            player_mod_host->shutdown();
+            player_mod_host.reset();
+        }
+        player_mod_last_error.clear();
+        player_mod_events_delivered=player_mod_events_rejected=0;
         if(preview && preview->supports_ai_motor())
             for(auto const& [pawn,npc]:script_ai_controllers)
                 if(npc.motor_active)
@@ -219,8 +360,16 @@
         for(auto const& [pawn,npc]:script_ai_controllers)
             if(npc.mesh_id)script_model_animations.erase(npc.mesh_id);
         script_ai_controllers.clear();
+        npc_navigation_work.reset();
+        npc_crowd_neighborhood.clear();
         script_audio_cache.clear();
         script_nac_cache.clear();
+        try {scene_foliage_audio_.reset(script_voice_audio.get());}
+        catch(...) {}
+        scene_foliage_audio_warned_=false;
+        foliage_canopy_evidence_.reset();
+        scene_rain_audio_.reset();
+        scene_rain_audio_warned_=false;
         script_voice_audio.reset();
         script_object_colors.clear();
         script_character.reset();
@@ -230,7 +379,7 @@
         if(graphics) {
             try { graphics->clear_character(); }
             catch(std::exception const& error) {
-                std::fprintf(stderr,"Character cleanup failed: %s\n",error.what());
+                northstarcpp::diagnostics::console::logf("Character cleanup failed: %s\n",error.what());
             }
         }
         script_paused=false;
@@ -249,21 +398,29 @@
         }
         script_binding_leases.clear();
         ++script_scene_generation;
+        character_appearance_state->clear();
         active_script_context_epoch=0;
         script_runtime.reset();
         player_action_tracker_.reset(); // No stale airborne state across Play sessions.
         script_animations.reset();
         script_vehicle_rigs.clear();
+        script_vehicle_damage.clear();
         script_vehicle_occupant_seats.clear();
+        seat_camera_tracking=SeatCameraTracking{};
         script_vehicle_visual_indices.clear();
         script_vehicle_door_visual_indices.clear();
         script_vehicle_visual_followers.clear();
         script_vehicle_targets.clear();
+        script_vehicle_road_routes.clear();
+        script_road_graph.reset();
+        script_vehicle_junctions.clear();
+        script_vehicle_ai_lod.clear();
         script_vehicle_native.clear();
         script_vehicle.reset();
         vehicle_before_scratch.clear();
         vehicle_after_scratch.clear();
         vehicle_draw_states_scratch.clear();
+        vehicle_audio_evidence_.reset();
         vehicle_visual_scene_scratch=Scene{};
         script_animation_samples.clear();
         script_animation_visuals.clear();
@@ -288,15 +445,15 @@
             if(raw.size()!=bytes)throw std::runtime_error("Incomplete input binding asset");
             script_input_actions_=gameplay::parse_input_actions(std::string(
                 reinterpret_cast<char const*>(raw.data()),raw.size()));
-            std::fprintf(stderr,"[INFO] [engine.input] loaded input/actions.xml\n");
+            northstarcpp::diagnostics::console::logf("[INFO] [engine.input] loaded input/actions.xml\n");
         } catch(std::runtime_error const& error) {
             // Absent input/actions.xml is normal for older projects.
             if(std::string(error.what()).find("Asset not found: input/actions.xml")!=
                std::string::npos)return;
-            std::fprintf(stderr,"[WARN] [engine.input] Using default bindings: %s\n",
+            northstarcpp::diagnostics::console::logf("[WARN] [engine.input] Using default bindings: %s\n",
                 error.what());
         } catch(std::exception const& error) {
-            std::fprintf(stderr,"[WARN] [engine.input] Ignoring invalid bindings: %s\n",
+            northstarcpp::diagnostics::console::logf("[WARN] [engine.input] Ignoring invalid bindings: %s\n",
                 error.what());
         }
     }
@@ -395,11 +552,12 @@
         }
         script_animations=std::make_unique<SceneAnimationPlayer>();
         script_vehicle=std::make_unique<VehicleService>();
-        std::fprintf(stderr,"[INFO] [engine.vehicle] selected=%s source=%s\n",
+        northstarcpp::diagnostics::console::logf("[INFO] [engine.vehicle] selected=%s source=%s\n",
             script_vehicle->provider_name().c_str(),script_vehicle->provider_source().c_str());
         // Even if initialize is called without an explicit stop, a new
         // scene cannot inherit stale ECS IDs from the previous scene.
         ++script_scene_generation;
+        character_appearance_state->clear();
         script_entity_indices.clear();
         script_handle_ids.clear();
         script_ecs=std::make_unique<EcsWorld>();
@@ -408,6 +566,7 @@
         script_spawn_handles.clear();
         script_spawn_owners.clear();
         script_model_visual_modes.clear();
+        script_model_look_directions.clear();
         for (std::size_t i=0;i<scene.objects.size();++i)
             if (scene.objects[i].node.id) {
                 auto stable=scene.objects[i].node.id;
@@ -478,6 +637,9 @@
         notify_script_entities(*fresh,"entity.start");
         script_runtime=std::move(fresh);
         active_script_context_epoch=script_context_epoch;
+        refresh_player_mods();
+        sample_player_mod_heap();
+        player_mod_heap_probe_last=Clock::now();
     }
 
     void advance_scene_animations(float dt) {

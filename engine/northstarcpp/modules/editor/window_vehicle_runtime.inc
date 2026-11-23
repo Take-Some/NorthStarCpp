@@ -9,27 +9,22 @@ void forget_vehicle_seat_bindings(std::uint32_t vehicle) {
     }
 }
 NorthStarVehicleSeatState snapshot_vehicle_seat(
-    std::uint32_t id,std::uint32_t ordinal) const {
+    std::uint32_t id,std::uint32_t ordinal,bool render=false) const {
     if(!script_vehicle)
         throw std::runtime_error("Vehicle seat service unavailable");
     auto seat=script_vehicle->seat(id,ordinal);
     if(script_vehicle_native.count(id)) {
         if(!preview)throw std::runtime_error("Physics vehicle scene unavailable");
-        auto const pose=preview->native_vehicle_pose(id);
+        auto const pose=render?preview->native_vehicle_render_pose(id):
+                           preview->native_vehicle_pose(id);
         auto const& rig=script_vehicle_rigs.at(id);
         if(ordinal>=rig.seats.size())
             throw std::out_of_range("Vehicle seat index out of range");
         auto const& local=rig.seats[ordinal];
-        auto const& xyz=local.position;
         auto const half=preview->scene().objects.at(id).size*.5f;
-        auto const local_y=xyz[1]-half;
-        seat.world_position[0]=pose.x+xyz[0]*pose.rotation[0]+
-            local_y*pose.rotation[3]+xyz[2]*pose.rotation[6];
-        seat.world_position[1]=pose.y+half+xyz[0]*pose.rotation[1]+
-            local_y*pose.rotation[4]+xyz[2]*pose.rotation[7];
-        seat.world_position[2]=pose.z+xyz[0]*pose.rotation[2]+
-            local_y*pose.rotation[5]+xyz[2]*pose.rotation[8];
-        seat.world_yaw=std::atan2(pose.rotation[6],pose.rotation[8])+local.yaw;
+        auto const anchor=vehicle_access::resolve(pose,local,half);
+        std::copy(anchor.position,anchor.position+3,seat.world_position);
+        seat.world_yaw=anchor.yaw_rad;
     }
     return seat;
 }
@@ -38,47 +33,60 @@ NorthStarVehicleSeatState snapshot_vehicle_seat(
 // into Scene authoring data or the VehicleService provider.
 void sync_vehicle_seat_ik(Scene& visual) const {
     if(!script_vehicle)return;
-    struct Binding{std::uint64_t entity;std::uint32_t vehicle,seat;};
-    std::vector<Binding> bindings;
-    bindings.reserve(16);
+    runtime_frame::VehicleSeatBindings bindings;
+    auto last = bindings.begin();
     for(auto const& component:visual.components) {
-        if(component.type!="engine.model.vehicle_seat_binding")continue;
+        if (last == bindings.end())
+            break;
+        if(component.type!=runtime_frame::vehicle_seat_binding_type)continue;
         std::istringstream values(component.payload);
         std::uint64_t vehicle=0,seat=0;
         std::string extra;
         if(!(values>>vehicle>>seat) ||(values>>extra)||
-           vehicle>UINT32_MAX||seat>UINT32_MAX||bindings.size()>=64)
+           vehicle>UINT32_MAX||seat>UINT32_MAX)
             continue;
-        bindings.push_back({component.entity_id,
-            static_cast<std::uint32_t>(vehicle),
-            static_cast<std::uint32_t>(seat)});
+        *last++ = {component.entity_id, static_cast<std::uint32_t>(vehicle),
+                   static_cast<std::uint32_t>(seat)};
     }
     for(auto const& [entity,seat]:script_vehicle_occupant_seats) {
-        auto found=std::find_if(bindings.begin(),bindings.end(),
+        auto found=std::find_if(bindings.begin(),last,
             [entity](auto const& b){return b.entity==entity;});
-        if(found!=bindings.end()) {
+        if(found!=last) {
             found->vehicle=seat.first;
             found->seat=seat.second;
-        } else if(bindings.size()<64)
-            bindings.push_back({entity,seat.first,seat.second});
+        } else if(last!=bindings.end())
+            *last++ = {entity, seat.first, seat.second};
     }
-    for(auto const& binding:bindings) {
-        visual.components.erase(
-            std::remove_if(visual.components.begin(),visual.components.end(),
-                [&](auto const& item){
-                    return item.type=="engine.model.vehicle_seat_pose" &&
-                        item.entity_id==binding.entity;
-                }),visual.components.end());
+    if (last == bindings.begin())
+        return;
+
+    runtime_frame::VehicleSeatPoseFrame poses(visual.components, bindings.begin(), last);
+    for (auto it = bindings.begin(); it != last; ++it) {
+        auto const& binding = *it;
+        poses.clear_generated(binding.entity);
         try {
-            auto const seat=snapshot_vehicle_seat(binding.vehicle,binding.seat);
+            auto const seat=snapshot_vehicle_seat(binding.vehicle,binding.seat,true);
             if(seat.occupant!=binding.entity)continue;
+            // A passenger is a render-only child of exactly the same Jolt
+            // chassis snapshot used for the wheel/body visuals. No chasing
+            // the vehicle with a separately integrated scene transform.
+            if(auto const found=script_entity_indices.find(binding.entity);
+               found!=script_entity_indices.end() &&
+               found->second<visual.objects.size()) {
+                auto& actor=visual.objects[found->second];
+                if(actor.node.id==binding.entity) {
+                    actor.position={seat.world_position[0],
+                                    seat.world_position[1],
+                                    seat.world_position[2]};
+                    actor.node.rotation.y=seat.world_yaw*57.29577951308232f;
+                }
+            }
             std::ostringstream result;
             result<<std::setprecision(9)
                 <<seat.world_position[0]<<' '<<seat.world_position[1]<<' '
                 <<seat.world_position[2]<<' '<<seat.world_yaw<<' '
                 <<seat.occupant;
-            visual.components.push_back(
-                {binding.entity,"engine.model.vehicle_seat_pose",1,result.str()});
+            poses.append(binding.entity, result.str());
         } catch(std::exception const&) {
             // A detached, invalid or unconfigured vehicle never leaks an
             // old seat pose into the next animation frame.
@@ -105,12 +113,16 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
         d.acceleration=2.4f;d.braking=5.5f;d.maximum_steering=.51f;d.rolling_drag=.08f;
         // Existing attached vehicle may belong to the previous V8 context
         // after project scripts hot reload; reset its commands and seat state.
-        if(script_vehicle_native.erase(d.entity_index))
+        if(script_vehicle_native.count(d.entity_index))
             preview->destroy_native_vehicle(d.entity_index);
+        script_vehicle_native.erase(d.entity_index);
         script_vehicle_targets.erase(d.entity_index);
+        script_vehicle_ai_lod.erase(d.entity_index);
+        script_vehicle_road_routes.erase(d.entity_index);
         forget_vehicle_seat_bindings(d.entity_index);
         try {script_vehicle->detach(d.entity_index);}catch(std::exception const&){}
         script_vehicle_rigs.erase(d.entity_index);
+        script_vehicle_damage.erase(d.entity_index);
         script_vehicle_visual_indices.erase(d.entity_index);
         script_vehicle_door_visual_indices.erase(d.entity_index);
         script_vehicle_visual_followers.erase(d.entity_index);
@@ -137,6 +149,10 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
         auto rig=parse_vehicle_rig_xml(
             std::string_view(reinterpret_cast<char const*>(bytes.data()),bytes.size()));
         auto const entity=static_cast<std::uint32_t>(id);
+        for(auto const& [occupant,binding]:script_vehicle_occupant_seats)
+            if(binding.first==entity)
+                throw std::runtime_error(
+                    "Cannot reconfigure a vehicle with occupied seats");
         if(rig.powertrain) {
             if(rig.contact_mode=="physics")
                 throw std::invalid_argument(
@@ -147,22 +163,37 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
                     "Selected engine.vehicle provider lacks Powertrain ABI v4");
         }
         script_vehicle->configure(entity,rig.view());
+        script_vehicle_damage.insert_or_assign(entity,vehicle_damage::State{});
         if(rig.powertrain)
             script_vehicle->configure_powertrain(entity,*rig.powertrain);
         if(rig.contact_mode=="physics") {
             if(!preview||!preview->supports_native_vehicle())
                 throw std::runtime_error(
                     "contact_mode=physics requires provider-native Jolt VehicleConstraint");
-            if(script_vehicle_native.erase(entity))
+            if(script_vehicle_native.count(entity))
                 preview->destroy_native_vehicle(entity);
+            script_vehicle_native.erase(entity);
             auto const base=script_vehicle->state(entity);
             preview->create_native_vehicle(entity,rig.view(),base.heading);
             script_vehicle_native.insert(entity);
         } else if(script_vehicle_native.erase(entity)) {
             preview->destroy_native_vehicle(entity);
         }
-        std::fprintf(stderr,"[INFO] [engine.vehicle] rig=%s wheels=%zu seats=%zu contact=%s\n",
+        northstarcpp::diagnostics::console::logf("[INFO] [engine.vehicle] rig=%s wheels=%zu seats=%zu contact=%s\n",
             path.c_str(),rig.wheels.size(),rig.seats.size(),rig.contact_mode.c_str());
+        if(rig.identity)
+            northstarcpp::diagnostics::console::logf(
+                "[INFO] [engine.vehicle] identity model=%s manufacturer=%s class=%s\n",
+                rig.identity->model.c_str(),rig.identity->manufacturer.c_str(),
+                rig.identity->vehicle_class.c_str());
+        if(rig.handling)
+            northstarcpp::diagnostics::console::logf(
+                "[INFO] [engine.vehicle] handling drive_front=%.3f brake_front=%.3f grip_long=%.3f grip_lat=%.3f\n",
+                rig.handling->front_drive_bias,rig.handling->front_brake_bias,
+                rig.handling->longitudinal_grip,rig.handling->lateral_grip);
+        if(rig.traffic)
+            northstarcpp::diagnostics::console::logf(
+                "[INFO] [engine.vehicle] Traffic profile controls Jolt waypoint headway; authored road signals and gated lane changes are available; adaptive passing remains WIP\n");
         // Resolve named scene nodes once, not every rendered frame. Unbound
         // nodes are allowed while their original YDR assets await conversion.
         std::vector<std::uint32_t> visuals;
@@ -254,8 +285,20 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
         if(a.size()!=4||!script_vehicle)
             throw std::invalid_argument("vehicle.controls(index,gas,steer,brake)");
         script_vehicle_targets.erase(static_cast<std::uint32_t>(script_index(a[0])));
-        script_vehicle->control(static_cast<std::uint32_t>(script_index(a[0])),
-            float(script_number(a[1])),float(script_number(a[2])),float(script_number(a[3])));
+        script_vehicle_road_routes.erase(static_cast<std::uint32_t>(script_index(a[0])));
+        auto const id=static_cast<std::uint32_t>(script_index(a[0]));
+        float gas=static_cast<float>(script_number(a[1]));
+        float steer=static_cast<float>(script_number(a[2]));
+        float brake=static_cast<float>(script_number(a[3]));
+        if(!script_vehicle_native.count(id)) {
+            if(auto damaged=script_vehicle_damage.find(id);
+               damaged!=script_vehicle_damage.end()) {
+                gas*=vehicle_damage::throttle_scale(damaged->second);
+                steer*=vehicle_damage::steering_scale(damaged->second);
+                if(damaged->second.immobilized)brake=1.f;
+            }
+        }
+        script_vehicle->control(id,gas,steer,brake);
         return std::string("true");
     });
     runtime.bind("engine.vehicle.navigation","waypoint",[this](std::string_view json) {
@@ -267,8 +310,10 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
         float const speed=float(script_number(a[3])),radius=float(script_number(a[4]));
         script_vehicle->waypoint(entity,x,z,speed,radius);
         script_vehicle_targets.insert_or_assign(entity,VehicleTarget{x,z,speed,radius});
+        script_vehicle_road_routes.erase(entity);
         return std::string("true");
     });
+    #include "window_vehicle_road_bindings.inc"
     runtime.bind("engine.vehicle.core","state",[this](std::string_view json) {
         auto a=script_args(json);
         if(a.size()!=1||!script_vehicle)
@@ -435,28 +480,75 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
             ",\"z\":"+std::to_string(v.world_position[2])+
             ",\"yaw\":"+std::to_string(v.world_yaw)+"}";
     });
+    runtime.bind("engine.vehicle.seats","seatMotion",[this](std::string_view json) {
+        auto a=script_args(json);
+        if(a.size()!=2 || !preview || !script_vehicle)
+            throw std::invalid_argument("vehicle.seatMotion(index,seat)");
+        auto const id=static_cast<std::uint32_t>(script_index(a[0]));
+        auto const ordinal=static_cast<std::uint32_t>(script_index(a[1]));
+        if(!script_vehicle_native.count(id))
+            throw std::runtime_error("Vehicle seatMotion requires a physical chassis provider");
+        auto const& local=script_vehicle_rigs.at(id).seats.at(ordinal);
+        auto const chassis=preview->native_vehicle_pose(id);
+        auto const half=preview->scene().objects.at(id).size*.5f;
+        auto const anchor=vehicle_access::resolve(chassis,local,half);
+        return std::string("{\"x\":")+std::to_string(anchor.position[0])+
+            ",\"y\":"+std::to_string(anchor.position[1])+
+            ",\"z\":"+std::to_string(anchor.position[2])+
+            ",\"vx\":"+std::to_string(anchor.velocity[0])+
+            ",\"vy\":"+std::to_string(anchor.velocity[1])+
+            ",\"vz\":"+std::to_string(anchor.velocity[2])+
+            ",\"yaw\":"+std::to_string(anchor.yaw_rad)+"}";
+    });
     runtime.bind("engine.vehicle.seats","occupy",[this](std::string_view json) {
         auto a=script_args(json);
         if(a.size()!=3||!script_vehicle)
             throw std::invalid_argument("vehicle.occupy(index,seat,entityStableId)");
         auto const occupant=static_cast<std::uint64_t>(script_index(a[2]));
+        if(script_vehicle_occupant_seats.count(occupant))
+            throw std::invalid_argument("Occupant already assigned to another seat or vehicle");
         if(!script_entity_indices.count(occupant))
             throw std::invalid_argument("Seat occupant is not a live scene entity");
+        auto const vehicle=static_cast<std::uint32_t>(script_index(a[0]));
+        auto const ordinal=static_cast<std::uint32_t>(script_index(a[1]));
+        auto const pawn=script_entity_indices.at(occupant);
+        bool const physical=script_vehicle_native.count(vehicle)!=0;
+        if(physical && (!preview||!preview->supports_vehicle_occupants()||
+           pawn>=preview->scene().objects.size()||
+           preview->scene().objects[pawn].mass<=0.f))
+            throw std::runtime_error("Native seat requires dynamic Pawn and Jolt attachment");
         script_vehicle->occupy(static_cast<std::uint32_t>(script_index(a[0])),
             static_cast<std::uint32_t>(script_index(a[1])),occupant);
+        if(physical) {
+            try {
+                auto const& seat=script_vehicle_rigs.at(vehicle).seats.at(ordinal);
+                preview->attach_vehicle_occupant(vehicle,pawn,
+                    {seat.position[0],seat.position[1],seat.position[2]},
+                    seat.yaw);
+            } catch(...) {
+                script_vehicle->release(vehicle,ordinal,occupant);
+                throw;
+            }
+        }
         script_vehicle_occupant_seats[occupant]={
             static_cast<std::uint32_t>(script_index(a[0])),
             static_cast<std::uint32_t>(script_index(a[1]))};
         return std::string("true");
     });
+    #include "window_vehicle_access_bindings.inc"
     runtime.bind("engine.vehicle.seats","release",[this](std::string_view json) {
         auto a=script_args(json);
         if(a.size()!=3||!script_vehicle)
             throw std::invalid_argument("vehicle.release(index,seat,entityStableId)");
+        auto const id=static_cast<std::uint32_t>(script_index(a[0]));
+        auto const entity=static_cast<std::uint64_t>(script_index(a[2]));
+        if(script_vehicle_native.count(id)&&preview&&
+           script_entity_indices.count(entity) &&
+           preview->vehicle_occupant_attached(script_entity_indices.at(entity)))
+            throw std::runtime_error("Physical passenger must exit via Vehicle.exitSeat");
         script_vehicle->release(static_cast<std::uint32_t>(script_index(a[0])),
             static_cast<std::uint32_t>(script_index(a[1])),
             static_cast<std::uint64_t>(script_index(a[2])));
-        auto const entity=static_cast<std::uint64_t>(script_index(a[2]));
         auto const binding=script_vehicle_occupant_seats.find(entity);
         if(binding!=script_vehicle_occupant_seats.end() &&
            binding->second.first==script_index(a[0]) &&
@@ -509,17 +601,22 @@ void configure_vehicle_bindings(ScriptRuntime& runtime) {
         if(a.size()!=1||!script_vehicle)
             throw std::invalid_argument("vehicle.detach(index)");
         auto const id=static_cast<std::uint32_t>(script_index(a[0]));
-        if(script_vehicle_native.erase(id))
+        if(script_vehicle_native.count(id))
             preview->destroy_native_vehicle(id);
+        script_vehicle_native.erase(id);
         script_vehicle->detach(id);
         forget_vehicle_seat_bindings(id);
         script_vehicle_rigs.erase(id);
+        script_vehicle_damage.erase(id);
         script_vehicle_visual_indices.erase(id);
         script_vehicle_door_visual_indices.erase(id);
         script_vehicle_visual_followers.erase(id);
+        script_vehicle_road_routes.erase(id);
+        script_vehicle_ai_lod.erase(id);
         script_vehicle_targets.erase(id);
         return std::string("true");
     });
+    #include "window_vehicle_damage_bindings.inc"
     runtime.bind("engine.vehicle.provider","provider",[this](std::string_view json) {
         if(!script_args(json).empty()||!script_vehicle)
             throw std::invalid_argument("vehicle.provider()");
@@ -611,10 +708,108 @@ void resolve_vehicle_obstacles(NorthStarVehicleState const& before,
     impact.restitution=0.05f;
     script_vehicle->resolve_collision(id,impact);
     after=script_vehicle->state(id);
+    // Explicit fallback collision response supplies measurable kinetic loss.
+    if(auto damaged=script_vehicle_damage.find(id);
+       damaged!=script_vehicle_damage.end()) {
+        float const v0=std::abs(before.speed),v1=std::abs(after.speed);
+        float const mass=it->second.setup.mass;
+        float const energy=.5f*mass*std::max(0.f,v0*v0-v1*v1);
+        if(energy>0.f && std::isfinite(energy))
+            vehicle_damage::apply_impact(damaged->second,energy,mass);
+    }
+}
+#include "window_vehicle_lane_awareness.inc"
+void advance_vehicle_road_route(std::uint32_t id,float x,float z,float dt) {
+    auto chain=script_vehicle_road_routes.find(id);
+    if(chain==script_vehicle_road_routes.end() || !script_vehicle)return;
+    auto& route=chain->second;
+    float focus_distance=0.f;
+    bool important=false;
+    auto const focus=preview?preview->controlled_index():std::nullopt;
+    if(focus && *focus<preview->scene().objects.size()) {
+        auto const& pawn=preview->scene().objects[*focus];
+        focus_distance=std::hypot(x-pawn.position.x,z-pawn.position.z);
+        if(auto seated=script_vehicle_occupant_seats.find(
+                    preview->controlled_entity());
+           seated!=script_vehicle_occupant_seats.end())
+            important=seated->second.first==id;
+    } else important=true; // editor/no player: preserve deterministic QA
+    if(!script_vehicle_ai_lod.due(id,dt,focus_distance,important))
+        return;
+    if(route.current>=route.stops.size()) {
+        script_vehicle_road_routes.erase(chain);
+        return;
+    }
+    auto const& current=route.stops[route.current];
+    float const approach_distance=std::hypot(current.x-x,current.z-z);
+    if(approach_distance>current.radius ||
+       route.current+1>=route.stops.size())return;
+    auto const rig=script_vehicle_rigs.find(id);
+    auto const driver=rig==script_vehicle_rigs.end() ||
+                      !rig->second.traffic?
+        VehicleTrafficProfile{}:*rig->second.traffic;
+    auto const signal=route.signal_on_departure.at(route.current);
+    if(signal && driver.obey_signals) {
+        float speed=0.f;
+        if(script_vehicle_native.count(id)) {
+            auto const pose=preview->native_vehicle_pose(id);
+            speed=std::abs(pose.linear_velocity[0]*pose.rotation[6]+
+                           pose.linear_velocity[1]*pose.rotation[7]+
+                           pose.linear_velocity[2]*pose.rotation[8]);
+        }else speed=std::abs(script_vehicle->state(id).speed);
+        if(!script_vehicle_junctions.may_enter(signal,speed,
+             std::max(0.f,approach_distance-current.radius),
+             driver.comfortable_brake_mps2))return;
+    }
+    auto const lane=route.lane_change_on_departure.at(route.current);
+    if(lane && !vehicle_lane_clear(id,lane,
+        route.lane_width_on_departure.at(route.current)))return;
+    auto const next=route.stops[route.current+1];
+    try {
+        // Only the route's target changes. The existing vehicle provider
+        // remains sole owner of throttle, wheel physics and chassis motion.
+        script_vehicle->waypoint(id,next.x,next.z,next.speed,next.radius);
+        script_vehicle_targets.insert_or_assign(id,next);
+        ++route.current;
+    } catch(std::exception const& error) {
+        northstarcpp::diagnostics::console::logf("[WARN] [engine.vehicle.road] route aborted: %s\n",
+                     error.what());
+        script_vehicle_road_routes.erase(chain);
+        script_vehicle_targets.erase(id);
+        try {script_vehicle->control(id,0.f,0.f,1.f);}
+        catch(std::exception const&){}
+    }
 }
 void advance_vehicles(float dt) {
-    if(!preview||!script_vehicle||script_paused||script_suspended||
-       script_vehicle->count()==0||dt<=0.f)return;
+    if(!preview||script_paused||script_suspended||
+       dt<=0.f||!std::isfinite(dt))return;
+    vehicle_traffic::visual::ensure_signals(preview->scene(),script_vehicle_junctions);
+    script_vehicle_junctions.tick(std::min(dt,.25f));
+    if(!script_vehicle||script_vehicle->count()==0)return;
+    // Consume Jolt's pre-solve impulse ESTIMATES once; actual solver impulses
+    // are unavailable in OnContactAdded. Independent from collision Begin/End.
+    // Only registered native vehicles can receive this event-driven damage.
+    for(auto const& impact:preview->poll_estimated_impacts(256)) {
+        if(impact.normal_approach_speed_mps<2.5f ||
+           impact.estimated_energy_j<300.f)continue;
+        auto apply=[&](std::uint32_t id) {
+            if(!script_vehicle_native.count(id))return;
+            auto d=script_vehicle_damage.find(id);
+            auto rig=script_vehicle_rigs.find(id);
+            if(d==script_vehicle_damage.end()||rig==script_vehicle_rigs.end())
+                return;
+            try {
+                vehicle_damage::apply_impact(d->second,
+                    impact.estimated_energy_j,rig->second.setup.mass);
+            }catch(std::exception const& error) {
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.vehicle.damage] impact rejected: %s\n",
+                    error.what());
+            }
+        };
+        apply(impact.first_index);
+        if(impact.first_index!=impact.second_index)apply(impact.second_index);
+    }
     // Never duplicate native Jolt wheel sweeps. Retain full sensor cadence
     // and collision behavior for kinematic/fallback vehicles.
     bool const has_fallback=script_vehicle_native.size()<script_vehicle->count();
@@ -628,6 +823,21 @@ void advance_vehicles(float dt) {
     script_vehicle->step(dt);
     auto& after=vehicle_after_scratch;
     script_vehicle->states_into(after);
+    // Entity acoustic evidence comes from native RPM, not motion/AI.
+    vehicle_audio_evidence_.reset();
+    if(script_vehicle->supports_powertrain()) {
+        for(auto const& v:after) {
+            if(v.entity_index>=preview->scene().objects.size())continue;
+            try {
+                auto const state=script_vehicle->powertrain(v.entity_index);
+                auto const& node=preview->scene().objects[v.entity_index].node;
+                auto const id=node.id?node.id:
+                    ((std::uint64_t(1)<<63)|std::uint64_t(v.entity_index));
+                if(auto e=acoustics::powertrain_audio_emitter(id,v,state))
+                    vehicle_audio_evidence_.upsert(*e);
+            }catch(std::exception const&) {}
+        }
+    }
     std::size_t ordinal=0;
     for(auto& state:after) {
         auto const previous_ordinal=ordinal++;
@@ -637,6 +847,7 @@ void advance_vehicles(float dt) {
         if(scene_pawn::is_pawn(preview->scene(),object)||object.mass!=0)continue;
         if(script_vehicle_native.count(index)) {
             auto const pose=preview->native_vehicle_pose(index);
+            advance_vehicle_road_route(index,pose.x,pose.z,dt);
             float gas=state.throttle,steer=state.steering,brake=state.brake;
             auto route=script_vehicle_targets.find(index);
             if(route!=script_vehicle_targets.end()) {
@@ -650,16 +861,26 @@ void advance_vehicles(float dt) {
                     pose.linear_velocity[1]*pose.rotation[7]+
                     pose.linear_velocity[2]*pose.rotation[8];
                 if(distance<=target.radius && std::abs(speed)<.3f) {
-                    script_vehicle_targets.erase(route);
+                    // A stopped vehicle may be waiting at a red signal or
+                    // a blocked lane-change gate. Never erase a live multi-
+                    // node route just because its intermediate stop is reached.
+                    auto const chain=script_vehicle_road_routes.find(index);
+                    bool const has_next=chain!=script_vehicle_road_routes.end() &&
+                        chain->second.current+1<chain->second.stops.size();
+                    if(!has_next) {
+                        script_vehicle_targets.erase(route);
+                        script_vehicle_road_routes.erase(index);
+                    }
                     gas=0.f;steer=0.f;brake=1.f;
                 } else {
                     steer=std::clamp(error/.75f,-1.f,1.f);
                     float const safe_speed=std::sqrt(8.f*
                         std::max(0.f,distance-target.radius));
                     float cruise=std::min(target.speed,safe_speed);
+                    std::optional<float> observed_obstacle_distance;
                     // Basic forward obstacle perception: controlled braking,
                     // not a lane or detour planner. Jolt handles collisions.
-                    if(speed>.15f) {
+                    {
                         float const sx=pose.rotation[6],sz=pose.rotation[8];
                         float const lookahead=std::clamp(
                             12.f+2.f*speed+speed*speed/12.f,14.f,100.f);
@@ -671,6 +892,7 @@ void advance_vehicles(float dt) {
                             {head_x+sx*lookahead,head_y,head_z+sz*lookahead},
                             .65f,index);
                         if(hit && hit->normal.y<.35f) {
+                            observed_obstacle_distance=std::max(0.f,lookahead*hit->fraction);
                             float const free_distance=
                                 std::max(0.f,lookahead*hit->fraction-3.5f);
                             cruise=std::min(cruise,
@@ -678,9 +900,34 @@ void advance_vehicles(float dt) {
                             if(free_distance<2.f)cruise=0.f;
                         }
                     }
-                    gas=std::clamp((cruise-speed)*.45f,0.f,1.f);
+                    auto const configured=script_vehicle_rigs.find(index);
+                    if(configured!=script_vehicle_rigs.end() &&
+                       configured->second.traffic) {
+                        vehicle_traffic::Observation observation{};
+                        observation.x=pose.x;observation.z=pose.z;
+                        observation.heading=heading;observation.speed=speed;
+                        observation.target_x=target.x;observation.target_z=target.z;
+                        observation.route_speed=target.speed;
+                        observation.radius=target.radius;
+                        observation.obstacle_distance=observed_obstacle_distance;
+                        auto const decision=vehicle_traffic::plan(
+                            observation,*configured->second.traffic);
+                        gas=decision.throttle;
+                        steer=decision.steering;
+                        brake=decision.brake;
+                    } else {
+                        gas=std::clamp((cruise-speed)*.45f,0.f,1.f);
                     brake=std::clamp((speed-cruise)*.35f,0.f,1.f);
+                    }
                 }
+            }
+            // Chassis motion stays owned by Jolt; damage may only attenuate
+            // controls. No duplicate integration or body teleportation.
+            if(auto damaged=script_vehicle_damage.find(index);
+               damaged!=script_vehicle_damage.end()) {
+                gas*=vehicle_damage::throttle_scale(damaged->second);
+                steer*=vehicle_damage::steering_scale(damaged->second);
+                if(damaged->second.immobilized)brake=1.f;
             }
             preview->native_vehicle_controls(index,gas,steer,brake);
             if(script_ecs&&index<script_ecs->size()) {
@@ -698,6 +945,12 @@ void advance_vehicles(float dt) {
                           before.begin(),before.end(),
                           [index](auto const& b){return b.entity_index==index;});
         if(previous!=before.end())resolve_vehicle_obstacles(*previous,state);
+        advance_vehicle_road_route(index,state.position[0],state.position[2],dt);
+        if(!state.waypoint_active &&
+           !script_vehicle->state(index).waypoint_active) {
+            script_vehicle_targets.erase(index);
+            script_vehicle_road_routes.erase(index);
+        }
         Vector3 position{state.position[0],state.position[1],state.position[2]};
         preview->move_static(index,position);
         if(script_ecs&&index<script_ecs->size()) {
@@ -720,7 +973,7 @@ void apply_vehicle_visuals(Scene& scene) {
         float heading=state.heading,body_pitch=0.f,body_roll=0.f;
         NorthStarPhysicsVehiclePose pose{};
         if(physical) {
-            pose=preview->native_vehicle_pose(index);
+            pose=preview->native_vehicle_render_pose(index);
             chassis.position={pose.x,pose.y,pose.z};
             body_pitch=std::asin(std::clamp(-pose.rotation[7],-1.f,1.f));
             heading=std::atan2(pose.rotation[6],pose.rotation[8]);

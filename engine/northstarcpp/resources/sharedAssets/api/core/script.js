@@ -44,8 +44,15 @@
         install() {
             if(this.installed)throw new Error("Root script already installed");
             Time.attach();
-            const scope=Events.scope();
-            const context=new ScriptContext(this.#options);
+            let scope, context;
+            try {
+                scope=Events.scope();
+                context=new ScriptContext(this.#options);
+            } catch(error) {
+                scope?.dispose();
+                Time.release();
+                throw error;
+            }
             this.#scope=scope;
             this.#context=context;
             try {

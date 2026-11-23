@@ -5,7 +5,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const root=path.join(__dirname,"..");
-const project=path.join(root,"Projects","NorthStarFirstPersonPlatform");
+const project=path.join(root,"..","Projects","NorthStarFirstPersonPlatform");
 const text=fs.readFileSync(path.join(project,"assets","scripts","main.js"),"utf8")
     .replace(/^import \{[\s\S]*?\} from "@northstar\/engine";\s*/m,"");
 const events=new Map();

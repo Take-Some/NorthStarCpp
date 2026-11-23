@@ -36,13 +36,6 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         std::fprintf(stderr,"[WARN] [engine.scene] Cyclic bone attachment ignored\n");
     auto const& animation_bindings=skeletal_frame.animations;
     auto const& graph_bindings=skeletal_frame.graphs;
-    state->grip_presets.clear();
-    for(auto const& component:scene.components) {
-        if(component.version==1 && component.entity_id &&
-           component.type=="engine.model.weapon_grip" &&
-           (component.payload=="pistol" || component.payload=="rifle"))
-            state->grip_presets[component.entity_id]=component.payload;
-    }
     auto& frame_index=state->frame_builder;
     frame_index.prepare(scene,state->world_surfaces_ready,camera_pose && !gizmo);
 
@@ -808,10 +801,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 fps_body?view->right:.12f};
                         if(grip && rig.weapon_grips) {
                             grip->aim_down_sights=view && view->aim_down_sights;
-                            auto const selected=state->grip_presets.find(object.node.id);
-                            auto const weapon_class=selected==state->grip_presets.end()?
-                                std::string_view("pistol"):selected->second;
-                            grip->finger_profile=rig.weapon_grips->find(weapon_class);
+                            grip->finger_profile=rig.weapon_grips->find(
+                                frame_index.weapon_grip(object.node.id));
                         }
                         diagnostics::FrameProfileScope::measure_current(diagnostics::FrameStage::animation,[&] {
                             static SkeletalClip const graph_placeholder{};
@@ -905,7 +896,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 viewport_detail::apply_distributed_lookat(
                                     skeletal_frame,object.node.id,rig.skeleton,
                                     pose,rig_to_world,delta,play.lookat,
-                                    play.lookat_cache);
+                                    play.lookat_cache,viewport_detail::skeletal_look_forward_in_rig(
+                                        rig.mesh_to_skeleton,rig.presentation_basis));
                             results=viewport_detail::evaluate_prepared_pose(input,pose);
                             skeletal_frame.publish_sockets(object.node.id,rig.skeleton,pose,
                                 rig.mesh_to_skeleton,mesh_world);

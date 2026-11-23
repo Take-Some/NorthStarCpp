@@ -35,7 +35,7 @@ const engine={
 };
 const context={engine};
 vm.runInNewContext(bootstrap,context,{filename:"northstar.js"});
-const {Player,Events}=context.NorthStar.modules.engine;
+const {Player,Events,Character,Endorphin}=context.NorthStar.modules.engine;
 assert.equal(Player.motionState(),null);
 pending={pawn:"17",state:"jumping",horizontalSpeed:2,
          verticalSpeed:4,fallDistance:0,impactSpeed:0,
@@ -59,4 +59,20 @@ engine.emit("player.fall",{fallDistance:99});
 engine.emit("player.land",{impactSpeed:99});
 assert.deepEqual(heard,[1.7,5.4]);
 assert.throws(()=>Player.on("../escape",()=>{}),{name:"TypeError"});
+const characterEvents=[];
+const detach=Character.on("obstacle",event=>characterEvents.push([event.pawn,event.source]));
+const aiEvent={pawn:"19",source:"ai",action:"obstacle",velocity:{x:0,y:0,z:0}};
+engine.emit("player.obstacle",aiEvent);
+engine.emit("character.obstacle",aiEvent);
+assert.deepEqual(characterEvents,[["19","ai"]]);
+assert.equal(detach(),true);
+assert.throws(()=>Character.on("unknown",()=>{}),{name:"TypeError"});
+const motion=new Endorphin();
+motion.sample({x:0,y:0,z:0},0);
+assert.equal(motion.sample({x:0,y:.18,z:.3},.1,
+    {probeGround:()=>true}).state,"run","a supported step is not a jump");
+assert.equal(motion.sample({x:0,y:.3,z:.3},.1,
+    {motion:{state:"jumping",grounded:false}}).state,"jumping");
+assert.equal(motion.sample({x:0,y:.3,z:.3},0).state,"jumping",
+    "a render sync with zero delta must preserve the action");
 console.log("PASS player action SDK: motionState, on, once, scope cleanup");

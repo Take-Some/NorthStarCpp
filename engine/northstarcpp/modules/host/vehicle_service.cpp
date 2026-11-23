@@ -126,7 +126,7 @@ void VehicleService::states_into(std::vector<NorthStarVehicleState>& result) con
     for(std::uint32_t ordinal=0;ordinal<n;++ordinal) {
         NorthStarVehicleState out{};out.size=sizeof(out);
         if(!state_->api.at(state_->world,ordinal,&out) ||
-           out.size<sizeof(out) || out.entity_index>=16384)
+           out.size<sizeof(out))
             throw state_->module.error("engine.vehicle enumeration failed");
         result[ordinal]=out;
     }

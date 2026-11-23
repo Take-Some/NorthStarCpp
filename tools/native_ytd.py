@@ -7,6 +7,7 @@ and 512-byte mip alignment. Only PAK-local low-resolution texture variants.
 from __future__ import annotations
 import argparse, hashlib, json, struct, sys, zlib
 from pathlib import Path
+from shared_asset_locations import ELLIE_SOURCE
 from blake3 import blake3
 from native_mesh_preview import BASE
 
@@ -208,16 +209,16 @@ def validate_ytd(enc,count):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--manifest",type=Path,default=BASE/"source/native_vram/vram.manifest.json")
+    p.add_argument("--manifest",type=Path,default=ELLIE_SOURCE/"native_vram/vram.manifest.json")
     p.add_argument("--output",type=Path,default=BASE/"textures/ellie.ytd")
-    p.add_argument("--report",type=Path,default=BASE/"source/native-ellie-textures-report.json")
+    p.add_argument("--report",type=Path,default=ELLIE_SOURCE/"native-ellie-textures-report.json")
     p.add_argument("--force",action="store_true")
     p.add_argument("--allow-downgrade",action="store_true",
                    help="Explicitly permit overwriting a larger fullres YTD with local low-res mips")
     a=p.parse_args()
     try:
         tex,duplicates=load_sources(a.manifest)
-        gamma_stats=assign_source_color_spaces(tex,BASE/"source/actor97")
+        gamma_stats=assign_source_color_spaces(tex,ELLIE_SOURCE/"actor97")
         content=encode_nef8(encode_netd(tex),len(tex))
         validation=validate_ytd(content,len(tex))
         if a.output.exists() and not a.force:

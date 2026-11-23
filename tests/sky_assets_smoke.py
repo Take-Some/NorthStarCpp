@@ -7,13 +7,14 @@ from pathlib import Path
 import hashlib,json,struct,sys,xml.etree.ElementTree as ET,zlib
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
+from shared_asset_locations import SKY_SOURCE
 from import_ellie_shared_assets import check_nef8
 from native_ytd import validate_ytd
 from pack_nsp import inventory
 from native_sky import FMT,COMPRESSED
 
 BASE=ROOT/"engine/northstarcpp/resources/sharedAssets/textures/sky"
-m=json.loads((BASE/"source/sky.manifest.json").read_text("utf8"))
+m=json.loads((SKY_SOURCE/"sky.manifest.json").read_text("utf8"))
 assert m["original_sky_paks"]==22
 assert m["source_vram_descriptors"]==198
 assert m["source_unique_textures"]==101
@@ -84,7 +85,7 @@ for h,entry in originals.items():
         assert raw[148:164]!=bytes(16)
     for role in entry["roles"]:
         if role not in seen_roles:continue
-        pngs=list((BASE/"source/previews"/role).glob("*__"+h+".png"))
+        pngs=list((SKY_SOURCE/"previews"/role).glob("*__"+h+".png"))
         assert len(pngs)==1,(role,h)
         png=pngs[0].read_bytes()
         assert png[:8]==b"\x89PNG\r\n\x1a\n"

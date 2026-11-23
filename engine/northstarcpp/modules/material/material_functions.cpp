@@ -23,6 +23,14 @@ bool ident(std::string const& text) {
              (c>='0'&&c<='9')||c=='_'))return false;
     return true;
 }
+bool texture_output_ref(std::string const& reference) {
+    auto const dot=reference.find('.');
+    if(dot==std::string::npos)return ident(reference);
+    auto const base=reference.substr(0,dot);
+    auto const channel=reference.substr(dot+1);
+    return ident(base) && (channel=="rgba"||channel=="r"||
+                           channel=="g"||channel=="b"||channel=="a");
+}
 bool type_name(std::string const& type) {
     return type=="scalar"||type=="vector2"||
            type=="vector3"||type=="vector4";
@@ -97,9 +105,9 @@ struct Expander {
         return id;
     }
     void append(Tree node) {
-        if(++total_nodes>64)
+        if(++total_nodes>material_graph_limits::max_nodes)
             throw std::invalid_argument(
-                "Material Function graph exceeds 64 expanded nodes");
+                "Material Function graph exceeds configured expanded node budget");
         flattened.push_back({"",std::move(node)});
     }
     Tree const& load(std::string const& ref) {
@@ -112,7 +120,7 @@ struct Expander {
         if(!resolve)
             throw std::invalid_argument("Material Function VFS resolver unavailable");
         auto text=resolve(ref);
-        auto tree=json(text,32768);
+        auto tree=json(text,material_graph_limits::max_source_bytes);
         if(tree.get<std::string>("schema")!="northstar.material-function.v1")
             throw std::invalid_argument("Unsupported Material Function schema: "+ref);
         return cache.emplace(ref,std::move(tree)).first->second;
@@ -120,7 +128,7 @@ struct Expander {
     static std::map<std::string,std::string> refs(Tree const& node) {
         std::map<std::string,std::string> result;
         for(auto const& [name,pin]:node.get_child("inputs")) {
-            if(!ident(name)||!ident(pin.get_value<std::string>()) ||
+            if(!ident(name)||!texture_output_ref(pin.get_value<std::string>()) ||
                !result.emplace(name,pin.get_value<std::string>()).second)
                 throw std::invalid_argument("Invalid Material Function call input");
         }
@@ -128,24 +136,32 @@ struct Expander {
     }
     static void replace_inputs(Tree& node,
         std::map<std::string,std::string> const& mapping) {
+        auto remap=[&](std::string const& reference) {
+            if(!texture_output_ref(reference))
+                throw std::invalid_argument(
+                    "Invalid Material Function internal input reference");
+            auto const dot=reference.find('.');
+            auto const name=reference.substr(0,dot);
+            auto const suffix=dot==std::string::npos?std::string{}:
+                reference.substr(dot);
+            auto const found=mapping.find(name);
+            if(found==mapping.end())
+                throw std::invalid_argument(
+                    "Function node references unknown internal input "+reference);
+            return found->second+suffix;
+        };
         for(auto const* key:{"a","b","t"}) {
             auto input=node.get_optional<std::string>(key);
             if(!input||input->empty())continue;
-            auto found=mapping.find(*input);
-            if(found==mapping.end())
-                throw std::invalid_argument(
-                    "Function node references unknown internal input "+*input);
-            node.put(key,found->second);
+            node.put(key,remap(*input));
+
         }
         if(node.get<std::string>("op")=="function") {
             auto& pins=node.get_child("inputs");
             for(auto& [name,pin]:pins) {
                 auto const old=pin.get_value<std::string>();
-                auto found=mapping.find(old);
-                if(found==mapping.end())
-                    throw std::invalid_argument(
-                        "Nested function references missing input "+old);
-                pin.put_value(found->second);
+                pin.put_value(remap(old));
+
             }
         }
     }
@@ -177,8 +193,8 @@ struct Expander {
                     throw std::invalid_argument("Missing Material Function input "+pin.name);
             }
             auto const& raw=function.get_child("nodes");
-            if(raw.empty()||raw.size()>64)
-                throw std::invalid_argument("Material Function requires 1..64 nodes");
+            if(raw.empty()||raw.size()>material_graph_limits::max_nodes)
+                throw std::invalid_argument("Material Function node count exceeds configured budget");
 
             std::map<std::string,std::string> names;
             std::map<std::string,std::string> input_nodes;
@@ -229,10 +245,10 @@ struct Expander {
         loading.erase(path);
     }
     std::string run(std::string const& source) {
-        Tree root=json(source,32768);
+        Tree root=json(source,material_graph_limits::max_source_bytes);
         auto const& nodes=root.get_child("nodes");
-        if(nodes.empty()||nodes.size()>64)
-            throw std::invalid_argument("Material Graph requires 1..64 nodes");
+        if(nodes.empty()||nodes.size()>material_graph_limits::max_nodes)
+            throw std::invalid_argument("Material Graph node count exceeds configured budget");
         for(auto const& [tag,node]:nodes) {
             if(!tag.empty())
                 throw std::invalid_argument("Material Graph nodes must be an array");
@@ -248,8 +264,8 @@ struct Expander {
         root.put_child("nodes",flattened);
         root.erase("groups"); // editor-only metadata, not GPU shader source
         auto result=serialize(root);
-        if(result.size()>32768)
-            throw std::invalid_argument("Expanded Material Graph exceeds 32 KiB");
+        if(result.size()>material_graph_limits::max_source_bytes)
+            throw std::invalid_argument("Expanded Material Graph exceeds configured CPU byte budget");
         return result;
     }
 };

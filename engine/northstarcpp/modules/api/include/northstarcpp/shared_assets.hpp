@@ -25,6 +25,22 @@ struct MaterialParameter {
     std::vector<float> values;
 };
 
+// A source-authored layer in canonical XML YMAT. Layers form an ordered
+// stack; IDs permit strict material-instance overrides without matching by
+// texture filenames. Mask channels are authored data, not guessed.
+struct MaterialLayer {
+    std::string id;
+    std::string blend="mix"; // mix, add, multiply
+    std::string mask_channel="r"; // r, g, b, a
+    std::string mask_reference;
+    float opacity=1.f;
+    float uv_scale_u=1.f,uv_scale_v=1.f;
+    float uv_offset_u=0.f,uv_offset_v=0.f;
+    std::array<float,4> base_color{1.f,1.f,1.f,1.f};
+    float roughness=0.65f,metallic=0.f;
+    std::vector<TextureBinding> textures;
+};
+
 struct Material {
     std::string name;
     std::string shader;
@@ -33,6 +49,7 @@ struct Material {
     float alpha_cutoff = 0.f;
     std::vector<MaterialParameter> parameters;
     std::vector<TextureBinding> textures;
+    std::vector<MaterialLayer> layers;
     // Authoring graph is an optional native YMAT kind-30 payload field.
     // This is a C++ DTO member, not a change to the engine plugin C ABI.
     std::string graph_source;
@@ -135,6 +152,10 @@ struct Inventory {
     std::size_t resolved_materials = 0, resolved_textures = 0;
     std::size_t unsupported_skeletons = 0;
     std::vector<std::string> missing_references;
+    // Nonfatal per-file parse/validation errors found during directory audits.
+    std::vector<std::string> invalid_assets;
+    // Optional YMAT bindings absent at authoring time; renderers use PBR fallback.
+    std::vector<std::string> optional_missing_references;
 };
 
 // Scan a physical shared asset directory and resolve its contents through VFS.

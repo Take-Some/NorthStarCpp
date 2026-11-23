@@ -1,0 +1,749 @@
+{
+  "format": "NorthStar NEF8/NAC",
+  "source": "User's local Grand Theft Auto V installation",
+  "license": "GTA V original audio; local development use only, no distribution rights implied",
+  "groups": {
+    "weather": {
+      "asset": "audio/weather/weather.nac",
+      "tracks": [
+        {
+          "id": "wind_gust",
+          "source_bank": "exile_1_transition_wind.awc",
+          "source_stream": "hash_07D115CD",
+          "seconds": 9.102,
+          "sha256_pcm_source": "0c1f16cbc4b59cf3ee9acb3d10904ab00205f5e69563961fd003d4d2c9603d13"
+        },
+        {
+          "id": "lightning_strike_01_1",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_06DEABF4",
+          "seconds": 3.581,
+          "sha256_pcm_source": "c77e05f8ea4b882b35e340b69ee1e5f1164edcf65ae07b653c6d8c47ed0d8019"
+        },
+        {
+          "id": "lightning_strike_01_2",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_0942F0BD",
+          "seconds": 6.709,
+          "sha256_pcm_source": "85ed489b34fad82febe9015b9f4a44ec517c1c97f5cac4471bbd668ed8c16aa3"
+        },
+        {
+          "id": "lightning_strike_01_3",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_18A40F7F",
+          "seconds": 7.093,
+          "sha256_pcm_source": "dd5494dbf2092f5f5e705aae9c0349a2a1a136cd652515cd643d45bb769c890d"
+        },
+        {
+          "id": "lightning_strike_01_4",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_1AFD5432",
+          "seconds": 6.315,
+          "sha256_pcm_source": "4e04db305d9e72870a037a0d9669fe5a4555c5f5417f8e73710629fede07fc68"
+        },
+        {
+          "id": "lightning_strike_02_1",
+          "source_bank": "lightning_strike_02.awc",
+          "source_stream": "hash_0B84B0CA",
+          "seconds": 10.339,
+          "sha256_pcm_source": "bc993bb9b65e0c895a3d5b91a5c403059752f60780b45c774ad2b13e1b8f0272"
+        },
+        {
+          "id": "lightning_strike_02_2",
+          "source_bank": "lightning_strike_02.awc",
+          "source_stream": "hash_1ADFCF9B",
+          "seconds": 7.064,
+          "sha256_pcm_source": "b6a15f1c83ba187105d7aa19d33d130019d132b92e9c146dd19acc9d4bd62854"
+        },
+        {
+          "id": "lightning_strike_02_3",
+          "source_bank": "lightning_strike_02.awc",
+          "source_stream": "hash_1D4B1457",
+          "seconds": 6.315,
+          "sha256_pcm_source": "eda42d77b02654de298566ef1e0500ffd811eabd120b5bdc898b9d62e13b245e"
+        },
+        {
+          "id": "lightning_strike_03_1",
+          "source_bank": "lightning_strike_03.awc",
+          "source_stream": "hash_08FE79B2",
+          "seconds": 6.315,
+          "sha256_pcm_source": "cd64c2d218263bcf8f5efdde5dba65e8bdb199ba2a647e7b4fa5cdf3a126e7b2"
+        },
+        {
+          "id": "lightning_strike_03_2",
+          "source_bank": "lightning_strike_03.awc",
+          "source_stream": "hash_16481446",
+          "seconds": 6.679,
+          "sha256_pcm_source": "d46bcb834ee42ed1dd70c320291348f9aae7b70c13fa2b39d6e489076f349556"
+        },
+        {
+          "id": "lightning_strike_03_3",
+          "source_bank": "lightning_strike_03.awc",
+          "source_stream": "hash_1AD3DD5D",
+          "seconds": 10.675,
+          "sha256_pcm_source": "865e89422abf9852149f5c1f93c681e9a581d794ca797c6e8e41f0b9fb5ec649"
+        },
+        {
+          "id": "thunder_roll_01",
+          "source_bank": "thunder_roll_01.awc",
+          "source_stream": "hash_128286B6",
+          "seconds": 13.483,
+          "sha256_pcm_source": "c619a017ab9b53bd4eabfb42102762116255a7bd19d9f5e9ae03a85adefe6188"
+        },
+        {
+          "id": "thunder_roll_02",
+          "source_bank": "thunder_roll_02.awc",
+          "source_stream": "hash_15CF4BD3",
+          "seconds": 13.483,
+          "sha256_pcm_source": "526a9943cd8d041b4e45f8fdaa8e02282c1a7ff57acee852c2af124ce8141484"
+        },
+        {
+          "id": "thunder_roll_03",
+          "source_bank": "thunder_roll_03.awc",
+          "source_stream": "hash_078BA877",
+          "seconds": 13.429,
+          "sha256_pcm_source": "15335867e053d8379ddf8bbd92c6cd6d023c8de418c4867ce8800b3f6ce7ccca"
+        },
+        {
+          "id": "weather_005A3308",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_005A3308",
+          "seconds": 1.493,
+          "sha256_pcm_source": "689ea142a5ae466c2ae30c4c807be9e4da709fa475d3a988c0f24d7934516173"
+        },
+        {
+          "id": "weather_01229B08",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_01229B08",
+          "seconds": 0.903,
+          "sha256_pcm_source": "a4f167cf3bd92d05cc9e39488062085d8e11cadedefd3f7badc1d9343f9ff853"
+        },
+        {
+          "id": "weather_0157C86A",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0157C86A",
+          "seconds": 2.247,
+          "sha256_pcm_source": "afb58419e6765e13d15151b192cad4758c3128f22fbf7e9a178b6b41ea271dc4"
+        },
+        {
+          "id": "weather_017548AD",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_017548AD",
+          "seconds": 0.193,
+          "sha256_pcm_source": "15fe5f5f43bec083e0ce24632560627c9c124c437c2a9f3c733b527bbf5dcb7a"
+        },
+        {
+          "id": "weather_01E07D82",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_01E07D82",
+          "seconds": 1.536,
+          "sha256_pcm_source": "fd653072fe2b804299a91989b1ce7b8e105038c18b612c90d508f1e331371e17"
+        },
+        {
+          "id": "weather_01E1648E",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_01E1648E",
+          "seconds": 0.861,
+          "sha256_pcm_source": "e2dd4ea645a497f6f4738054b27bb8be1b91bf3dd455f48b8b9fafca6cb4d937"
+        },
+        {
+          "id": "weather_0275D5C8",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0275D5C8",
+          "seconds": 0.663,
+          "sha256_pcm_source": "2c21fca63d12e03b1392d129eec8fcbd44ad03edd7949474f59774543359c86a"
+        },
+        {
+          "id": "weather_028397EC",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_028397EC",
+          "seconds": 1.493,
+          "sha256_pcm_source": "0969dc144e0d393d56843add936781f58447035cb09bdfc6a694463853ee577a"
+        },
+        {
+          "id": "weather_02ED5E5A",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_02ED5E5A",
+          "seconds": 0.865,
+          "sha256_pcm_source": "7f1e3a5208c3e7e02f0966b991b12aa7fbe555df18d80553801e466e294c1900"
+        },
+        {
+          "id": "weather_03539E5E",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_03539E5E",
+          "seconds": 1.504,
+          "sha256_pcm_source": "55e94d9e8bc595caef68a340b76ea7661fbb788e3ce28bb05609d7a17dbcec68"
+        },
+        {
+          "id": "weather_03DEE132",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_03DEE132",
+          "seconds": 0.14,
+          "sha256_pcm_source": "277208195d32e6b17f68879d6535015e1c502d24d7388af6fbb530e0e2f6e0bf"
+        },
+        {
+          "id": "weather_03F2FE5D",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_03F2FE5D",
+          "seconds": 0.865,
+          "sha256_pcm_source": "c93b611126b0391a875aa4fd5911268bbf68eb9c48786f47da7d6391973cb791"
+        },
+        {
+          "id": "weather_046ECEA2",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_046ECEA2",
+          "seconds": 0.409,
+          "sha256_pcm_source": "bbe7e5216ec5083067f6008e4d1b1eaeb4682496d7eda363d97090914b4964e2"
+        },
+        {
+          "id": "weather_04AB6635",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_04AB6635",
+          "seconds": 0.207,
+          "sha256_pcm_source": "f7c8ec44ee0801eb733f0cf11ebd2c5ffbf2bcc515ecf3137126c4b6d8e3e739"
+        },
+        {
+          "id": "weather_04BD63D0",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_04BD63D0",
+          "seconds": 1.012,
+          "sha256_pcm_source": "d0a77ee153f2cc8b662a250d51c39fdd6c864ca198fdc2538e4ad6c34fba59d8"
+        },
+        {
+          "id": "weather_04F80B54",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_04F80B54",
+          "seconds": 0.208,
+          "sha256_pcm_source": "ef8f50da7b2cd26a12e9f8fc7037912104d4f4670eb5d164725e2db18fb5fbbb"
+        },
+        {
+          "id": "weather_058E76BB",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_058E76BB",
+          "seconds": 0.905,
+          "sha256_pcm_source": "593f6dddc703d9d95ba62d4f826822be0817284572ab519b443998368f4d1eb4"
+        },
+        {
+          "id": "weather_05BFE82E",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_05BFE82E",
+          "seconds": 0.117,
+          "sha256_pcm_source": "b605ac5991507b317b17a11dd6019e1be034b9ab4e16701dcade250f835ba4f6"
+        },
+        {
+          "id": "weather_05D20947",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_05D20947",
+          "seconds": 1.677,
+          "sha256_pcm_source": "035587d3c3f5c0d62befedfed2d9fd676bec726eb4423b1fe2889c9d1925228d"
+        },
+        {
+          "id": "weather_06B8CE61",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_06B8CE61",
+          "seconds": 6.741,
+          "sha256_pcm_source": "f28562102ab006a558c72d6d177120e3238740382cb74b37e39365f38b80b594"
+        },
+        {
+          "id": "weather_08685728",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_08685728",
+          "seconds": 0.905,
+          "sha256_pcm_source": "4fa5271b926722a0bd1572b90aa1bdc11852e57512e7a459cca604dc8206293e"
+        },
+        {
+          "id": "weather_096D189C",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_096D189C",
+          "seconds": 0.142,
+          "sha256_pcm_source": "c722f26818bed95e6442fba61b0c7aa3693114ab5db6278524bfbb7c9be8f2f6"
+        },
+        {
+          "id": "weather_0971E3D5",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0971E3D5",
+          "seconds": 3.355,
+          "sha256_pcm_source": "e169b4d4b0f4cd2d41a99175ade407bacedb4b654f1a8602a44c897214cf950e"
+        },
+        {
+          "id": "weather_09816C78",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_09816C78",
+          "seconds": 0.134,
+          "sha256_pcm_source": "6f73c9d11966d4e5755b317f3471122899417c5441775357db7354feea73f32f"
+        },
+        {
+          "id": "weather_09C1ECA8",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_09C1ECA8",
+          "seconds": 0.887,
+          "sha256_pcm_source": "3d832447bc6d4a77086ba11705b323bc6696e3f71860b24b6114939caf0bf776"
+        },
+        {
+          "id": "weather_0AE528B0",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0AE528B0",
+          "seconds": 1.557,
+          "sha256_pcm_source": "f6b1a1dc549833ff3bd75b09dc9119d74f3437967c4884e8dc647cbf2c453b06"
+        },
+        {
+          "id": "weather_0B47022E",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0B47022E",
+          "seconds": 0.943,
+          "sha256_pcm_source": "3db9cf2bce5fc5f12b14758df56f6f03ad4d2cedb9ca3a0d6b82ac34b5dbfb14"
+        },
+        {
+          "id": "weather_0B95F40B",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0B95F40B",
+          "seconds": 0.12,
+          "sha256_pcm_source": "2d410e80751835e9c9914cc63cbf563ab1e21b875dc38fd63f7633a1fe9541df"
+        },
+        {
+          "id": "weather_0BE330EC",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0BE330EC",
+          "seconds": 0.663,
+          "sha256_pcm_source": "173cfb8acfa088699d52eb7d7a379368513b5de5f99d3a7eb1136947b8fe8bc4"
+        },
+        {
+          "id": "weather_0CD31F62",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0CD31F62",
+          "seconds": 2.596,
+          "sha256_pcm_source": "34e22576aec7f57d8ce127a26ed3e45dd4c12d7ff9079c4c64ca0365e6962afe"
+        },
+        {
+          "id": "weather_0E299616",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0E299616",
+          "seconds": 1.485,
+          "sha256_pcm_source": "ebc86270075a747a23e2553860d0324e333b1a6b22ce406459addc3ed3f7a5db"
+        },
+        {
+          "id": "weather_0E29F5C9",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0E29F5C9",
+          "seconds": 0.133,
+          "sha256_pcm_source": "bb9926dd3d5617c89a40525205017d8c178cd7416f6ecf80488c96c515ee65ee"
+        },
+        {
+          "id": "weather_0E4D225D",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0E4D225D",
+          "seconds": 0.312,
+          "sha256_pcm_source": "165e05c5efdeb4c19bbf4955da7083d3405a951eea7ca31b7cd7a302e5301b28"
+        },
+        {
+          "id": "weather_0E9A13A9",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0E9A13A9",
+          "seconds": 0.792,
+          "sha256_pcm_source": "363e7f7904952f383eefd37e1a3c7580488a6c8c54d3bd66dfee0795f717aac4"
+        },
+        {
+          "id": "weather_0F67B792",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0F67B792",
+          "seconds": 0.865,
+          "sha256_pcm_source": "8071be0a38276217abbabbaee8d8ea8bfb1437f63d62424ac6553e5627ff1508"
+        },
+        {
+          "id": "weather_0FACE51E",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0FACE51E",
+          "seconds": 0.315,
+          "sha256_pcm_source": "db53577259f1a7aba8ba4d57d187d676d82c5aca362cb20b7d0849163526c413"
+        },
+        {
+          "id": "weather_0FC1D5C5",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_0FC1D5C5",
+          "seconds": 0.865,
+          "sha256_pcm_source": "1fbc25c2456909c18344ba99c4a5b9992e8bd73dc602d2fa839209871d3631fc"
+        },
+        {
+          "id": "weather_1030BD40",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1030BD40",
+          "seconds": 0.149,
+          "sha256_pcm_source": "3cdae2fb1a599cb10d711e5bbdb4b82409d218bb31d01b3e34465637c77e3956"
+        },
+        {
+          "id": "weather_10D5BB22",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_10D5BB22",
+          "seconds": 0.093,
+          "sha256_pcm_source": "13cc4b23295194dd097d21c2d53ce7d40b291ddda1597d88eac5074094334922"
+        },
+        {
+          "id": "weather_114C3D23",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_114C3D23",
+          "seconds": 0.944,
+          "sha256_pcm_source": "331a6aab065edc90e9026d9940abc717c80117e48a27334d2600a8016e1a1972"
+        },
+        {
+          "id": "weather_11A57793",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_11A57793",
+          "seconds": 1.404,
+          "sha256_pcm_source": "2da556069893048958a796014c2c3cc74901025e8ad4328c7854288aebadd4b2"
+        },
+        {
+          "id": "weather_11BBFBF7",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_11BBFBF7",
+          "seconds": 0.944,
+          "sha256_pcm_source": "e4bc38f21a60eff800de07fd0ec271befc82fb8e832cd77b96040981cf1a3044"
+        },
+        {
+          "id": "weather_11E5A7BB",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_11E5A7BB",
+          "seconds": 6.741,
+          "sha256_pcm_source": "50070dd0a4ecdbd98dfd5e015a576b38225209558a0c1d27a1f3f24f58be9518"
+        },
+        {
+          "id": "weather_12306AB8",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_12306AB8",
+          "seconds": 0.943,
+          "sha256_pcm_source": "b9b2fe6d6cf3feb3befc487ede7318cd3aa6bc705f23844e31be41b124304364"
+        },
+        {
+          "id": "weather_12ED6B95",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_12ED6B95",
+          "seconds": 2.248,
+          "sha256_pcm_source": "e7d2dfc0801d8622071f6d20483f084e8e253dd6e8cfa93aae8fe1a9df203d36"
+        },
+        {
+          "id": "weather_1329AC19",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1329AC19",
+          "seconds": 0.295,
+          "sha256_pcm_source": "277289b1c0881e496c80fabfd0b82ac98099aa36921ce6383a112e8d8f71b674"
+        },
+        {
+          "id": "weather_13322C28",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_13322C28",
+          "seconds": 0.165,
+          "sha256_pcm_source": "5134f93a10e9c36c5efe10a183ad07b0b2acb4c0cf4986b1460b8352347c330d"
+        },
+        {
+          "id": "weather_13508380",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_13508380",
+          "seconds": 0.166,
+          "sha256_pcm_source": "5e92b3ca5d6f4ce6011eddee1480376dd71899f0978787187d9009bbbfd77f67"
+        },
+        {
+          "id": "weather_139392D9",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_139392D9",
+          "seconds": 3.355,
+          "sha256_pcm_source": "f2fcac0c3363ff553832719f32340763ecfbf7c277ecef54ea19878ad9cf37e9"
+        },
+        {
+          "id": "weather_1397B80C",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1397B80C",
+          "seconds": 0.887,
+          "sha256_pcm_source": "3864183b32dd521be4b1b3b10297d38707d904a6a0e228bd1c850079aed3fa33"
+        },
+        {
+          "id": "weather_13E81A24",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_13E81A24",
+          "seconds": 1.515,
+          "sha256_pcm_source": "dc7fe77af9a6baa8d5c0d88f9b5c71aaffd0a91c70eb342722746300e5a9ebcb"
+        },
+        {
+          "id": "weather_14127F17",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_14127F17",
+          "seconds": 0.949,
+          "sha256_pcm_source": "71b20cc8a621f08275f6844010406f8c630bd3db71fc71c4c889f3521c8db3ba"
+        },
+        {
+          "id": "weather_148B49E2",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_148B49E2",
+          "seconds": 0.865,
+          "sha256_pcm_source": "80d8fe8f52dc59faee5fa4b2703fde4b9b02109d6258c517444ee08a4d3cd2d2"
+        },
+        {
+          "id": "weather_14CD808F",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_14CD808F",
+          "seconds": 1.017,
+          "sha256_pcm_source": "dbbb1d9269e8e02ab7122eeea0793488d8293c1cf6a0e074049e0fbc2b705bae"
+        },
+        {
+          "id": "weather_14D84660",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_14D84660",
+          "seconds": 0.106,
+          "sha256_pcm_source": "e95dac27cc21b605808fb4d5440eb0d99c448c7e68f37fd6eeeb10eb7e2b88d7"
+        },
+        {
+          "id": "weather_15FAFAFB",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_15FAFAFB",
+          "seconds": 0.865,
+          "sha256_pcm_source": "c8468dd4c1c034c3f2c9f29b0c15e83b00f0755f0e9caa398f99fa2921fcd31f"
+        },
+        {
+          "id": "weather_161D7CE0",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_161D7CE0",
+          "seconds": 1.536,
+          "sha256_pcm_source": "f84a4348507dce7b64c8771107f8cc375ed13ba9f0a29b2118eac3cadc8ebfc6"
+        },
+        {
+          "id": "weather_16776E53",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_16776E53",
+          "seconds": 0.159,
+          "sha256_pcm_source": "a04fe40731dbb8a36c599bc0f14f30848468f7ab5b354d714f2a8d9708954007"
+        },
+        {
+          "id": "weather_168348FE",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_168348FE",
+          "seconds": 1.413,
+          "sha256_pcm_source": "9a490e1b94481abe95b72262cc7f6678e48b4afcf975d2327b1e074e2eb3e816"
+        },
+        {
+          "id": "weather_17B57E72",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_17B57E72",
+          "seconds": 0.944,
+          "sha256_pcm_source": "2031b4e921bce4b02dcc379049560a7e611ca6899e4b523f19ec012cbbdc89a1"
+        },
+        {
+          "id": "weather_17FE0CAB",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_17FE0CAB",
+          "seconds": 0.14,
+          "sha256_pcm_source": "e2a5665843320684abd12e052645d96ca8e7c820cdea6867c6986580beb4b6f3"
+        },
+        {
+          "id": "weather_190F37E0",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_190F37E0",
+          "seconds": 0.476,
+          "sha256_pcm_source": "a7a1097e2d42beb625649e1609ed3603495fd08fb404898f30b2ee9a6c4f7b74"
+        },
+        {
+          "id": "weather_1922AFE8",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1922AFE8",
+          "seconds": 1.683,
+          "sha256_pcm_source": "ed2c43c024b3824df660834f866cf4cf92fdda2785f5f6a23e9af8b4224ad586"
+        },
+        {
+          "id": "weather_19D7108E",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_19D7108E",
+          "seconds": 0.11,
+          "sha256_pcm_source": "468802796eaee673fda5c999db36d2a3266fe017c0231c6ca66dd91732a43df2"
+        },
+        {
+          "id": "weather_1C9EFEFF",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1C9EFEFF",
+          "seconds": 0.125,
+          "sha256_pcm_source": "cdaf9ec719d4007c1983fb699396838dddd5be4ed4e0ea4d72f426d5a1df0c83"
+        },
+        {
+          "id": "weather_1D8A3156",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1D8A3156",
+          "seconds": 0.944,
+          "sha256_pcm_source": "2595f102725a7d3b166f346f511f4823c3c9f63643e03f3d9ba5f0fd0fc3dd9b"
+        },
+        {
+          "id": "weather_1E7AD9D5",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1E7AD9D5",
+          "seconds": 0.147,
+          "sha256_pcm_source": "c6460e6a7d9b5affd52c2850cc7e56ae3a0dc0e367b5f78841324cff7f125334"
+        },
+        {
+          "id": "weather_1E805676",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1E805676",
+          "seconds": 0.136,
+          "sha256_pcm_source": "12576fcfa4b516a9815c5699eb71bb71775cd35f1629cebd649a13e28a293f72"
+        },
+        {
+          "id": "weather_1F9684EA",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1F9684EA",
+          "seconds": 2.032,
+          "sha256_pcm_source": "fba7119d53d508c55ccab7a92c81fe78fdc5ff785f84c0b67a9295503a43b380"
+        },
+        {
+          "id": "weather_1FC1D735",
+          "source_bank": "weather.awc",
+          "source_stream": "hash_1FC1D735",
+          "seconds": 1.536,
+          "sha256_pcm_source": "a8ab91150734fd067af1dac494413cafc7b88274b50cabc1debf41a9d7bab52b"
+        },
+        {
+          "id": "wind_farm_1",
+          "source_bank": "wind_farm.awc",
+          "source_stream": "hash_04D485D7",
+          "seconds": 0.375,
+          "sha256_pcm_source": "f8b8274ea692a1274c40bcb8ff26e2194bf9a9f80aea9d25b819eb38be0f1d18"
+        },
+        {
+          "id": "wind_farm_2",
+          "source_bank": "wind_farm.awc",
+          "source_stream": "hash_065188CF",
+          "seconds": 0.344,
+          "sha256_pcm_source": "8e96ae67c1421dc34285d8c85b18ecf7252a3e15a4c17ac367a5026e8b626422"
+        },
+        {
+          "id": "wind_farm_3",
+          "source_bank": "wind_farm.awc",
+          "source_stream": "hash_129C4706",
+          "seconds": 0.305,
+          "sha256_pcm_source": "9cf751510e1da40511608326505a66cbbb4e5738f9daf51ebf4c9e5c7b5c2341"
+        },
+        {
+          "id": "wind_farm_4",
+          "source_bank": "wind_farm.awc",
+          "source_stream": "hash_181A2C60",
+          "seconds": 0.348,
+          "sha256_pcm_source": "9aea4b1819bc48bf0fa7cfcf20c5aab140571e3164d0de5e41a50de543b671b8"
+        }
+      ],
+      "sha256": "c6cd7f3ef65668076ebd4f3d3a660b7a30f84e678f656b6808cc9aa1e78717f7",
+      "bytes": 10636479,
+      "note": "Combined local runtime bank: weather, wind, thunder and lightning"
+    },
+    "thunder": {
+      "asset": "audio/weather/thunder.nac",
+      "tracks": [
+        {
+          "id": "thunder_roll_01",
+          "source_bank": "thunder_roll_01.awc",
+          "source_stream": "hash_128286B6",
+          "seconds": 13.483,
+          "hz": 32000
+        },
+        {
+          "id": "thunder_roll_02",
+          "source_bank": "thunder_roll_02.awc",
+          "source_stream": "hash_15CF4BD3",
+          "seconds": 13.483,
+          "hz": 32000
+        },
+        {
+          "id": "thunder_roll_03",
+          "source_bank": "thunder_roll_03.awc",
+          "source_stream": "hash_078BA877",
+          "seconds": 13.429,
+          "hz": 32000
+        }
+      ],
+      "sha256": "5fb1dfdfb6c85edcd8b404014cc1f6aff9092bbfa0aa6b3606a166af9e5919ee",
+      "bytes": 2334516
+    },
+    "lightning": {
+      "asset": "audio/weather/lightning.nac",
+      "tracks": [
+        {
+          "id": "lightning_strike_01_01",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_06DEABF4",
+          "seconds": 3.581,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_01_02",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_0942F0BD",
+          "seconds": 6.709,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_01_03",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_18A40F7F",
+          "seconds": 7.093,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_01_04",
+          "source_bank": "lightning_strike_01.awc",
+          "source_stream": "hash_1AFD5432",
+          "seconds": 6.315,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_02_01",
+          "source_bank": "lightning_strike_02.awc",
+          "source_stream": "hash_0B84B0CA",
+          "seconds": 10.339,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_02_02",
+          "source_bank": "lightning_strike_02.awc",
+          "source_stream": "hash_1ADFCF9B",
+          "seconds": 7.064,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_02_03",
+          "source_bank": "lightning_strike_02.awc",
+          "source_stream": "hash_1D4B1457",
+          "seconds": 6.315,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_03_01",
+          "source_bank": "lightning_strike_03.awc",
+          "source_stream": "hash_08FE79B2",
+          "seconds": 6.315,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_03_02",
+          "source_bank": "lightning_strike_03.awc",
+          "source_stream": "hash_16481446",
+          "seconds": 6.679,
+          "hz": 32000
+        },
+        {
+          "id": "lightning_strike_03_03",
+          "source_bank": "lightning_strike_03.awc",
+          "source_stream": "hash_1AD3DD5D",
+          "seconds": 10.675,
+          "hz": 32000
+        }
+      ],
+      "sha256": "a0633722e3565c1bf9e0dec6bfa823e62c1ef714d9cffd9249f225931fa41d2b",
+      "bytes": 4039597
+    }
+  },
+  "runtime_primary": "audio/weather/weather.nac",
+  "runtime_primary_tracks": 88,
+  "source_banks": [
+    "exile_1_transition_wind.awc",
+    "lightning_strike_01.awc",
+    "lightning_strike_02.awc",
+    "lightning_strike_03.awc",
+    "thunder_roll_01.awc",
+    "thunder_roll_02.awc",
+    "thunder_roll_03.awc",
+    "weather.awc",
+    "wind_farm.awc"
+  ]
+}

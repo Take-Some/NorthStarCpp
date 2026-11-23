@@ -1,0 +1,66 @@
+// NorthStar GPL-free Vulkan directional shadow filtering.
+// Mirrors the D3D12 PCF/PCSS kernel and the existing cascade quality budget.
+// Included only by deferred_resolve.frag when NS_CSM is defined.
+const vec2 ns_pcss_disk[24]=vec2[24](
+    vec2(.10,.04),vec2(-.24,.17),vec2(.05,-.30),vec2(.34,-.13),
+    vec2(-.39,-.22),vec2(.23,.38),vec2(-.08,.45),vec2(-.45,.08),
+    vec2(.48,.08),vec2(.02,-.51),vec2(-.26,-.47),vec2(.39,-.42),
+    vec2(-.62,.32),vec2(.66,.29),vec2(-.42,.58),vec2(.16,.72),
+    vec2(.70,-.20),vec2(-.68,-.36),vec2(.54,.56),vec2(-.17,-.73),
+    vec2(.18,-.81),vec2(-.77,.12),vec2(.82,.03),vec2(-.52,-.64)
+);
+float ns_pcf3(sampler2DArray depth_tex,vec2 uv,int layer,
+              float receiver,float bias) {
+    ivec3 dimensions=textureSize(depth_tex,0);
+    vec2 texel=1./max(vec2(dimensions.xy),vec2(1.));
+    float visible=0.;
+    for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x) {
+        vec2 location=clamp(uv+vec2(x,y)*texel,texel*.5,vec2(1.)-texel*.5);
+        float blocker=texture(depth_tex,vec3(location,float(layer))).r;
+        visible+=receiver-bias<=blocker?1.:0.;
+    }
+    return visible/9.;
+}
+float ns_shadow_pcss(sampler2DArray depth_tex,vec2 uv,int layer,
+                     float receiver,float bias,mat4 light_vp,
+                     vec4 filter_settings,float adaptive_budget) {
+    if(filter_settings.x<.5 || (adaptive_budget>.5 && layer>=2))
+        return ns_pcf3(depth_tex,uv,layer,receiver,bias);
+    ivec3 dimensions=textureSize(depth_tex,0);
+    vec2 texel=1./max(vec2(dimensions.xy),vec2(1.));
+    float quality=max(1.,filter_settings.w-
+        (adaptive_budget>.5?float(layer):0.));
+    int blocker_taps=quality<1.5?8:(quality<2.5?12:16);
+    int filter_taps=quality<1.5?12:(quality<2.5?16:24);
+    float search_radius=clamp(filter_settings.z,1.,6.);
+    float blocker_sum=0.,blocker_count=0.;
+    for(int i=0;i<16;++i) {
+        if(i>=blocker_taps)break;
+        vec2 sample_uv=clamp(uv+ns_pcss_disk[i]*search_radius*texel,
+            texel*.5,vec2(1.)-texel*.5);
+        float depth=texture(depth_tex,vec3(sample_uv,float(layer))).r;
+        if(depth<receiver-bias) {
+            blocker_sum+=depth;
+            blocker_count+=1.;
+        }
+    }
+    if(blocker_count<.5)return 1.;
+    float mean_depth=blocker_sum/blocker_count;
+    // Depth scales are derived from each cascade's light-view projection.
+    // Use a conservative clamped estimate to avoid distant halo artifacts.
+    float depth_per_metre=max(1.e-5,length(light_vp[2].xyz));
+    float separation=max(0.,receiver-bias-mean_depth)/depth_per_metre;
+    float penumbra=clamp(separation*max(filter_settings.y,0.)*
+        max(float(dimensions.x),1.)*depth_per_metre,.65,filter_settings.z);
+    if(penumbra<=1.05)
+        return ns_pcf3(depth_tex,uv,layer,receiver,bias);
+    float visible=0.;
+    for(int i=0;i<24;++i) {
+        if(i>=filter_taps)break;
+        vec2 sample_uv=clamp(uv+ns_pcss_disk[i]*penumbra*texel,
+            texel*.5,vec2(1.)-texel*.5);
+        float depth=texture(depth_tex,vec3(sample_uv,float(layer))).r;
+        visible+=receiver-bias<=depth?1.:0.;
+    }
+    return visible/float(filter_taps);
+}

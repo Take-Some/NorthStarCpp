@@ -58,7 +58,7 @@ int main() {
         assert(clock.request(true,false));
         assert(!clock.request(true,false)); // never queue multiple catch-up ticks
         auto step=clock.advance(10.f,true,false);
-        assert(!step.paused && step.seconds==1.f/60.f);
+        assert(!step.paused && step.seconds==1.f/120.f);
         auto next=clock.advance(30.f,true,false);
         assert(next.paused && next.seconds==0.f);
         assert(clock.request(true,false));

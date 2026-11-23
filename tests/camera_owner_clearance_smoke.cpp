@@ -12,6 +12,25 @@ int main() {
  auto fps=keep_camera_outside_player(camera,feet,1.55f,0.f,first_person_head_radius,true,clear);
  require(!player_camera_inside_capsule(fps,feet,1.55f,first_person_head_radius),"FPS camera intersects head");
  require(fps.z>.20f && fps.z<.30f,"FPS camera must be placed in front, not through the face");
+ // An ADS camera may have escaped the capsule already, yet be located
+ // behind Abby's spine after a scene attachment / camera transition.
+ auto behind=V{0.f,1.55f,-.85f};
+ auto recovered=keep_camera_outside_player(
+     behind,feet,1.55f,0.f,first_person_head_radius,true,clear);
+ require(recovered.z>.20f && recovered.z<.30f,
+     "FPS camera must not remain behind the player's back");
+ // Even if the camera starts on a shoulder side, its FPS eye must stay
+ // in the forward facial hemisphere rather than exposing the torso.
+ auto sideways=V{.62f,1.55f,0.f};
+ auto corrected=keep_camera_outside_player(
+     sideways,feet,1.55f,0.f,first_person_head_radius,true,clear);
+ require(corrected.z>.15f,
+     "FPS camera escaped sideways through the character's head");
+
+ require(std::abs(viewmodel_near_plane(.08f)-.02f)<1e-6f,
+         "FPS render near must preserve the pistol and hand geometry");
+ require(viewmodel_near_plane(.015f)==.015f,
+         "FPS renderer must not increase tighter authored near plane");
  auto tps=keep_camera_outside_player(camera,feet,1.55f,0.f,.77f,false,clear);
  require(!player_camera_inside_capsule(tps,feet,1.55f,.77f),"TPS camera intersects head");
  require(tps.z<-.7f,"TPS camera must be behind");

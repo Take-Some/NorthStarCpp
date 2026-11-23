@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cloudProfile version="1">
+  <layer band="low" enabled="true"
+         bottomKm="1.68" topKm="4.80"
+         coverage="0.78" density="1.12"
+         windX="1.0" windZ="0.32" lightScattering="1.20" />
+  <layer band="cirrus" enabled="true"
+         bottomKm="7.10" topKm="8.35"
+         coverage="0.34" density="0.58"
+         windX="1.52" windZ="0.66" lightScattering="0.80" />
+  <layer band="anvil" enabled="true"
+         bottomKm="3.45" topKm="4.90"
+         coverage="0.68" density="1.30"
+         windX="1.16" windZ="0.24" lightScattering="0.94" />
+</cloudProfile>

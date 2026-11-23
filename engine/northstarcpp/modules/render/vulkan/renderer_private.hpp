@@ -14,25 +14,37 @@
 #include <vulkan/vulkan.h>
 #include <northstarcpp/render_plugin.h>
 #include <northstarcpp/render_postfx_api.h>
-#include "../shared/postfx_look.hpp"
+#include <northstarcpp/render_preview_api.h>
+#include "../shared/postfx/postfx_look.hpp"
 #include <northstarcpp/render_ui_api.h>
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_materials_api.h>
+#include <northstarcpp/render_rigid_instances_api.h>
+#include <cstddef>
+#include "../shared/materials/translucent_triangle_order.hpp"
 #include <northstarcpp/render_skinning_api.h>
 #include <northstarcpp/render_surfaces_api.h>
 #include <northstarcpp/render_lights_api.h>
 #include <northstarcpp/render_timing_api.h>
+#include <northstarcpp/render_material_timing_api.h>
+#include "../shared/diagnostics/material_timing_identity.hpp"
 #include <northstarcpp/render_sky_api.h>
+#include "../shared/sky/sky_layers_gpu.hpp"
+#include "../shared/shadows/shadow_pcss_settings.hpp"
 #include <northstarcpp/render_device_api.h>
 #include <northstarcpp/render_pick_api.h>
 #include <northstarcpp/render_shader_reload_api.h>
-#include "../shared/render_graph.hpp"
+#include "../shared/graph/render_graph.hpp"
+#include "../shared/occlusion/hiz_pyramid_plan.hpp"
+#include "../shared/occlusion/hiz_candidates.hpp"
+#include "renderer_frame_projection.hpp"
+#include <optional>
 #include "renderer_frame_diagnostics.hpp"
-#include "../shared/gbuffer_semantics.hpp"
-#include "../shared/temporal_history.hpp"
-#include "../shared/temporal_instance_history.hpp"
-#include "../shared/tiled_light_cache.hpp"
-#include "../shared/render_graph_vulkan_executor.hpp"
+#include "../shared/deferred/gbuffer_semantics.hpp"
+#include "../shared/temporal/temporal_history.hpp"
+#include "../shared/temporal/temporal_instance_history.hpp"
+#include "../shared/lighting/tiled_light_cache.hpp"
+#include "../shared/graph/render_graph_vulkan_executor.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -104,13 +116,52 @@ struct MaterialTextureGpu {
     VkFormat format=VK_FORMAT_UNDEFINED;
     std::vector<std::uint8_t> source_bytes; // guards against hash collisions
 };
+struct RigidBuffer {
+    VkBuffer handle=VK_NULL_HANDLE;
+    VkDeviceMemory memory=VK_NULL_HANDLE;
+};
+struct RigidMeshGpu {
+    RigidBuffer geometry;
+    RigidBuffer staging;
+    VkDeviceSize vertex_bytes=0;
+    std::uint32_t index_count=0;
+};
+struct RigidDraw {
+    std::uint64_t mesh_key=0;
+    std::uint32_t material_index=0;
+    std::uint32_t first_index=0,index_count=0;
+    std::uint32_t first_instance=0,instance_count=0;
+};
+struct RigidMaterialPush {
+    float eye[4]{};
+    float angles[4]{};
+    float projection[4]{};
+    float tint[4]{};
+    float params[4]{};
+};
+inline constexpr std::array<VkVertexInputBindingDescription,2> rigid_bindings{{
+    {0,sizeof(NorthStarMaterialVertex),VK_VERTEX_INPUT_RATE_VERTEX},
+    {1,16*sizeof(float),VK_VERTEX_INPUT_RATE_INSTANCE},
+}};
+inline constexpr std::array<VkVertexInputAttributeDescription,7> rigid_attributes{{
+    {0,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(NorthStarMaterialVertex,x)},
+    {1,0,VK_FORMAT_R32G32_SFLOAT,offsetof(NorthStarMaterialVertex,u)},
+    {2,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(NorthStarMaterialVertex,nx)},
+    {3,1,VK_FORMAT_R32G32B32A32_SFLOAT,0},
+    {4,1,VK_FORMAT_R32G32B32A32_SFLOAT,4*sizeof(float)},
+    {5,1,VK_FORMAT_R32G32B32A32_SFLOAT,8*sizeof(float)},
+    {6,1,VK_FORMAT_R32G32B32A32_SFLOAT,12*sizeof(float)},
+}};
 struct MaterialDraw {
     std::uint32_t first=0,count=0;
+    std::uint32_t source_index=0;
     VkDescriptorSet textures=VK_NULL_HANDLE;
     VkPipeline pipeline=VK_NULL_HANDLE;
     VkPipeline gbuffer_pipeline=VK_NULL_HANDLE;
     std::uint32_t blend_mode=0;
+    bool is_sky=false; // GPU sky is a background, never a shadow caster.
 };
+static_assert(sizeof(VkDrawIndirectCommand)==16);
 struct Renderer {
     explicit Renderer(HWND window, bool software);
     ~Renderer() noexcept;
@@ -135,6 +186,11 @@ struct Renderer {
                                  std::uint32_t count);
     void set_skinned_material_batches(
         const NorthStarSkinnedMaterialBatch* batches,std::uint32_t count);
+    void upload_rigid_mesh(const NorthStarRigidMesh& mesh);
+    void clear_rigid_meshes();
+    void release_rigid_meshes(const std::uint64_t* keys,std::uint32_t count);
+    void set_rigid_instances(const NorthStarRigidInstance* items,std::uint32_t count);
+    void rigid_stats(NorthStarRigidInstanceStats& stats) const noexcept;
     void set_world_texture(const NorthStarSurfaceTexture& texture);
     void set_cube_surfaces(const std::uint32_t* ids,std::uint32_t count);
     void set_material_references(const char* const* refs,std::uint32_t count);
@@ -147,7 +203,12 @@ struct Renderer {
     bool shader_reload_status(const char* ref,NorthStarShaderReloadStatus& status) const;
     void set_lights(const NorthStarRenderLight* lights,std::uint32_t count);
     void set_sky(const NorthStarSky* source);
-    void set_gpu_sky_uniforms(const NorthStarGpuSkyUniforms* source);
+    void set_gpu_sky_uniforms(const NorthStarGpuSkyUniforms* source,
+        const NorthStarGpuCelestialUniforms* celestial=nullptr);
+    void set_cloud_layers(NorthStarGpuCloudLayers const* p) {
+        if(p)northstarcpp::render::validate_sky_layers(*p);
+        gpu_cloud_layers_=p?*p:NorthStarGpuCloudLayers{};
+    }
     // Capture requests submit an image->staging copy with the next frame.
     // read_capture() polls the already-submitted fence without waiting.
     void request_capture();
@@ -158,10 +219,29 @@ struct Renderer {
         ui_hover_fx_=fx?*fx:NorthStarRenderUiHoverFx{};
     }
     void set_ui_fragment_spirv(const std::uint32_t* words,std::uint32_t count);
+    void set_ui_materials(const NorthStarRenderUiMaterial* regions,std::uint32_t count);
     void set_ui_rgba(const std::uint8_t* pixels,std::uint32_t width,
                      std::uint32_t height,std::uint32_t stride);
     bool timing(NorthStarRenderTimingStats& stats) const noexcept;
+    bool material_timing(NorthStarMaterialTimingReport& out);
     bool device_info(NorthStarRenderDeviceInfo& result) const noexcept;
+    // Editor preview is an ABI capability. Keep provider-private members
+    // encapsulated: external C callbacks must not access renderer fields.
+    std::uint32_t available_preview_caps() const noexcept {
+        std::uint32_t caps=
+            NORTHSTARCPP_PREVIEW_SKYLIGHT|NORTHSTARCPP_PREVIEW_DIRECTIONAL;
+        if(csm_enabled_)caps|=NORTHSTARCPP_PREVIEW_SHADOWS;
+        if(hdr_enabled_||deferred_enabled_)
+            caps|=NORTHSTARCPP_PREVIEW_POSTFX|NORTHSTARCPP_PREVIEW_EXPOSURE;
+        if(deferred_enabled_)caps|=NORTHSTARCPP_PREVIEW_REFLECTIONS;
+        return caps;
+    }
+    void set_preview_enabled(std::uint32_t enabled) noexcept {
+        preview_enabled_=enabled;
+    }
+    std::uint32_t preview_enabled() const noexcept {
+        return preview_enabled_;
+    }
 private:
     struct HotBuild;
     void shutdown() noexcept;
@@ -179,6 +259,16 @@ private:
     void create_material_resources();
     void ensure_material_vertex_capacity(VkDeviceSize required_bytes);
     void destroy_material_resources() noexcept;
+    RigidBuffer create_rigid_buffer(VkDeviceSize bytes,VkBufferUsageFlags usage,
+                                   VkMemoryPropertyFlags memory);
+    void destroy_rigid_buffer(RigidBuffer& buffer) noexcept;
+    void destroy_rigid_meshes() noexcept;
+    void collect_rigid_uploads() noexcept;
+    void upload_rigid_transforms();
+    void record_rigid_uploads(VkCommandBuffer cmd);
+    void draw_rigid_materials(VkCommandBuffer cmd,bool deferred,
+                              const NorthStarRenderFrame& frame);
+    void draw_rigid_geometry(VkCommandBuffer cmd,const RigidDraw& draw);
     void create_material_pipeline();
     void pump_shader_reload();
     void stop_shader_reload() noexcept;
@@ -187,15 +277,19 @@ private:
     VkPipeline create_pipeline_for_material_fragment(VkShaderModule fragment,
                                                      std::uint32_t blend_mode,
                                                      bool deferred=false,
-                                                     VkShaderModule vertex_override=VK_NULL_HANDLE);
+                                                     VkShaderModule vertex_override=VK_NULL_HANDLE,
+                                                     bool rigid=false);
     VkPipeline material_graph_pipeline(const std::string& prefix,
                                        std::uint32_t blend_mode,
                                        bool deferred=false);
     void reset_material_textures();
+    void collect_material_transfers(bool device_idle=false) noexcept;
     void upload_material_textures();
     MaterialTextureGpu upload_material_texture(const MaterialSource& batch,
                                                 std::uint32_t slot);
-    void collect_material_vertices(const NorthStarRenderFrame& frame);
+    void collect_material_vertices(const FrameProjection& projection);
+    void prepare_material_draws(const FrameProjection& projection);
+    void append_translucent_material_draws();
     void upload_light_buffer();
     void create_skin_resources();
     void ensure_skin_buffers();
@@ -212,6 +306,15 @@ private:
     void create_deferred_resources();
     void record_ssao_pass(VkCommandBuffer command);
     void create_ssao_resource();
+    void create_hiz_resources();
+    void destroy_hiz_resources() noexcept;
+    void record_hiz_pass(VkCommandBuffer command);
+    void create_hiz_cull_resources();
+    void destroy_hiz_cull_resources() noexcept;
+    void prepare_hiz_cull_candidates(bool deferred, const NorthStarRenderFrame& frame,
+                                     const FrameProjection& projection);
+    void record_hiz_cull_pass(VkCommandBuffer command);
+    void poll_hiz_cull_qa();
     void create_hdr_resources();
     void create_hdr_forward_graph();
     void destroy_hdr_resources() noexcept;
@@ -245,7 +348,8 @@ private:
     void validate_readback(const NorthStarRenderFrame& frame);
     std::uint32_t find_memory_type(std::uint32_t bits,
                                    VkMemoryPropertyFlags flags) const;
-    void collect_vertices(const NorthStarRenderFrame& frame);
+    void collect_vertices(const NorthStarRenderFrame& frame, const FrameProjection& projection);
+    void prepare_primitive_draws(const NorthStarRenderFrame& frame, const FrameProjection& projection);
     HWND hwnd_=nullptr;
     VkInstance instance_=VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger_=VK_NULL_HANDLE;
@@ -265,9 +369,13 @@ private:
     // authored YDD/YDR and skinned material paths have deferred PSOs.
     bool deferred_enabled_=false;
     bool ssao_enabled_=false;
+    bool hiz_enabled_=false; // opt-in until hardware validation is complete
     // Opt-in screen-space sun contact shadows (not a replacement for CSM).
     bool contact_shadows_enabled_=false;
+    // Editor-only preview controls; pipeline layouts remain immutable.
+    std::uint32_t preview_enabled_=NORTHSTARCPP_PREVIEW_ALL;
     bool csm_enabled_=false;
+    northstarcpp::render::PcssSettings pcss_settings_{};
     bool hdr_enabled_=false;
     bool auto_exposure_enabled_=false;
     bool velocity_enabled_=false;
@@ -314,6 +422,7 @@ private:
     VkPipeline bloom_pipeline_=VK_NULL_HANDLE;
     VkPipeline composite_pipeline_=VK_NULL_HANDLE;
     bool gbuffer_v2_=false;
+    bool gbuffer_normal_snorm8_=false;
     float height_fog_density_=0.f;
     NorthStarRenderPostFxSettings film_look_=northstarcpp::render::neutral_postfx();
     std::uint32_t film_frame_=0;
@@ -329,6 +438,9 @@ private:
     VkBuffer deferred_tile_buffer_=VK_NULL_HANDLE;
     VkDeviceMemory deferred_tile_memory_=VK_NULL_HANDLE;
     VkDeviceSize deferred_tile_bytes_=0;
+    VkBuffer deferred_weather_buffer_=VK_NULL_HANDLE;
+    VkDeviceMemory deferred_weather_memory_=VK_NULL_HANDLE;
+    void* deferred_weather_data_=nullptr;
     std::uint32_t deferred_tile_columns_=0,deferred_tile_rows_=0;
     northstarcpp::render::TileLightCache deferred_tile_cache_;
     VkDescriptorSetLayout gbuffer_layout_=VK_NULL_HANDLE;
@@ -346,8 +458,13 @@ private:
     struct alignas(16) CsmUniform {
         float matrices[csm_cascades_][16]{};
         float splits[4]{};
+        // Direction from world surface to sun, w=daylight multiplier.
+        float sun_direction[4]{};
+        float pcss_filter[4]{};
+        float pcss_cascade_lod[4]{}; // adaptive quality, pad to std140
     } csm_uniform_{};
     VkImage csm_image_=VK_NULL_HANDLE;
+    bool csm_forward_ready_=false;
     VkDeviceMemory csm_image_memory_=VK_NULL_HANDLE;
     VkImageView csm_array_view_=VK_NULL_HANDLE;
     std::array<VkImageView,csm_cascades_> csm_layer_views_{};
@@ -360,14 +477,57 @@ private:
     VkPipelineLayout csm_pipeline_layout_=VK_NULL_HANDLE;
     VkPipeline csm_primitive_pipeline_=VK_NULL_HANDLE;
     VkPipeline csm_material_pipeline_=VK_NULL_HANDLE;
+    VkPipeline csm_rigid_pipeline_=VK_NULL_HANDLE;
     VkPipelineLayout deferred_resolve_layout_=VK_NULL_HANDLE;
     VkImage depth_image_=VK_NULL_HANDLE;
     VkDeviceMemory depth_memory_=VK_NULL_HANDLE;
     VkImageView depth_view_=VK_NULL_HANDLE;
+    // Real compute-generated conservative max-depth pyramid, mip 0 = half-res.
+    VkImage hiz_image_=VK_NULL_HANDLE;
+    VkDeviceMemory hiz_memory_=VK_NULL_HANDLE;
+    VkSampler hiz_sampler_=VK_NULL_HANDLE;
+    std::vector<VkImageView> hiz_mip_views_;
+    VkImageView hiz_all_mips_view_=VK_NULL_HANDLE;
+    std::vector<northstarcpp::render::HiZMip> hiz_mip_sizes_;
+    VkDescriptorSetLayout hiz_set_layout_=VK_NULL_HANDLE;
+    VkDescriptorPool hiz_pool_=VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> hiz_sets_;
+    VkPipelineLayout hiz_pipeline_layout_=VK_NULL_HANDLE;
+    VkPipeline hiz_pipeline_=VK_NULL_HANDLE;
+    VkBuffer hiz_debug_buffer_=VK_NULL_HANDLE;
+    VkDeviceMemory hiz_debug_memory_=VK_NULL_HANDLE;
+    bool hiz_debug_capture_=false;
+    std::uint64_t hiz_frames_submitted_=0;
+    northstarcpp::render::HiZTemporalHistory hiz_history_;
+    // Per-material GPU visibility. Generated indirect commands retain each
+    // material descriptor/PSO binding; zero instance count suppresses hidden
+    // shading without touching the picking or shadow caster passes.
+    bool hiz_cull_enabled_=false,hiz_cull_ready_=false;
+    bool hiz_cull_dispatched_=false,hiz_cull_submitted_=false;
+    bool hiz_recorded_this_frame_=false,hiz_cull_qa_=false;
+    std::uint32_t hiz_cull_draw_count_=0,hiz_cull_qa_count_=0;
+    std::uint32_t hiz_cull_capacity_=0; // grows with material demand after GPU fence
+    VkDescriptorSetLayout hiz_cull_layout_=VK_NULL_HANDLE;
+    VkDescriptorPool hiz_cull_pool_=VK_NULL_HANDLE;
+    VkDescriptorSet hiz_cull_set_=VK_NULL_HANDLE;
+    VkPipelineLayout hiz_cull_pipeline_layout_=VK_NULL_HANDLE;
+    VkPipeline hiz_cull_pipeline_=VK_NULL_HANDLE;
+    VkBuffer hiz_cull_candidates_=VK_NULL_HANDLE;
+    VkDeviceMemory hiz_cull_candidate_memory_=VK_NULL_HANDLE;
+    VkBuffer hiz_cull_indirect_=VK_NULL_HANDLE;
+    VkDeviceMemory hiz_cull_indirect_memory_=VK_NULL_HANDLE;
+    VkBuffer hiz_cull_qa_buffer_=VK_NULL_HANDLE;
+    VkDeviceMemory hiz_cull_qa_memory_=VK_NULL_HANDLE;
+    std::vector<HiZCullCandidate> hiz_candidates_scratch_;
+    std::optional<HiZCandidateKey> hiz_uploaded_candidates_;
+
     VkExtent2D extent_{};
     std::vector<VkImage> images_;
     std::vector<VkImageView> image_views_;
     VkCommandPool command_pool_=VK_NULL_HANDLE;
+    // Texture uploads are independently fenced and must never be allocated
+    // from the per-frame pool, which is reset on every draw()/GPU pick().
+    VkCommandPool material_transfer_pool_=VK_NULL_HANDLE;
     VkCommandBuffer command_=VK_NULL_HANDLE;
     VkSemaphore available_=VK_NULL_HANDLE;
     // Present semaphore is owned by the acquired image, not by the CPU
@@ -375,6 +535,12 @@ private:
     std::vector<VkSemaphore> present_ready_;
     VkFence completed_=VK_NULL_HANDLE;
     VkQueryPool timing_queries_=VK_NULL_HANDLE;
+    VkQueryPool material_timing_queries_=VK_NULL_HANDLE;
+    std::array<NorthStarMaterialTimingSample,
+        NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES> material_timing_scopes_{};
+    std::uint32_t material_timing_count_=0;
+    std::uint32_t material_timing_truncated_=0;
+    bool material_timing_pending_=false;
     double timestamp_period_ns_=0.0;
     std::uint32_t timestamp_valid_bits_=0;
     NorthStarRenderTimingStats last_timing_{};
@@ -386,6 +552,7 @@ private:
     northstarcpp::render::TemporalInstanceHistory temporal_instances_;
     VkShaderModule vertex_shader_=VK_NULL_HANDLE;
     VkShaderModule fragment_shader_=VK_NULL_HANDLE;
+    VkShaderModule pick_id_fragment_shader_=VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout_=VK_NULL_HANDLE;
     VkPipeline pipeline_=VK_NULL_HANDLE;
     VkPipeline pipeline_hdr_=VK_NULL_HANDLE;
@@ -421,14 +588,40 @@ private:
     VkBuffer material_vertices_buffer_=VK_NULL_HANDLE;
     VkDeviceMemory material_vertices_memory_=VK_NULL_HANDLE;
     VkBuffer lights_buffer_=VK_NULL_HANDLE;
+    std::size_t dynamic_light_capacity_=256;
     VkDeviceMemory lights_memory_=VK_NULL_HANDLE;
     VkBuffer sky_uniform_buffer_=VK_NULL_HANDLE;
     VkDeviceMemory sky_uniform_memory_=VK_NULL_HANDLE;
     NorthStarGpuSkyUniforms gpu_sky_uniforms_{};
+    NorthStarGpuCelestialUniforms gpu_sky_celestial_{0.f,1.f,0.f,0.f};
+    NorthStarGpuCloudLayers gpu_cloud_layers_{};
     std::vector<NorthStarRenderLight> dynamic_lights_;
     bool lights_dirty_=true;
+    struct PendingMaterialTransfer {
+        VkBuffer staging=VK_NULL_HANDLE;
+        VkDeviceMemory staging_memory=VK_NULL_HANDLE;
+        VkCommandBuffer command=VK_NULL_HANDLE;
+        VkFence fence=VK_NULL_HANDLE;
+    };
+    // Real GPU transfer submissions are retired by VkFence, not queue-idle
+    // waits. Same-queue graphics submissions see copies in order.
+    std::vector<PendingMaterialTransfer> pending_material_transfers_;
+    // Protect destination images of uploads from aborted render submissions.
+    std::vector<MaterialTextureGpu> retired_material_textures_;
     std::unordered_map<std::uint64_t,MaterialTextureGpu> material_texture_cache_;
     std::vector<MaterialSource> material_sources_;
+    VkPipeline rigid_material_pipeline_=VK_NULL_HANDLE;
+    VkPipeline rigid_gbuffer_pipeline_=VK_NULL_HANDLE;
+    std::unordered_map<std::uint64_t,RigidMeshGpu> rigid_meshes_;
+    std::vector<std::uint64_t> rigid_uploads_pending_,rigid_uploads_in_flight_;
+    std::vector<MaterialSource> rigid_material_sources_;
+    std::vector<RigidDraw> rigid_draws_;
+    std::vector<std::array<float,16>> rigid_transforms_;
+    RigidBuffer rigid_transform_buffer_;
+    VkDeviceSize rigid_transform_capacity_=0;
+    std::uint64_t rigid_geometry_bytes_=0;
+    std::uint64_t rigid_uploaded_bytes_=0;
+    std::uint64_t rigid_drawn_indices_=0;
     // Sky is a regular unlit textured material, kept separate from the
     // authored batches and rendered camera-relative at background depth.
     // A changed sky is staged once; ordinary frames move the retained mesh.
@@ -437,12 +630,9 @@ private:
     std::size_t material_sky_index_=static_cast<std::size_t>(-1);
     std::vector<MaterialClipVertex> material_frame_vertices_;
     std::vector<MaterialDraw> material_draws_;
-    struct TransparentTriangle {
-        float distance=0.f;
-        std::size_t draw_id=0u;
-        std::uint32_t first=0u;
-    };
-    std::vector<TransparentTriangle> translucent_triangles_scratch_;
+    std::vector<TranslucentTriangle> translucent_triangles_scratch_;
+    std::vector<TranslucentTriangle> translucent_sort_scratch_;
+    // Project blended vertices separately; only their sorted tail is appended.
     std::vector<MaterialClipVertex> translucent_vertices_scratch_;
     std::vector<MaterialDraw> translucent_draws_scratch_;
     std::vector<VkDescriptorSet> material_sets_;
@@ -492,6 +682,17 @@ private:
     std::vector<std::uint8_t> capture_rgba_;
     static constexpr VkDeviceSize max_vertex_bytes_=16ull*1024*1024;
     std::vector<NorthStarRenderTriangleVertex> scene_;
+    // Updated when an accepted source changes, independently of projection.
+    std::uint64_t triangle_input_revision_=0;
+    std::uint64_t material_input_revision_=0;
+    std::array<float,11> material_projection_key_{};
+    std::uint64_t material_projection_input_revision_=0;
+    std::uint64_t material_projection_pipeline_revision_=0;
+    std::uint64_t material_pipeline_revision_=0;
+    bool material_projection_cached_=false;
+    bool material_projection_sky_=false;
+    bool material_projection_deferred_=false;
+    std::uint64_t material_projection_reuse_hits_=0;
     std::vector<ColoredVertex> frame_vertices_;
     struct PickCubeRange {std::uint32_t first=0,count=0;};
     std::vector<PickCubeRange> pick_cube_ranges_;
@@ -524,6 +725,18 @@ private:
     // Native Vulkan RGBA8 engine.ui compositor, independent of world materials.
     std::vector<std::uint8_t> ui_cpu_rgba_;
     NorthStarRenderUiHoverFx ui_hover_fx_{};
+    // std140: header vec4 + 12 * (rect, effect parameters, tint).
+    struct alignas(16) UiGpuMaterial {
+        float rect[4]{},parameters[4]{},tint[4]{};
+    };
+    struct alignas(16) UiGpuMaterials {
+        float header[4]{};
+        std::array<UiGpuMaterial,NORTHSTARCPP_RENDER_UI_MAX_MATERIALS> items{};
+    };
+    UiGpuMaterials ui_gpu_materials_{};
+    bool ui_materials_dirty_=true;
+    VkBuffer ui_materials_buffer_=VK_NULL_HANDLE;
+    VkDeviceMemory ui_materials_memory_=VK_NULL_HANDLE;
     std::vector<std::uint32_t> ui_fragment_spirv_; // Project shader override.
     bool ui_upload_dirty_=true;
     std::uint32_t ui_width_=0,ui_height_=0,ui_gpu_width_=0,ui_gpu_height_=0;

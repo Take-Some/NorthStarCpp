@@ -23,8 +23,8 @@ from tools.dev.scene_binary import (
     validate_nef8_scene, scene_entity_references,
 )
 
-DEST = ROOT / "Projects" / "MovingCitiesPrototype"
-REFERENCE = ROOT / "Projects" / "NorthStarFirstPersonPlatform" / "main.nscn"
+DEST = ROOT.parent / "Projects" / "MovingCitiesPrototype"
+REFERENCE = ROOT.parent / "Projects" / "NorthStarFirstPersonPlatform" / "main.nscn"
 START_RANGE = 135.0
 DECK_LIFT = 5.7
 

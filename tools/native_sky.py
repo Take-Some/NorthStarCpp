@@ -12,6 +12,7 @@ This data is proprietary game content. Keep all binaries local/private.
 from __future__ import annotations
 import argparse, collections, ctypes, hashlib, json, math, struct, sys
 from pathlib import Path
+from shared_asset_locations import SKY_SOURCE
 import xml.etree.ElementTree as ET
 
 from native_pak import NaughtyDogPak, PakError
@@ -219,7 +220,7 @@ def main():
         presets,originals=sky_content()
         decoder=HDRDecoder(args.bc6h_bridge)
         out=args.output
-        dds_dir=out/"source/dds"
+        dds_dir=SKY_SOURCE/"dds"
         dds_dir.mkdir(parents=True,exist_ok=True)
         buckets={"sky":[],"clouds":[]}
         records=[]
@@ -289,13 +290,13 @@ def main():
                 "Do not publish proprietary derived DDS/YTD in public repository or NSP."
             ]
         }
-        (out/"source/sky.manifest.json").write_text(
+        (SKY_SOURCE/"sky.manifest.json").write_text(
             json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
         print(json.dumps({
             "sky_paks":len(presets),"unique_original_textures":len(originals),
             "dds_files":len(records),"native":built,
             "presets_xml":str(out/"sky_sources.xml"),
-            "report":str(out/"source/sky.manifest.json")
+            "report":str(SKY_SOURCE/"sky.manifest.json")
         },ensure_ascii=False,indent=2))
         return 0
     except (ValueError,OSError,KeyError,AttributeError) as err:

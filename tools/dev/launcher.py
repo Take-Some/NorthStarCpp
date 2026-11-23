@@ -172,7 +172,7 @@ def launch(state: RuntimeState, physics_provider: str | None = None) -> int:
     kwargs = {"cwd": str(state.cwd), "shell": False}
     if physics_provider is not None:
         provider = physics_provider.strip().lower()
-        if provider not in {"bullet", "jolt"}:
+        if provider != "jolt":
             raise LauncherError("Unknown physics provider: " + physics_provider)
         environment = os.environ.copy()
         environment["NORTHSTARCPP_PHYSICS_PROVIDER"] = provider
@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
                         choices=("blank", "sandbox", "physics", "city", "architecture"))
     parser.add_argument("--location", metavar="FOLDER",
                         help="Parent directory for --create-project")
-    parser.add_argument("--physics", choices=["bullet", "jolt"],
+    parser.add_argument("--physics", choices=["jolt"],
                         help="Physics provider for the editor or player")
     args = parser.parse_args(argv)
     try:

@@ -26,7 +26,6 @@ NECESSARY = (
     "engine/northstarcpp/modules/api/include/northstarcpp/assets_plugin.h",
     "sdk/vendor/include",
     "sdk/vendor/libraries",
-    "sdk/vendor/sources/bullet-3.25",
     "sdk/vendor/sources/blake3-1.8.7",
     "sdk/vendor/sources/libvorbis/CMakeLists.txt",
     "sdk/vendor/sources/libvorbis/COPYING",

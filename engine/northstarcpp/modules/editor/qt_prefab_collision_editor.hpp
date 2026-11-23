@@ -1,6 +1,7 @@
 // Prefab collider editing with native viewport diagnostics and atomic save.
 #pragma once
 #include "qt_prefab_preview.hpp"
+#include "editor_vfs_session_manager.hpp"
 #include "qt_editor_viewport.hpp"
 #include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/collision_mesh.hpp>
@@ -294,9 +295,9 @@ inline int openPrefabCollisionEditor(QWidget* parent,std::filesystem::path const
             return;
         }
         try {
-            AssetStore assets;
-            assets.mount_project_assets(root.parent_path());
-            auto baked=collision_mesh::bake(assets,selected.node.asset);
+            auto assets=EditorVfsSessionManager::instance().acquire_project(
+                root.parent_path());
+            auto baked=collision_mesh::bake(*assets,selected.node.asset);
             auto const entity=selected.node.id;
             auto const source=baked.source;
             auto apply_baked=[&,entity,source,baked](std::optional<collision_hulls::Set> hulls) {

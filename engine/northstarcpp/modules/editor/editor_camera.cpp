@@ -119,12 +119,24 @@ std::optional<ScreenPoint> EditorCamera::project(Vector3 world,float width,float
                         world.z-pose.position.z};
     float const depth=dot(delta,forward());
     if(depth<=pose.near_plane)return {};
+    if(orthographic) {
+        const float scale=height/std::clamp(orthographic_height,0.1f,50000.f);
+        return ScreenPoint{width*.5f+dot(delta,right())*scale,
+                           height*.5f-dot(delta,up())*scale};
+    }
     float const focal=height/(2.f*std::tan(pose.fov_y_degrees*pi/360.f));
     return ScreenPoint{width*.5f+dot(delta,right())*focal/depth,
                        height*.5f-dot(delta,up())*focal/depth};
 }
 Ray EditorCamera::screen_ray(float x,float y,float width,float height) const noexcept {
     if(width<=0.f||height<=0.f)return {pose.position,forward()};
+    if(orthographic) {
+        const float scale=std::clamp(orthographic_height,0.1f,50000.f)/height;
+        auto const origin=plus(pose.position,
+            plus(mul(right(),(x-width*.5f)*scale),
+                 mul(up(),(height*.5f-y)*scale)));
+        return {origin,forward()};
+    }
     float const focal=height/(2.f*std::tan(pose.fov_y_degrees*pi/360.f));
     auto const delta=plus(forward(),plus(mul(right(),(x-width*.5f)/focal),
                             mul(up(),(height*.5f-y)/focal)));

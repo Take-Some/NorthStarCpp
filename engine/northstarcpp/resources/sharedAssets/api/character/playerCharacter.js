@@ -13,6 +13,8 @@ class PlayerCharacterScript extends PlayerScript {
             resources: definition.resources,
             states: definition.states,
             tuning: definition.tuning,
+            locomotion: definition.locomotion,
+            motionState: () => Player.motionState(),
             initialHeading: definition.initialHeading,
             hideInFirstPerson: definition.hideInFirstPerson,
             firstPersonArms: definition.firstPersonArms

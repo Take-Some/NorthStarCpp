@@ -1,0 +1,35 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "goggles_nomad",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/goggles_nomad/models/goggles_nomad.ydd",
+  "sourceMeshes": [
+    "i1_020_pwa_neck__goggles"
+  ],
+  "materialLibrary": "characters/accessories/goggles_nomad/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/goggles_nomad/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "goggles_nomad"
+  ],
+  "vertices": 1474,
+  "triangles": 1982,
+  "sections": 1,
+  "source_materials": {
+    "goggles_nomad": {
+      "setup": "ml_i1_020_wa_neck__goggles",
+      "original_template": "base\\surfaces\\materials\\plastic\\rubber_bumper\\rubber_bumper_damaged_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_nomad\\item\\i1_020_neck__goggles\\textures\\i1_020_wa_neck__goggles_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/goggles_nomad/models/goggles_nomad.ydd": "67d4a4571567cc8c88b9248727105d759282a105bf75e97e00add81493aca67e",
+    "characters/accessories/goggles_nomad/materials/appearance.ymat.xml": "beead97474030ac92ddb95d1f6fc74d790de108e62c21f82437f15687510c941",
+    "characters/accessories/goggles_nomad/materials/appearance.ymat": "845a7b3c2242da3226cbcfec6f830f73529c18335198476cd4528e0d47803b8a",
+    "characters/accessories/goggles_nomad/textures/appearance.ytd": "8cbcc9dfa67e3106bbccc52f52408e1b4825c0c5993376eb24735a81cadc1bb7",
+    "characters/accessories/goggles_nomad/models/goggles_nomad.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

@@ -11,6 +11,7 @@ https://github.com/skelebone208/tlou-mod-installer/blob/main/texpatch.go .
 from __future__ import annotations
 import argparse,collections,json,struct,sys
 from pathlib import Path
+from shared_asset_locations import CHARACTER_SOURCES, ELLIE_SOURCE
 
 ROOT=Path(__file__).resolve().parents[1]
 GAME_DICTIONARIES=Path(r"C:\Users\Kayla\Documents\NorthStar\Extracted\TLOU2\archives")
@@ -129,25 +130,25 @@ def dict_paths():
 def inspect_hashes(character="ellie"):
     base=CHARACTERS/character
     if character=="ellie":
-        source=base/"source/native-ellie-textures-report.json"
+        source=(CHARACTER_SOURCES/character)/"native-ellie-textures-report.json"
         manifest=json.loads(source.read_text("utf8"))
         return {x["hash64"] for x in manifest["texture_manifest"]}
     # Isaac's original PAK-local mip manifest preserves each 64-bit hash.
-    source=base/"source/native_vram/vram.manifest.json"
+    source=(CHARACTER_SOURCES/character)/"native_vram/vram.manifest.json"
     manifest=json.loads(source.read_text("utf8"))
     return {entry["hash64"] for block in manifest["sources"]
             for entry in block["entries"]}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--report",type=Path,default=ELLIE/"source/streamed-texture-index.json")
+    p.add_argument("--report",type=Path,default=ELLIE_SOURCE/"streamed-texture-index.json")
     p.add_argument("--scope",choices=("ellie","all"),default="ellie")
     p.add_argument("--character",choices=("ellie","isaac"),default="ellie")
     a=p.parse_args()
     hashes=inspect_hashes(a.character) if a.scope=="ellie" else None
     base=CHARACTERS/a.character
-    if a.report==ELLIE/"source/streamed-texture-index.json":
-        a.report=base/"source/streamed-texture-index.json"
+    if a.report==ELLIE_SOURCE/"streamed-texture-index.json":
+        a.report=(CHARACTER_SOURCES/a.character)/"streamed-texture-index.json"
     items=collections.defaultdict(list)
     dictionaries=[]
     for source in dict_paths():

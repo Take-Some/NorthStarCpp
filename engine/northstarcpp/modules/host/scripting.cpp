@@ -5,6 +5,7 @@
 #include "module_loader.hpp"
 #include "script_api_hierarchy.hpp"
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <fstream>
 #include <iterator>
@@ -203,6 +204,22 @@ struct ScriptRuntime::State {
     NorthStarScriptingApi const& api =
         *module.query<NorthStarScriptingApi>(NORTHSTARCPP_SCRIPTING_ABI);
     void* context = nullptr;
+    // The provider C ABI disallows re-entering a runtime from a host callback.
+    // This guard also fails closed for calls arriving from another thread.
+    std::atomic_flag provider_active = ATOMIC_FLAG_INIT;
+    struct ProviderCall final {
+        State& owner;
+        explicit ProviderCall(State& state) : owner(state) {
+            if (owner.provider_active.test_and_set(std::memory_order_acquire))
+                throw std::logic_error(
+                    "Reentrant or concurrent scripting provider call");
+        }
+        ~ProviderCall() {
+            owner.provider_active.clear(std::memory_order_release);
+        }
+        ProviderCall(ProviderCall const&) = delete;
+        ProviderCall& operator=(ProviderCall const&) = delete;
+    };
     ScriptingOptions options{};
     std::map<std::pair<std::string,std::string>, ScriptRuntime::ScriptHandler> bindings;
     std::string callback_output;
@@ -354,6 +371,26 @@ ScriptRuntime::~ScriptRuntime() = default;
 std::string ScriptRuntime::provider_name() const { return state_->module.provider(); }
 std::string ScriptRuntime::provider_version() const { return state_->module.version(); }
 
+std::optional<NorthStarScriptHeapStats> ScriptRuntime::heap_statistics() const {
+    State::ProviderCall provider_call(*state_);
+    auto const read=state_->module.symbol<NorthStarScriptHeapRead>(
+        "northstar_scripting_heap_read");
+    if(!read || !state_->context)return std::nullopt;
+    NorthStarScriptHeapStats stats{};
+    stats.struct_size=sizeof(stats);
+    if(!read(state_->context,&stats) || stats.struct_size!=sizeof(stats))
+        return std::nullopt;
+    if(stats.kind==NORTHSTARCPP_SCRIPT_HEAP_EXACT) {
+        if(!stats.heap_limit_bytes || stats.heap_used_bytes>stats.heap_total_bytes ||
+           stats.heap_total_bytes>stats.heap_limit_bytes)return std::nullopt;
+    }else if(stats.kind==NORTHSTARCPP_SCRIPT_HEAP_JS_ESTIMATE) {
+        if(!stats.js_estimate_bytes ||
+           stats.js_range_low_bytes>stats.js_estimate_bytes ||
+           stats.js_estimate_bytes>stats.js_range_high_bytes)return std::nullopt;
+    }else return std::nullopt;
+    return stats;
+}
+
 std::string ScriptRuntime::evaluate(std::string_view source, std::string_view origin) {
     if (source.size() > state_->options.max_source_bytes ||
         source.size() > std::numeric_limits<std::uint32_t>::max() ||
@@ -366,6 +403,7 @@ std::string ScriptRuntime::evaluate(std::string_view source, std::string_view or
     auto const compiled=lower_engine_imports(source);
     if(compiled.size()>state_->options.max_source_bytes)
         throw std::length_error("Imported script exceeds JavaScript source limit");
+    State::ProviderCall provider_call(*state_);
     NorthStarScriptResult result{sizeof(NorthStarScriptResult), nullptr, 0};
     if (!state_->api.evaluate(state_->context, compiled.data(),
             static_cast<std::uint32_t>(compiled.size()), file_name.c_str(), &result))
@@ -440,6 +478,7 @@ std::string ScriptRuntime::emit_event(std::string_view event, std::string_view p
 }
 
 void ScriptRuntime::reset() {
+    State::ProviderCall provider_call(*state_);
     if (!state_->api.reset(state_->context))
         throw state_->module.error("Cannot reset scripting context");
     state_->services.clear();

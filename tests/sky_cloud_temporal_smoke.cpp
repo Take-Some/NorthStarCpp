@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/sky_cloud_temporal.hpp"
+#include "../engine/northstarcpp/modules/render/shared/sky/sky_cloud_temporal.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -22,6 +22,10 @@ int main() {
         require(!first.history_valid,"First frame may not sample history");
         auto steady=tracker.begin(frame);
         require(steady.history_valid,"Steady sky should reuse history");
+        frame.cloud_phase=1.25f;
+        auto crossing=tracker.begin(frame);
+        require(crossing.history_valid && !crossing.weather_cut,
+                "Continuous wind phase must survive 0..1 atlas wrap");
         std::array<float,2> px{};
         require(reproject_cloud_shell(steady.camera.current,
                                      steady.camera.previous,{192.f,130.f},px),

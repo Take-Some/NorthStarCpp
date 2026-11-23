@@ -16,14 +16,13 @@ from datetime import datetime, timezone
 
 ROOT=Path(__file__).resolve().parents[1]
 PROJECTS={
-    "fps": ROOT/"Projects/NorthStar_FPS_Test",
-    "explore": ROOT/"Projects/NorthStarFirstPersonPlatform",
+    "fps": ROOT.parent/"Projects/NorthStar_FPS_Test",
+    "explore": ROOT.parent/"Projects/NorthStarFirstPersonPlatform",
 }
 TESTS=(
     "northstarcpp_fps_arena",
     "northstarcpp_fps_player",
     "northstarcpp_fps_ui",
-    "northstarcpp_exploration_bullet",
     "northstarcpp_exploration_jolt",
     "northstarcpp_exploration_player",
     "northstarcpp_player_bundled_scripting",

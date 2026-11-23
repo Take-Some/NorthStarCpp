@@ -16,7 +16,20 @@ int main(int argc,char** argv) {
     if(argc!=4)return 2;
     try {
         auto const library=fs::absolute(fs::u8path(argv[1]));
-        auto const pack=fs::absolute(fs::u8path(argv[2])).u8string();
+        auto pack_file=fs::absolute(fs::u8path(argv[2]));
+        if(pack_file.extension()==".active") {
+            std::ifstream pointer(pack_file,std::ios::binary);
+            std::string name;
+            if(!pointer || !std::getline(pointer,name) ||
+               name.size()!=pack_file.stem().u8string().size()+25 ||
+               name.compare(0,pack_file.stem().u8string().size()+1,
+                            pack_file.stem().u8string()+".")!=0 ||
+               name.substr(name.size()-4)!=".nsp" ||
+               name.find_first_of("/\\:")!=std::string::npos)
+                throw std::runtime_error("Invalid NSP active reference");
+            pack_file=pack_file.parent_path()/fs::u8path(name);
+        }
+        auto const pack=pack_file.u8string();
         auto const source=fs::absolute(fs::u8path(argv[3]));
         HMODULE dll=LoadLibraryW(library.c_str());
         check(dll!=nullptr,"Cannot load assets provider");
@@ -53,6 +66,17 @@ int main(int argc,char** argv) {
         check(received==range_data.size() &&
               std::equal(range_data.begin(),range_data.end(),bytes.begin()+2),
               "NSP range bytes mismatch");
+        // DEFLATE member ranges are expressed in decoded file coordinates,
+        // including the tail beyond the first 64-KiB inflate window.
+        auto const tail_size=std::min<std::size_t>(37,bytes.size());
+        std::vector<std::uint8_t> tail(tail_size);
+        auto const tail_offset=bytes.size()-tail_size;
+        check(ranges->read_range(context,name,tail_offset,tail.data(),
+                                 tail.size(),&received),
+              "NSP tail range read failed");
+        check(received==tail_size &&
+              std::equal(tail.begin(),tail.end(),bytes.begin()+tail_offset),
+              "NSP tail range bytes mismatch");
         // Mount a project-like override and check the original low-priority
         // package remains visible for assets not provided by the project.
         auto override_root=fs::temp_directory_path()/

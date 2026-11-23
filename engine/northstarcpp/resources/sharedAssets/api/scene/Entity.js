@@ -18,13 +18,12 @@
         get id() { return this.#id; }
         get index() { return this.#index; }
         get alive() {
-            return !this.#destroyed &&
-                engine.scene.entities.objects(this.#index, 1)[0]?.id === this.#id;
+            return this.snapshot !== null;
         }
 
         get snapshot() {
-            if (!this.alive) return null;
-            const record = engine.scene.entities.objects(this.#index, 1)[0];
+            if (this.#destroyed) return null;
+            const record = NorthStar.modules.engine.Scene.get(this.#index);
             return record?.id === this.#id ? record : null;
         }
 
@@ -48,7 +47,7 @@
             if (!this.alive) throw new Error("Runtime entity was destroyed");
             if (!position || ![position.x, position.y, position.z].every(Number.isFinite))
                 throw new TypeError("Position requires finite x/y/z");
-            engine.scene.transforms.moveRuntime(this.#id, position.x, position.y, position.z);
+            NorthStar.modules.engine.Scene.moveRuntime(this.#id, position);
             return this;
         }
 
@@ -57,8 +56,8 @@
             if(!eulerDegrees ||
                ![eulerDegrees.x,eulerDegrees.y,eulerDegrees.z].every(Number.isFinite))
                 throw new TypeError("Rotation requires finite Euler XYZ degrees");
-            engine.scene.transforms.rotateRuntime(this.#id,eulerDegrees.x,
-                eulerDegrees.y,eulerDegrees.z);
+            NorthStar.modules.engine.Scene.rotateRuntime(this.#id,
+                eulerDegrees);
             return this;
         }
 
@@ -66,7 +65,7 @@
             if (!this.alive) throw new Error("Runtime entity was destroyed");
             if (!Number.isInteger(rgb) || rgb < 0 || rgb > 0xFFFFFF)
                 throw new RangeError("RGB color is outside 0x000000..0xFFFFFF");
-            engine.scene.transforms.setColor(this.#index, rgb);
+            NorthStar.modules.engine.Scene.setColor(this.#index, rgb);
             return this;
         }
 
@@ -74,7 +73,7 @@
             if (!this.alive) throw new Error("Runtime entity was destroyed");
             if (!vector || ![vector.x, vector.y, vector.z].every(Number.isFinite))
                 throw new TypeError("Impulse requires finite x/y/z");
-            engine.physics.bodies.applyImpulse(this.#index, vector.x, vector.y, vector.z);
+            NorthStar.modules.engine.Physics.applyImpulse(this.#index, vector);
             return this;
         }
 
@@ -84,7 +83,7 @@
                 this.#destroyed = true;
                 return false;
             }
-            engine.scene.entities.destroy(this.#id);
+            NorthStar.modules.engine.Scene.destroyRuntime(this.#id);
             this.#destroyed = true;
             return true;
         }

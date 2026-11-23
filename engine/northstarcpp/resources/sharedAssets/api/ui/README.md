@@ -111,3 +111,21 @@ capabilities and project assets; a UI image does not create an entity.
 Gameplay values remain project-script state; UI nodes are presentation
 objects only. No gameplay-specific native API, flags, ECS components or
 hardcoded script services are added by this root.
+
+
+## HTML/CSS via CEF provider
+
+`UI.loadHtmlAsset("ui/example.html",{layer:"menu",css:"ui/example.css"})`
+creates an ordinary `UIRoot`. Attach handlers with
+`root.onClick("htmlPanel",handler)` and then call `root.mount()`.
+Its HTML and CSS are bounded, read exclusively through
+`engine.ui.documents.readTextAsset` from the project/shared VFS,
+and submitted through `engine.ui.documents.apply`. No direct
+CEF object or browser API is exposed to game scripts.
+`root.set("htmlPanel",{stylesheet:"..."})` updates CSS using the
+same public API and preserves the Chromium input focus.
+
+Requires the optional CEF UI provider / HTML ABI 5. The native
+provider still owns native `.nui` rendering. HTML/CSS authoring
+is not a replacement for script logic or gameplay ECS.
+See `modules/ui/cef/README.md` in the engine source tree.

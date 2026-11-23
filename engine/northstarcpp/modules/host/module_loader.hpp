@@ -67,6 +67,7 @@ private:
     }
 
     static void* find_symbol(void* library, char const* name);
+    void register_scene_components(void* library, std::filesystem::path const& candidate) const;
     void const* resolve(uint32_t api_version, uint32_t api_size, Validator valid, Mode mode);
     void const* resolve_extension(uint32_t api_version, uint32_t api_size, Validator valid) const;
 

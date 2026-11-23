@@ -9,7 +9,12 @@ int main() {
     using namespace northstarcpp::render;
     try {
         validate_feature_requirements({});
-        validate_feature_requirements({"depth","material_graph","hdr"});
+        validate_feature_requirements({"depth","material_graph","hdr",
+                                       "gpu_multilayer_materials"});
+        if(missing_feature_requirements({"gpu_multilayer_materials"},0,0,true)!=
+           std::vector<std::string>{"gpu_multilayer_materials"})return 11;
+        if(!missing_feature_requirements({"gpu_multilayer_materials"},
+                NS_RENDER_FEATURE_GPU_MULTILAYER_MATERIALS,0,true).empty())return 12;
         bool rejected=false;
         try {validate_feature_requirements({"hdr","hdr"});}
         catch(std::invalid_argument const&){rejected=true;}

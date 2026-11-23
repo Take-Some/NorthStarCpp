@@ -19,7 +19,7 @@ from tools.dev.scene_binary import (
     pack_listfile,read_nef8_scene_records,validate_nef8_scene)
 from tools.dev.scene_component_length_check import mismatches
 
-SCENE=ROOT/"Projects/AbbyPistolDemo/main.nscn"
+SCENE=ROOT.parent/"Projects/AbbyPistolDemo/main.nscn"
 BACKUP=SCENE.with_name("main.nscn.before-continuous-floor-20261118.bak")
 
 def get_name(payload:bytes)->str:

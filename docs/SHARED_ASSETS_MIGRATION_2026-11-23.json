@@ -1,0 +1,106 @@
+{
+  "schema": "northstarcpp.shared_assets.migration.v1",
+  "moves": [
+    {
+      "from": "materials/weapon_pistol.ymat",
+      "to": "materials/weapon/pistol.ymat",
+      "size": 677,
+      "sha256": "32cd40cc826b3215f17e6519cd211a7f7645c850750229bee9d7e3c09deb53ae",
+      "references": [
+        {
+          "file": "docs/assets/NATIVE_MODEL_PIPELINE_2026-11-14.md",
+          "count": 1
+        },
+        {
+          "file": "docs/materials/YMAT_KIND30_AND_DIALOG_STORM_FIX_2026-11-14.md",
+          "count": 2
+        },
+        {
+          "file": "tests/editor_asset_thumbnails_smoke.cpp",
+          "count": 1
+        },
+        {
+          "file": "tests/material_resources_smoke.cpp",
+          "count": 4
+        }
+      ]
+    },
+    {
+      "from": "materials/weapon_rifle_mini14.ymat",
+      "to": "materials/weapon/rifle_mini14.ymat",
+      "size": 557,
+      "sha256": "45ab965e30c623be487a45de18b993ad31f920e7598965137451f32ca4234a25",
+      "references": [
+        {
+          "file": "docs/materials/YMAT_XML_ONLY_MIGRATION_2026-11-18.md",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "from": "materials/weapon_shell.ymat",
+      "to": "materials/weapon/shell.ymat",
+      "size": 572,
+      "sha256": "124837696e84e11416f0ce374b99cbac4c982988b204a0ac0346019f8a4a0a87",
+      "references": [
+        {
+          "file": "docs/assets/SHARED_ASSETS_ORGANIZATION_2026-11-19.md",
+          "count": 1
+        },
+        {
+          "file": "docs/materials/YMAT_XML_ONLY_MIGRATION_2026-11-18.md",
+          "count": 1
+        },
+        {
+          "file": "tests/material_resources_smoke.cpp",
+          "count": 1
+        },
+        {
+          "file": "tools/dev/refine_shared_asset_categories.py",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "from": "shaders/game_debug_lines.frag",
+      "to": "shaders/debug/game_debug_lines.frag",
+      "size": 143,
+      "sha256": "80f8c18d4a0b36a15abaf3902d05663a96bcb6d864bf17d86f18d16ab6ee04bb",
+      "references": []
+    },
+    {
+      "from": "shaders/game_debug_lines.vert",
+      "to": "shaders/debug/game_debug_lines.vert",
+      "size": 229,
+      "sha256": "941ae08d5e6563386322a3e6df13dac84a2cad8c66c2f9e12e95085917937c71",
+      "references": []
+    },
+    {
+      "from": "shaders/newviso_first_scene.frag",
+      "to": "shaders/legacy/newviso_first_scene.frag",
+      "size": 154,
+      "sha256": "b25945dde3e9378bc590a0318ae15b15f3c987142dbc132643321b375df4308d",
+      "references": []
+    },
+    {
+      "from": "shaders/newviso_first_scene.vert",
+      "to": "shaders/legacy/newviso_first_scene.vert",
+      "size": 228,
+      "sha256": "1e15b785500ba53220131de62903bdb1b550852a29d297dbea8c097b3d1f7784",
+      "references": []
+    },
+    {
+      "from": "textures/sky_clouds_v2.ytd",
+      "to": "textures/sky/sky_clouds_v2.ytd",
+      "size": 3303646,
+      "sha256": "b6162b057f769ce30bbeb655e8f89c5163d451df3612ebac020551921709facf",
+      "references": []
+    }
+  ],
+  "rewritten": [
+    "tests/editor_asset_thumbnails_smoke.cpp",
+    "tests/material_resources_smoke.cpp",
+    "tools/dev/refine_shared_asset_categories.py"
+  ],
+  "note": "Previous references must be migrated; no old-path asset duplicates."
+}

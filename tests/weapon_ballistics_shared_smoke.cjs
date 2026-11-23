@@ -3,20 +3,20 @@ const source=fs.readFileSync(__dirname+"/../engine/northstarcpp/resources/shared
 let calls=[],available=true,fraction=.5,rotation=0,ads=true;
 const muzzle={x:.05,y:1.54,z:.32};
 const context={engine:{
- player:{eye:()=>({x:0,y:1.62,z:0})},
- camera:{angles:()=>({yaw:0,pitch:0}),mode:()=>"first_person"},
- input:{mouseDown:()=>ads},
- scene:{attachmentPoint:(i,x,y,z)=>{
+ player:{motion:{eye:()=>({x:0,y:1.62,z:0})}},
+ camera:{views:{angles:()=>({yaw:0,pitch:0}),mode:()=>"first_person"}},
+ input:{pointer:{mouseDown:()=>ads}},
+ scene:{animation:{attachmentPoint:(i,x,y,z)=>{
    if(!available)return null;
    const dz=z-.2,dx=x;
    return {x:muzzle.x+Math.cos(rotation)*dx+Math.sin(rotation)*dz,
            y:muzzle.y+y,
            z:muzzle.z-Math.sin(rotation)*dx+Math.cos(rotation)*dz};
- }},
- physics:{sweepSphere:(x,y,z,a,b,c,r,ignore)=>{
+ }}},
+ physics:{queries:{sweepSphere:(x,y,z,a,b,c,r,ignore)=>{
   calls.push({origin:{x,y,z},radius:r,ignore});return calls.length===1?
     {fraction,index:4}:{fraction:.5,index:8};
- }}
+ }}}
 }};
 vm.runInNewContext(source,context);
 const solve=context.NorthStar.modules.engine.WeaponBallistics.solve;

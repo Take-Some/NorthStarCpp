@@ -53,6 +53,90 @@ int main() {
         p=camera.update(.016f,t,&scene);
         // Occlusion constrains the camera in front of the wall.
         if (p.position.z<-1.1f || p.position.z>0.f)return 4;
+        // Third-person mouse look is an unrestricted two-axis orbit, not a
+        // fixed-height chase camera. The view orientation must also remain
+        // valid at the vertical poles and across +/-pi.
+        stage="third-person-full-orbit";
+        constexpr float orbit_pi=3.14159265358979323846f;
+        CameraSettings orbit_settings;
+        orbit_settings.third_person_height=0.f;
+        orbit_settings.shoulder_offset=0.f;
+        orbit_settings.follow_smoothing=0.f;
+        orbit_settings.third_person_lookahead_seconds=0.f;
+        CameraDirector full_orbit(orbit_settings);
+        full_orbit.set_mode(CameraMode::third_person,0.f);
+        CameraTarget orbit_target;
+        orbit_target.eye={0.f,1.6f,0.f};
+        auto rotate=[&](float yaw,float pitch) {
+            orbit_target.yaw=yaw;
+            orbit_target.pitch=pitch;
+            return full_orbit.update(.016f,orbit_target);
+        };
+        auto behind=rotate(0.f,0.f);
+        if (!approx(behind.position.z,-4.f) ||
+            !approx(behind.position.y,1.6f))return 60;
+        auto diagonal=rotate(orbit_pi*.5f,orbit_pi*.25f);
+        if (!approx(diagonal.position.x,-2.828427f,.005f) ||
+            !approx(diagonal.position.y,1.6f-2.828427f,.005f) ||
+            !approx(diagonal.yaw,orbit_pi*.5f) ||
+            !approx(diagonal.pitch,orbit_pi*.25f))return 61;
+        auto down_pole=rotate(0.f,orbit_pi*.5f);
+        if (!approx(down_pole.position.y,1.6f-4.f) ||
+            !approx(down_pole.yaw,0.f) ||
+            !approx(down_pole.pitch,orbit_pi*.5f))return 62;
+        auto inverted=rotate(0.f,orbit_pi);
+        if (!approx(inverted.position.z,4.f) ||
+            !approx(std::abs(inverted.pitch),orbit_pi))return 63;
+        auto up_pole=rotate(0.f,orbit_pi*1.5f);
+        if (!approx(up_pole.position.y,1.6f+4.f) ||
+            !approx(up_pole.pitch,-orbit_pi*.5f))return 64;
+        auto repeated=rotate(0.f,orbit_pi*2.f+orbit_pi/6.f);
+        if (!approx(repeated.pitch,orbit_pi/6.f) ||
+            !approx(repeated.position.y,1.6f-2.f))return 65;
+
+        // Aiming is NOT a free vertical orbit: an inverted pitch would
+        // place the view in front of the body or beneath the collision rig.
+        // Zoom and input must both enforce the over-shoulder hemisphere.
+        stage="third-person-ads-body-hemisphere";
+        CameraSettings ads_settings;
+        ads_settings.follow_smoothing=0.f;
+        CameraDirector ads(ads_settings);
+        ads.set_mode(CameraMode::third_person,0.f);
+        ads.set_zoom(1.f);
+        CameraTarget ads_target;
+        ads_target.eye={0.f,1.6f,0.f};
+        for(float angle:{3.14159265f,-3.14159265f,2.25f,-2.25f}) {
+            ads_target.pitch=angle;
+            const auto view=ads.update(.016f,ads_target);
+            if(view.position.z>-.70f || view.position.y<.50f ||
+               std::abs(view.pitch)>1.101f)return 68;
+        }
+        // Free inspection retains the original unrestricted orbit.
+        ads.set_zoom(0.f);
+        ads_target.pitch=3.14159265f;
+        if(ads.update(.016f,ads_target).position.z<0.f)return 69;
+
+        // Smoothing must follow the short angular path at the +/-pi seam,
+        // never rotate nearly a full turn through zero.
+        stage="third-person-pitch-seam";
+        orbit_settings.follow_smoothing=.12f;
+        CameraDirector seam(orbit_settings);
+        seam.set_mode(CameraMode::third_person,0.f);
+        orbit_target.pitch=orbit_pi-.01f;
+        seam.update(.016f,orbit_target);
+        orbit_target.pitch=-orbit_pi+.01f;
+        auto across=seam.update(.016f,orbit_target);
+        if (std::abs(across.pitch)<3.f)return 66;
+
+        // Returning to FPS must accept the temporarily inverted blended
+        // pose while restoring first-person pitch limits at completion.
+        stage="third-to-first-blend";
+        seam.set_mode(CameraMode::first_person,.3f);
+        for(int frame=0;frame<40;++frame)
+            across=seam.update(.016f,orbit_target);
+        if (!std::isfinite(across.pitch) ||
+            std::abs(across.pitch)>1.501f)return 67;
+
         stage="vehicle";
         camera.set_mode(CameraMode::vehicle_chase,0.f);
         scene.objects.pop_back();
@@ -241,6 +325,18 @@ int main() {
         CameraDirector prefab_camera;
         auto const prefab_eye=prefab_camera.update(.016f,owner_target,&prefab_owner);
         if(prefab_eye.position.z<.20f || prefab_eye.position.z>.30f)return 42;
+        // Attachment-driven ADS must never place the FPS eye behind
+        // the skinned character, even if an incoming socket is stale.
+        stage="owner-ads-behind-back";
+        CameraTarget bad_attachment=owner_target;
+        bad_attachment.attachment.enabled=true;
+        bad_attachment.attachment.world_position={0.f,1.45f,-.85f};
+        bad_attachment.attachment.weight=1.f;
+        bad_attachment.attachment.yaw=0.f;
+        CameraDirector owner_ads;
+        owner_ads.set_zoom(1.f);
+        const auto kept=owner_ads.update(.016f,bad_attachment,&owner_scene);
+        if(kept.position.z<.20f || kept.position.z>.32f)return 70;
         owner_camera.set_mode(CameraMode::third_person,.35f);
         for(int i=0;i<80;++i) {
             auto view=owner_camera.update(.016f,owner_target,&owner_scene);

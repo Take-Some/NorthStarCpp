@@ -5,6 +5,9 @@
 #include <northstarcpp/material_ymat_authoring.hpp>
 #include <northstarcpp/shared_assets.hpp>
 #include <array>
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +23,38 @@ void require(bool ok,char const* message) {
     if(!ok)throw std::runtime_error(message);
 }
 int main(int argc,char** argv) {
+    // Optional real-scene diagnostic. It verifies runtime VFS decoding of
+    // source-backed multilayer stacks rather than only checking NETD indices.
+    // Never modifies benchmark assets or overwrites generated YMAT.
+    if(argc==4 && std::string(argv[1])=="--project-smoke") {
+        try {
+            northstarcpp::AssetStore source;
+            source.mount_project_assets(fs::u8path(argv[2]),fs::u8path(argv[3]));
+            auto materials=northstarcpp::shared_assets::load_materials(
+                source,"materials/cp77_official.ymat");
+            northstarcpp::MaterialLoadSession session(source);
+            unsigned passed=0;
+            for(auto const& material:materials) {
+                if(material.layers.size()<2)continue;
+                const auto ref="materials/cp77_official.ymat@"+material.name;
+                auto compiled=session.load(ref);
+                require(compiled.gpu_layers.params.size()==material.layers.size() &&
+                        !compiled.gpu_layers.textures[0].rgba8.empty() &&
+                        !compiled.textures[0].rgba8.empty(),
+                        "Real CP77 source multilayer PBR decode failed");
+                ++passed;
+                std::cout<<"[PASS] "<<ref<<" layers="<<material.layers.size()
+                         <<" base="<<compiled.gpu_layers.textures[0].width
+                         <<"x"<<compiled.gpu_layers.textures[0].height<<"\n";
+                if(passed==3)break;
+            }
+            require(passed==3,"Insufficient original source multilayer stacks");
+            return 0;
+        }catch(std::exception const& error) {
+            std::cerr<<"[FAIL] Real CP77 runtime multilayer: "<<error.what()<<"\n";
+            return 1;
+        }
+    }
     if(argc!=2)return 2;
     auto const shared=fs::u8path(argv[1]);
     auto const directory=fs::temp_directory_path()/
@@ -66,6 +101,25 @@ int main(int argc,char** argv) {
         }
         northstarcpp::AssetStore assets;
         assets.mount_project_assets(directory,shared);
+        if(std::getenv("NORTHSTARCPP_SHARED_REDIRECT_ONLY")) {
+            for(auto const& ref:std::array<std::pair<char const*,char const*>,3>{{
+                {"materials/weapon_pistol.ymat","materials/weapon/pistol.ymat"},
+                {"materials/weapon_rifle_mini14.ymat","materials/weapon/rifle_mini14.ymat"},
+                {"materials/weapon_shell.ymat","materials/weapon/shell.ymat"}
+            }}) {
+                auto const old=assets.read(ref.first);
+                auto const current=assets.read(ref.second);
+                require(old==current && !old.empty(),"Legacy material redirect mismatched");
+                require(assets.size(ref.first)==current.size(),
+                        "Legacy material size mismatch");
+                if(assets.native_range_reads())
+                    require(assets.read_range(ref.first,0,4)==
+                            assets.read_range(ref.second,0,4),
+                            "Legacy material native range-read mismatch");
+            }
+            std::cout<<"Built-in weapon material legacy VFS redirects: PASS\n";
+            return 0;
+        }
         auto loaded=northstarcpp::load_material_definition(
             assets,"Materials/test.ymat");
         // BMP/JPEG/PNG decoding remains available as a separate image
@@ -79,6 +133,185 @@ int main(int argc,char** argv) {
         require(loaded.base_color[0]>.18f && loaded.base_color[0]<.24f,
                 "Native XML YMAT color conversion incorrect");
         std::cout<<"XML YMAT + WIC raster VFS: PASS\n";
+        // Full native YMAT ordered stack -> runtime PBR maps ->
+        // inherited Material Instance layer overrides/masks.
+        // No guessed filename mappings or renderer-specific material parser.
+        const std::string layered_xml=R"(<?xml version="1.0" encoding="utf-8"?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="stack" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0"/>
+    <Layers>
+      <Layer id="base" base_color="1,0,0,1" roughness="0.2" metallic="0.1"/>
+      <Layer id="coat" base_color="0,0,1,1" opacity="0.5"
+             roughness="0.8" metallic="0.9" blend="mix" mask_channel="r"/>
+    </Layers>
+  </Material>
+</YmatMaterialLibrary>)";
+        auto const layered_bytes=northstarcpp::shared_assets::encode_xml_ymat(
+            layered_xml,1);
+        {
+            std::ofstream output(directory/"assets"/"Materials"/"layers.ymat",
+                                std::ios::binary);
+            output.write(reinterpret_cast<char const*>(layered_bytes.data()),
+                         static_cast<std::streamsize>(layered_bytes.size()));
+        }
+        auto const layered_list=northstarcpp::shared_assets::load_materials_from_bytes(
+            layered_bytes,"Materials/layers.ymat");
+        require(layered_list.size()==1 && layered_list[0].layers.size()==2 &&
+                layered_list[0].layers[1].id=="coat" &&
+                layered_list[0].layers[1].mask_channel=="r",
+                "XML YMAT multilayer stack did not survive native decoding");
+        auto const layered=northstarcpp::load_material_definition(
+            assets,"Materials/layers.ymat@stack");
+        require(layered.layers.size()==2 && layered.textures[0].width==1 &&
+                layered.textures[2].rgba8.size()==4 &&
+                layered.textures[3].rgba8.size()==4,
+                "Native multilayer PBR compilation failed");
+        require(layered.gpu_layers.params.size()==2 &&
+                layered.gpu_layers.textures[0].slices==2 &&
+                layered.gpu_layers.textures[5].slices==2 &&
+                layered.gpu_layers.params[1].factors[2]==0.5f,
+                "Native GPU multilayer stack was flattened or lost");
+        require(layered.textures[0].rgba8[0]>170 &&
+                layered.textures[0].rgba8[2]>170 &&
+                layered.textures[2].rgba8[0]>115 &&
+                layered.textures[3].rgba8[0]>115,
+                "Linear-light masked multilayer blend was not evaluated");
+        {
+            const std::string instance=R"({
+              "schema":1,"parent":"Materials/layers.ymat@stack",
+              "overrides":{"layers":[{"id":"coat","opacity":1,
+                "mask_texture":"Textures/palette.bmp","mask_channel":"r"}]}
+            })";
+            std::ofstream out(directory/"assets"/"Materials"/
+                              "masked.material-instance.json",std::ios::binary);
+            out<<instance;
+        }
+        auto const masked=northstarcpp::load_material_definition(
+            assets,"Materials/masked.material-instance.json");
+        require(masked.layers.size()==2 &&
+                masked.textures[0].width==2 &&
+                masked.textures[0].height==2,
+                "Material Instance failed to inherit and recompile masked layers");
+        unsigned min_blue=255,max_blue=0;
+        for(std::size_t i=2;i<masked.textures[0].rgba8.size();i+=4) {
+            min_blue=std::min(min_blue,unsigned(masked.textures[0].rgba8[i]));
+            max_blue=std::max(max_blue,unsigned(masked.textures[0].rgba8[i]));
+        }
+        require(min_blue<100 && max_blue>170,
+                "Layer mask channel was ignored during instance rendering");
+        {
+            const std::string instance=R"({
+              "schema":1,"parent":"Materials/layers.ymat@stack",
+              "overrides":{"layers":[{"id":"coat","remove":true}]}
+            })";
+            std::ofstream out(directory/"assets"/"Materials"/
+                              "removed.material-instance.json",std::ios::binary);
+            out<<instance;
+        }
+        // End-to-end RED4-exported masklist -> WIC image -> YMAT/MI -> PBR.
+        auto black_bmp=bmp;
+        std::fill(black_bmp.begin()+54,black_bmp.end(),0);
+        {
+            std::ofstream out(directory/"assets"/"Textures"/"black.bmp",
+                              std::ios::binary);
+            out.write(reinterpret_cast<char const*>(black_bmp.data()),
+                      static_cast<std::streamsize>(black_bmp.size()));
+        }
+        {
+            std::ofstream out(directory/"assets"/"Textures"/"surfaces.masklist");
+            out<<"palette.bmp\nblack.bmp\n";
+        }
+        auto instance_with_mask=[&](char const* file,int index) {
+            std::ofstream out(directory/"assets"/"Materials"/file);
+            out<<R"({"schema":1,"parent":"Materials/layers.ymat@stack",)";
+            out<<R"("overrides":{"layers":[{"id":"coat","opacity":1,)";
+            out<<R"("mask_channel":"r","mask_texture":"Textures/surfaces.masklist@)";
+            out<<index<<R"("}]}})";
+        };
+        instance_with_mask("masklist_0.material-instance.json",0);
+        instance_with_mask("masklist_1.material-instance.json",1);
+        northstarcpp::MaterialLoadSession session(assets);
+        auto const mask0=session.load("Materials/masklist_0.material-instance.json");
+        auto const mask1=session.load("Materials/masklist_1.material-instance.json");
+        require(mask0.textures[0].width==2 && mask1.textures[0].width==2 &&
+                mask0.textures[0].rgba8!=mask1.textures[0].rgba8,
+                "RED4 .masklist@N did not select distinct PBR masks");
+        for(std::size_t i=0;i<mask1.textures[0].rgba8.size();i+=4)
+            require(mask1.textures[0].rgba8[i]>245 &&
+                    mask1.textures[0].rgba8[i+2]<10,
+                    "Black MLMask must expose base layer without overlay");
+
+        std::string masked_xml=layered_xml;
+        auto const where=masked_xml.find("mask_channel=\"r\"");
+        require(where!=std::string::npos,"Layered YMAT test anchor missing");
+        masked_xml.replace(where,std::string("mask_channel=\"r\"").size(),
+            "mask_channel=\"g\" mask=\"Textures/surfaces.masklist@0\"");
+        auto native_masked=northstarcpp::shared_assets::encode_xml_ymat(
+            masked_xml,1);
+        {
+            std::ofstream out(directory/"assets"/"Materials"/"masklist.ymat",
+                              std::ios::binary);
+            out.write(reinterpret_cast<char const*>(native_masked.data()),
+                      static_cast<std::streamsize>(native_masked.size()));
+        }
+        auto const native_selected=session.load("Materials/masklist.ymat@stack");
+        require(native_selected.textures[0].width==2 &&
+                native_selected.layers[1].mask_channel=="g",
+                "Native YMAT RED4 masklist/channel import failed");
+        // Inventory must detect multilayer mask dependencies and continue
+        // after an unrelated malformed model, reporting every useful issue.
+        std::string missing_xml=layered_xml;
+        auto const missing_anchor=missing_xml.find("mask_channel=\"r\"");
+        require(missing_anchor!=std::string::npos,"Missing layer fixture anchor");
+        missing_xml.replace(missing_anchor,std::string("mask_channel=\"r\"").size(),
+            "mask_channel=\"r\" mask=\"Textures/absent.ytd@mask\"");
+        auto const missing_bytes=northstarcpp::shared_assets::encode_xml_ymat(
+            missing_xml,1);
+        {
+            std::ofstream out(directory/"assets"/"Materials"/"missing_mask.ymat",
+                              std::ios::binary);
+            out.write(reinterpret_cast<char const*>(missing_bytes.data()),
+                      static_cast<std::streamsize>(missing_bytes.size()));
+        }
+        fs::create_directories(directory/"assets"/"Models");
+        {
+            std::ofstream out(directory/"assets"/"Models"/"invalid.ydr",
+                              std::ios::binary);
+            out<<"not a NEF8 native drawable";
+        }
+        auto const inventory=northstarcpp::shared_assets::inspect_directory(
+            directory/"assets");
+        require(std::any_of(inventory.missing_references.begin(),
+                inventory.missing_references.end(),
+                [](std::string const& ref) {
+                    return ref.find("Materials/missing_mask.ymat@stack")!=
+                              std::string::npos &&
+                           ref.find("layer=coat mask")!=std::string::npos &&
+                           ref.find("Textures/absent.ytd@mask")!=
+                              std::string::npos;
+                }),"Missing multilayer mask reference was not diagnosed");
+        require(std::any_of(inventory.invalid_assets.begin(),
+                inventory.invalid_assets.end(),
+                [](std::string const& issue) {
+                    return issue.find("Models/invalid.ydr")!=std::string::npos;
+                }),"Malformed model prevented complete asset inventory");
+        std::cout<<"Multilayer inventory and invalid asset aggregation: PASS\n";
+        // Isolated CTest gate does not require the optional full character packs.
+        if(std::getenv("NORTHSTARCPP_MATERIAL_INVENTORY_ONLY"))return 0;
+        bool rejected_mask_index=false;
+        instance_with_mask("masklist_bad.material-instance.json",5);
+        try {
+            (void)session.load("Materials/masklist_bad.material-instance.json");
+        }catch(std::out_of_range const&) {rejected_mask_index=true;}
+        require(rejected_mask_index,"Out-of-range MLMask index was accepted");
+        std::cout<<"RED4 .masklist indexed masks / YMAT / MI / WIC: PASS\n";
+        auto const removed=northstarcpp::load_material_definition(
+            assets,"Materials/removed.material-instance.json");
+        require(removed.layers.size()==1 && removed.textures[0].rgba8[0]>245 &&
+                removed.textures[0].rgba8[2]<10,
+                "Layer removal did not restore underlying authored material");
+        std::cout<<"Native YMAT layers / mask channel / PBR maps / inherited instances: PASS\n";
         // Native engine material reads original YMAT via sharedAssets; do
         // not rewrite the source to a JSON proxy.
         auto original=northstarcpp::load_material_definition(
@@ -94,21 +327,21 @@ int main(int argc,char** argv) {
                 !abby.front().textures.empty(),
                 "Character XML YMAT failed native material parsing");
         auto const pistol=northstarcpp::shared_assets::load_materials(
-            assets,"materials/weapon_pistol.ymat");
+            assets,"materials/weapon/pistol.ymat");
         require(pistol.size()==4 && pistol.front().name=="m00" &&
                 pistol.front().textures.front().slot=="base_color",
                 "Weapon XML YMAT failed native material parsing");
         auto const pistol_entry=assets.load_material(
-            "materials/weapon_pistol.ymat@m01");
+            "materials/weapon/pistol.ymat@m01");
         require(pistol_entry.name=="m01" && pistol_entry.shader=="pbr.default",
                 "Weapon XML YMAT @entry selection failed");
         auto const entries=northstarcpp::shared_assets::list_dictionary_entries(
             assets,"characters/abby/materials/abby.ymat");
         require(entries.size()==abby.size() && entries.front().name=="m00",
                 "Character JSON YMAT cannot be enumerated by Content Browser");
-        auto source=assets.read("materials/weapon_pistol.ymat");
+        auto source=assets.read("materials/weapon/pistol.ymat");
         auto const imported=northstarcpp::shared_assets::load_materials_from_bytes(
-            source,"materials/weapon_pistol.ymat");
+            source,"materials/weapon/pistol.ymat");
         require(imported.size()==4 && imported[1].name=="m01",
                 "Source-bytes weapon YMAT preview cannot decode kind 30");
         require(pistol[1].parameters.size()>=2 &&
@@ -128,7 +361,7 @@ int main(int argc,char** argv) {
             assets,"models/weapon/pistol/pistol_shell.ydd");
         require(casings.size()==1 && !casings.front().meshes.empty(),
                 "Physical shell YDD has no render sections");
-        constexpr char brass_ref[]="materials/weapon_shell.ymat@brass";
+        constexpr char brass_ref[]="materials/weapon/shell.ymat@brass";
         for(auto const& mesh:casings.front().meshes) {
             require(mesh.material==brass_ref,
                     "Pistol/rifle shell embedded material reference is not canonical YMAT");
@@ -273,6 +506,44 @@ int main(int argc,char** argv) {
                      <<source.front().meshes.size()<<" meshes, "
                      <<textured<<" textured, "<<masked<<" masked, "
                      <<triangles<<" triangles: PASS"<<static_cast<char>(10);
+        }
+        // Private source-asset acceptance test: never commit extracted
+        // Cyberpunk resources. The env guard keeps clean CI independent of
+        // game ownership and still exercises actual 2-20 layer RED4 imports.
+        if(auto const* path=std::getenv("NORTHSTARCPP_CP77_PRIVATE_ASSET_ROOT");
+           path&&*path) {
+            northstarcpp::AssetStore source_store;
+            source_store.mount_project_assets(fs::u8path(path),shared);
+            auto const entries=northstarcpp::shared_assets::load_materials(
+                source_store,"materials/cp77_official.ymat");
+            auto found=std::find_if(entries.begin(),entries.end(),
+                [](auto const& m) {
+                    return m.layers.size()>=2u && m.layers.size()<=4u;
+                });
+            require(found!=entries.end(),
+                "Original multilayer source project has no native YMAT stack");
+            auto const count=found->layers.size();
+            const auto started=std::chrono::steady_clock::now();
+            northstarcpp::MaterialLoadSession session(source_store);
+            auto native=session.load("materials/cp77_official.ymat@"+found->name);
+            auto const elapsed_ms=std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-started).count();
+            require(native.layers.size()==count &&
+                    native.textures[0].width>0 &&
+                    native.textures[0].height>0 &&
+                    native.textures[1].width>0 &&
+                    native.textures[0].rgba8.size()==
+                      std::size_t(native.textures[0].width)*
+                        native.textures[0].height*4u,
+                "Original RED4 source YMAT -> mask + layers -> composite failed");
+            require(!native.layers.front().mask_reference.empty(),
+                "Source layer mask provenance was lost");
+            require(native.layers.front().textures[0].rgba8.empty(),
+                "Source layer temporary pixels were retained after composition");
+            std::cout<<"Original Cyberpunk source "+count
+                <<"-layer masked material load: PASS, "
+                <<native.textures[0].width<<"x"<<native.textures[0].height
+                <<", "<<elapsed_ms<<" ms"<<static_cast<char>(10);
         }
         bool rejected=false;
         try {

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="scout_01_body" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures />
+    <Params>
+      <Param name="base_color" type="color" value="0.13,0.38,0.68,1" />
+      <Param name="normal_scale" type="float" value="1" />
+      <Param name="roughness" type="float" value="0.31" />
+      <Param name="metallic" type="float" value="0.55" />
+    </Params>
+    <Extensions>
+      <Property name="shading_model">pbr</Property>
+      <Property name="surface_domain">surface</Property>
+    </Extensions>
+  </Material>
+  <Material name="scout_01_wheel" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures />
+    <Params>
+      <Param name="base_color" type="color" value="0.075,0.082,0.095,1" />
+      <Param name="normal_scale" type="float" value="1" />
+      <Param name="roughness" type="float" value="0.86" />
+      <Param name="metallic" type="float" value="0.0" />
+    </Params>
+    <Extensions>
+      <Property name="shading_model">pbr</Property>
+      <Property name="surface_domain">surface</Property>
+    </Extensions>
+  </Material>
+</YmatMaterialLibrary>

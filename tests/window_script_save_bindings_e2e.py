@@ -67,7 +67,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="northstar-script-save-") as folder:
         tmp=Path(folder)
         project=tmp/"project"
-        shutil.copytree(ROOT/"Projects/NorthStarFirstPersonPlatform",project)
+        shutil.copytree(ROOT.parent/"Projects/NorthStarFirstPersonPlatform",project)
         script=project/"assets/scripts/main.js"
         assert script.is_file(),script
         script.write_text(SCRIPT,encoding="utf-8")

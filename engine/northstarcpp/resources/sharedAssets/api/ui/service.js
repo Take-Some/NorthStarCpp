@@ -1,8 +1,14 @@
     class UI {
+        /** Public viewport query for gameplay/UI consumers. */
+        static viewportSize() {
+            const getSize = engine.ui?.viewport?.viewportSize;
+            return typeof getSize === "function" ? getSize() : null;
+        }
         static #layers = new Map();
         static #RootType = null;
         static #surfaces = new Map();
         static #assetRoots = new Map();
+        static #htmlRoots = new Map();
         static #assetWatchEnabled = false;
         static #assetWatchElapsed = 0;
         static #animationClock = 0;
@@ -32,6 +38,84 @@
                 throw new Error("scripts/ui/UI.js is not registered");
             return new UI.#RootType(options.layer ?? "surface",
                 {...options,entityId:String(entityId),target:"world"});
+        }
+
+        /**
+         * Create an ordinary UIRoot backed by HTML/CSS source assets from VFS.
+         * There is no parallel UI implementation: the root still flows through
+         * engine.ui.documents.apply, the provider owns DOM and IPC.
+         * Only CEF can present HTML; native provider remains a fallback for
+         * conventional .nui assets. Call .mount() after registering handlers.
+         *
+         * const page=UI.loadHtmlAsset("ui/cef_provider_demo.html",{
+         *   layer:"menu",css:"ui/cef_provider_demo.css",captureInput:true
+         * }).onClick("htmlPanel",event=>{}).mount();
+         */
+        /**
+         * GPU UI material binding shared by HTML and V8; no parallel UI tree.
+         * Native CEF reports normalized real DOM rectangles to the bound
+         * htmlPanel through the existing engine.ui change event ABI.
+         * Updating uniforms writes one bounded JSON document property; the
+         * Vulkan compositor changes its UBO, never its PSO/CEF DOM.
+         *
+         * const fx=UI.bindShaderMaterials(page,"htmlPanel",[
+         *   {id:"panel",effect:"glow",strength:.65,tint:"#58d9ff"},
+         *   {id:"primary",effect:"phosphor",strength:1,tint:"#8bffc9"}
+         * ]);
+         * fx.set("panel",{strength:.9});
+         */
+        static bindShaderMaterials(root,panelId,definitions) {
+            return UIShaderMaterials.bind(root,panelId,definitions);
+        }
+
+
+        static loadHtmlAsset(path,options={}) {
+            const safe=value=>typeof value==="string" &&
+                /^ui\/[A-Za-z0-9_.\/-]+$/.test(value) &&
+                !value.split("/").some(piece=>piece==="."||piece===".."||!piece);
+            if(!safe(path)||!/\.html?$/.test(path))
+                throw new TypeError("CEF HTML assets must use a trusted ui/*.html VFS path");
+            const cssPath=options.css===false?null:
+                (options.css??path.replace(/\.html?$/,".css"));
+            if(cssPath!==null && (!safe(cssPath)||!cssPath.endsWith(".css")))
+                throw new TypeError("CEF CSS assets must use a trusted ui/*.css VFS path");
+            if(options.shaderSpirv!==undefined &&
+               (typeof options.shaderSpirv!=="string" ||
+                !/^ui\/[A-Za-z0-9_.\/-]+\.spv$/.test(options.shaderSpirv) ||
+                !safe(options.shaderSpirv)))
+                throw new TypeError("CEF Vulkan UI shader must use a trusted ui/*.spv VFS path");
+            if(options.entityId!==undefined)
+                throw new TypeError("CEF HTML world-space surfaces require the GPU residency integration");
+            const read=engine.ui?.documents?.readTextAsset;
+            if(typeof read!=="function")
+                throw new Error("engine.ui.documents.readTextAsset unavailable");
+            const markup=read(path);
+            const css=cssPath===null?"":read(cssPath);
+            if(typeof markup!=="string"||!markup.length||markup.length>65536 ||
+               typeof css!=="string"||css.length>131072)
+                throw new TypeError("Invalid bounded CEF HTML/CSS source");
+            const viewport=UI.viewportSize()??{};
+            const width=options.width??(Number.isFinite(viewport.width)&&viewport.width>=32?viewport.width:1280);
+            const height=options.height??(Number.isFinite(viewport.height)&&viewport.height>=32?viewport.height:720);
+            if(!Number.isFinite(width)||!Number.isFinite(height)||
+               width<32||height<32||width>8192||height>8192)
+                throw new RangeError("CEF HTML viewport dimensions out of bounds");
+            if(options.captureInput!==undefined && typeof options.captureInput!=="boolean")
+                throw new TypeError("CEF captureInput must be a boolean");
+            const root=UI.createRoot(options.layer??"html");
+            root.panel("htmlPanel",{
+                x:0,y:0,width,height,
+                css:options.responsive===false?"":"width:100%;height:100%;",
+                html:markup,stylesheet:css,
+                capture_input:options.captureInput===true,
+                ...(options.shaderSpirv?{ui_shader_spirv:options.shaderSpirv}:{})
+            });
+            UI.#htmlRoots.set(root,{path,cssPath,markup,css,
+                resizeWidth:options.width===undefined && options.responsive!==false,
+                resizeHeight:options.height===undefined && options.responsive!==false,
+                width,height,rejected:null});
+            UI.#startAssetWatch();
+            return root;
         }
 
         /**
@@ -115,8 +199,7 @@
                !Array.isArray(animations)||animations.length>128 ||
                !Array.isArray(breakpoints)||breakpoints.length>64)
                 throw new TypeError("Invalid XML component/action/animation/breakpoint metadata");
-            const viewport=typeof engine.ui.viewport.viewportSize==="function"?
-                engine.ui.viewport.viewportSize():{};
+            const viewport=UI.viewportSize()??{};
             const viewportWidth=options.viewportWidth??viewport?.width??1920;
             const active=breakpoints.filter(rule=>
                 viewportWidth>=rule.minWidth && viewportWidth<=rule.maxWidth);
@@ -207,7 +290,8 @@
         }
 
         static #startAssetWatch() {
-            if(UI.#assetWatchEnabled || typeof engine.on!=="function")return;
+            if(UI.#assetWatchEnabled || typeof Events==="undefined" ||
+               !Events.available())return;
             UI.#assetWatchEnabled=true;
             Events.on("ui.update",dt=>{
                 UI.advanceAnimations(dt);
@@ -216,11 +300,16 @@
                 UI.#assetWatchElapsed=0;
                 const hot=typeof engine.ui.documents.hotReloadEnabled==="function" &&
                     engine.ui.documents.hotReloadEnabled()===true;
-                if(hot)UI.reloadChangedAssets();
+                if(hot) {
+                    UI.reloadChangedAssets();
+                    UI.reloadChangedHtmlAssets();
+                }
                 // Responsive rules must be reapplied after viewport resize,
                 // independent of whether hot reload is enabled.
-                if(typeof engine.ui.viewport.viewportSize==="function") {
-                    const width=engine.ui.viewport.viewportSize()?.width;
+                const viewport=UI.viewportSize();
+                if(viewport) {
+                    UI.resizeHtmlAssets(viewport);
+                    const width=viewport.width;
                     if(Number.isFinite(width))for(const [root,meta] of UI.#assetRoots)
                         if(root.mounted && meta.width!==width) {
                             UI.loadAsset(meta.path,{
@@ -231,7 +320,61 @@
         }
         /** Released by UIRoot.dispose(), including packaged Player instances. */
         static releaseAssetRoot(root) {
+            UI.#htmlRoots.delete(root);
             return UI.#assetRoots.delete(root);
+        }
+        /** Auto-sized HTML roots track the Player viewport, not Qt chrome. */
+        static resizeHtmlAssets(viewport) {
+            if(!viewport || !Number.isFinite(viewport.width) ||
+               !Number.isFinite(viewport.height))return 0;
+            const width=viewport.width,height=viewport.height;
+            if(width<32||height<32||width>8192||height>8192)return 0;
+            let updated=0;
+            for(const [root,meta] of UI.#htmlRoots) {
+                if(!root.mounted)continue;
+                const nextWidth=meta.resizeWidth?width:meta.width;
+                const nextHeight=meta.resizeHeight?height:meta.height;
+                if(nextWidth===meta.width && nextHeight===meta.height)continue;
+                root.set("htmlPanel",{width:nextWidth,height:nextHeight});
+                meta.width=nextWidth;meta.height=nextHeight;
+                updated++;
+            }
+            return updated;
+        }
+        /** Reload from trusted VFS; existing UIRoot and callbacks survive. */
+        static reloadChangedHtmlAssets() {
+            const read=engine.ui?.documents?.readTextAsset;
+            if(typeof read!=="function")return 0;
+            let updated=0;
+            for(const [root,meta] of UI.#htmlRoots) {
+                if(!root.mounted)continue;
+                let markup,css;
+                try {
+                    markup=read(meta.path);
+                    css=meta.cssPath===null?"":read(meta.cssPath);
+                }catch(_){continue;}
+                if(markup===meta.markup && css===meta.css)continue;
+                if(meta.rejected?.markup===markup && meta.rejected?.css===css)
+                    continue;
+                if(typeof markup!=="string"||!markup.length||markup.length>65536||
+                   typeof css!=="string"||css.length>131072) {
+                    meta.rejected={markup,css};
+                    try{Logger.warn("CEF HTML reload rejected: invalid source");}catch(_){}
+                    continue;
+                }
+                try {
+                    const changes={};
+                    if(markup!==meta.markup)changes.html=markup;
+                    if(css!==meta.css)changes.stylesheet=css;
+                    root.set("htmlPanel",changes);
+                    meta.markup=markup;meta.css=css;meta.rejected=null;
+                    updated++;
+                }catch(error){
+                    meta.rejected={markup,css};
+                    try{Logger.warn("CEF HTML reload rejected: "+String(error));}catch(_){}
+                }
+            }
+            return updated;
         }
         static playAssetAnimation(root,name) {
             const meta=UI.#assetRoots.get(root);

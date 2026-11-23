@@ -71,7 +71,7 @@ def verify(executable: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="northstar-script-lifetime-") as tmp:
         base=Path(tmp)
         project=base/"project"
-        shutil.copytree(ROOT/"Projects/NorthStarFirstPersonPlatform",project)
+        shutil.copytree(ROOT.parent/"Projects/NorthStarFirstPersonPlatform",project)
         second=project/"second.nscn"
         shutil.copy2(project/"main.nscn",second)
         script=project/"assets/scripts/main.js"

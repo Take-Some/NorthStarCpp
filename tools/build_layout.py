@@ -3,6 +3,8 @@
 One CMake binary tree (out/build) serves Debug, Release and RelWithDebInfo.
 Reconfigure the build type before building; do not build types concurrently.
 """
+from contextlib import contextmanager
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,3 +45,28 @@ def configured_build_type(path=BUILD_DIR):
         if line.startswith("CMAKE_BUILD_TYPE:STRING="):
             return line.partition("=")[2]
     return None
+
+
+@contextmanager
+def build_tree_lock(path, *, dry_run=False):
+    """Serialize the configure, Ninja and packaging operations for one tree."""
+    if dry_run:
+        yield
+        return
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    # Keep the lock outside the tree so clean --purge cannot unlink it.
+    # Ownership belongs to the open file handle and ends on process exit.
+    with lock.open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise OSError(f"NorthStar build tree is busy: {path}") from exc
+        yield

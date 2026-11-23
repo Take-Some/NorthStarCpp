@@ -4,6 +4,11 @@
     if(!state->world_ui.empty()) {
         if(!state->material_api_v2)
             throw std::runtime_error("World UI requires render materials ABI v2");
+        // Count pre-existing scene batches before appending World UI geometry.
+        // The previous accumulator declaration was lost during refactoring.
+        std::size_t material_vertex_total=0;
+        for(auto const& submitted:gpu_materials)
+            material_vertex_total+=submitted.vertex_count;
         for(auto& [id,layer]:state->world_ui) {
             auto found=std::find_if(scene.objects.begin(),scene.objects.end(),
                 [&](auto const& obj){return std::to_string(obj.node.id)==id;});

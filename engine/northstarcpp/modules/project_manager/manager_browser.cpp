@@ -387,7 +387,6 @@ private:
         add(L"BUTTON",L"Open Folder",BS_OWNERDRAW,id_folder);
         add(L"BUTTON",L"Remove from Library",BS_OWNERDRAW,id_forget);
         auto combo=add(WC_COMBOBOXW,L"",CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP,id_physics);
-        SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Bullet"));
         SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Jolt"));
         SendMessageW(combo,CB_SETCURSEL,0,0);
 
@@ -814,8 +813,7 @@ private:
     {
         auto const* p=selected();
         if (!p) return;
-        int idx=static_cast<int>(SendMessageW(GetDlgItem(hwnd_,id_physics),CB_GETCURSEL,0,0));
-        start_project(*p,editor,idx==1?L"jolt":L"bullet");
+        start_project(*p,editor,L"jolt");
         auto const path=p->directory;
         catalog.opened(path);
         selected_path_=path;

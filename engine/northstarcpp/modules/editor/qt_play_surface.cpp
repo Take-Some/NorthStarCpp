@@ -54,8 +54,15 @@ QtPlaySurface::QtPlaySurface(QWidget* parent):QWidget(parent) {
 QtPlaySurface::~QtPlaySurface() {
     sync_timer_.stop();
 }
+void QtPlaySurface::setGpuBadgeComposited(bool enabled) {
+    gpu_badge_composited_=enabled;
+    synchronizePlayerWindow();
+}
 void QtPlaySurface::setPlayerProcessId(quint64 id) {
     expected_pid_=id;
+    // The badge belongs to the PIE session, not to the transient GPU HWND.
+    if(playing_from_editor_)playing_from_editor_->setVisible(
+        id!=0 && (!gpu_badge_composited_ || !player_window_));
     if(id)sync_timer_.start();
     else sync_timer_.stop();
     synchronizePlayerWindow();
@@ -82,25 +89,13 @@ void QtPlaySurface::synchronizePlayerWindow() {
     if(handle!=player_window_) {
         player_window_=handle;
         if(placeholder_)placeholder_->setVisible(!child);
-        if(playing_from_editor_)playing_from_editor_->setVisible(bool(child));
+        // The native child may be recreated at any time. Do not hide the PIE
+        // badge when an HWND temporarily disappears during a GPU reset.
         emit playerAttachedChanged(bool(child));
     }
+    if(expected_pid_ && playing_from_editor_)playing_from_editor_->setVisible(
+        !gpu_badge_composited_ || !child);
     if(child) {
-        if(playing_from_editor_) {
-            auto const badge=reinterpret_cast<HWND>(playing_from_editor_->winId());
-            if(IsWindow(badge)) {
-                auto const style=GetWindowLongPtrW(badge,GWL_EXSTYLE);
-                if((style & (WS_EX_TRANSPARENT|WS_EX_NOACTIVATE)) !=
-                   (WS_EX_TRANSPARENT|WS_EX_NOACTIVATE))
-                    SetWindowLongPtrW(badge,GWL_EXSTYLE,
-                        style|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE);
-                if(GetWindow(badge,GW_HWNDPREV)) {
-                    playing_from_editor_->raise();
-                    SetWindowPos(badge,HWND_TOP,0,0,0,0,
-                        SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
-                }
-            }
-        }
         // WM_SIZE may recreate a GPU swapchain: only resize on a real
         // geometry change, not on every 40 ms discovery polling tick.
         RECT bounds{};
@@ -113,6 +108,27 @@ void QtPlaySurface::synchronizePlayerWindow() {
                 MoveWindow(child,0,0,width(),height(),TRUE);
         }
     }
+#endif
+    keepPlayingBadgeAbovePlayer();
+}
+void QtPlaySurface::keepPlayingBadgeAbovePlayer() {
+#ifdef _WIN32
+    if(!expected_pid_ || !isVisible() || !playing_from_editor_ ||
+       (gpu_badge_composited_ && player_window_))return;
+    if(!playing_from_editor_->isVisible())playing_from_editor_->show();
+    auto const badge=reinterpret_cast<HWND>(playing_from_editor_->winId());
+    auto const surface=reinterpret_cast<HWND>(winId());
+    if(!IsWindow(badge) || !IsWindow(surface) || GetParent(badge)!=surface)
+        return;
+    auto const style=GetWindowLongPtrW(badge,GWL_EXSTYLE);
+    if((style & (WS_EX_TRANSPARENT|WS_EX_NOACTIVATE)) !=
+       (WS_EX_TRANSPARENT|WS_EX_NOACTIVATE))
+        SetWindowLongPtrW(badge,GWL_EXSTYLE,
+            style|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE);
+    // The GPU child may be restacked when its swapchain is recreated.
+    // Keep the session indicator ahead of it, not globally topmost.
+    SetWindowPos(badge,HWND_TOP,0,0,0,0,
+        SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
 #endif
 }
 void QtPlaySurface::raiseAboveEditorChrome() {

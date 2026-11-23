@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AnimationLibrary version="1" character="abby">
+  <Include src="animations/common/animations.xml"/>
+  <Include src="animations/weapon/pistol/animations.xml"/>
+  <Animation name="idle" source="mm-explore.ycd" clip="abby-mm-explore-idle"/>
+  <Animation name="walk" source="mm-explore.ycd" clip="abby-mm-explore-walk-loop-fw"/>
+  <Animation name="run" source="mm-explore.ycd" clip="abby-mm-explore-run-loop-fw"/>
+  <Animation name="sprint" source="mm-explore.ycd" clip="abby-mm-explore-sprint-loop-fw"/>
+  <Animation name="jump" source="traversal.ycd" clip="abby-ground-jump-run"/>
+  <Animation name="fall" source="fall-medium.ycd" clip="abby-fall-medium"/>
+  <Animation name="walk_backward" source="mm-explore.ycd" clip="abby-mm-explore-walk-loop-bkwd-180"/>
+  <Animation name="run_backward" source="mm-explore.ycd" clip="abby-mm-explore-run-loop-bkwd-180"/>
+  <Animation name="walk_diagonal_left" source="mm-explore.ycd" clip="abby-mm-explore-walk-loop-fw-45r"/>
+  <Animation name="walk_diagonal_right" source="mm-explore.ycd" clip="abby-mm-explore-walk-loop-fw-45l"/>
+  <Animation name="run_diagonal_left" source="mm-explore.ycd" clip="abby-mm-explore-run-loop-fw-45r"/>
+  <Animation name="run_diagonal_right" source="mm-explore.ycd" clip="abby-mm-explore-run-loop-fw-45l"/>
+  <Animation name="walk_strafe_left" source="mm-explore.ycd" clip="abby-mm-explore-walk-loop-fw-90r"/>
+  <Animation name="walk_strafe_right" source="mm-explore.ycd" clip="abby-mm-explore-walk-loop-fw-90l"/>
+  <Animation name="run_strafe_left" source="mm-explore.ycd" clip="abby-mm-explore-run-loop-fw-90r"/>
+  <Animation name="run_strafe_right" source="mm-explore.ycd" clip="abby-mm-explore-run-loop-fw-90l"/>
+  <Animation name="land_soft" source="mm-explore.ycd" clip="abby-mm-soft-landing^explore-idle"/>
+  <Animation name="land_medium" source="mm-explore.ycd" clip="abby-mm-med-landing^explore-idle"/>
+  <Animation name="land_hard" source="mm-explore.ycd" clip="abby-mm-hard-landing^explore-idle"/>
+  <Animation name="crouch_idle" source="mm-explore.ycd" clip="abby-mm-explore-crouch-idle^explore-idle"/>
+  <Animation name="turn_left_45" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-45l" turnDegrees="-45" turnBegin="0.213" turnEnd="2.32" turnFinish="2.64"/>
+  <Animation name="turn_right_45" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-45r" turnDegrees="45" turnBegin="0.213" turnEnd="2.32" turnFinish="2.64"/>
+  <Animation name="turn_left_90" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-90l" turnDegrees="-90" turnBegin="0.213" turnEnd="2.32" turnFinish="2.64"/>
+  <Animation name="turn_right_90" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-90r" turnDegrees="90" turnBegin="0.2" turnEnd="2.175" turnFinish="2.475"/>
+  <Animation name="turn_left_135" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-135l" turnDegrees="-135" turnBegin="0.253" turnEnd="2.755" turnFinish="3.135"/>
+  <Animation name="turn_right_135" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-135r" turnDegrees="135" turnBegin="0.187" turnEnd="2.03" turnFinish="2.31"/>
+  <Animation name="turn_left_180" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-180l" turnDegrees="-180" turnBegin="0.213" turnEnd="2.32" turnFinish="2.64"/>
+  <Animation name="turn_right_180" source="mm-explore.ycd" clip="abby-mm-explore-idle-turn-180r" turnDegrees="180" turnBegin="0.213" turnEnd="2.32" turnFinish="2.64"/>
+  <Animation name="turn_move_left_90_walk" source="mm-explore.ycd" clip="abby-mm-explore-idle^turn-90l^walk-90l-r-foot" turnDegrees="-90" turnBegin="0.133" turnEnd="1.45" turnFinish="1.65"/>
+  <Animation name="turn_move_right_90_walk" source="mm-explore.ycd" clip="abby-mm-explore-idle^turn-90r^walk-90r-r-foot" turnDegrees="90" turnBegin="0.155" turnEnd="1.682" turnFinish="1.914"/>
+  <Animation name="turn_move_left_90_run" source="mm-explore.ycd" clip="abby-mm-explore-idle^turn-90l^run-strafe-fw-l-foot" turnDegrees="-90" turnBegin="0.115" turnEnd="1.247" turnFinish="1.419"/>
+  <Animation name="turn_move_right_90_run" source="mm-explore.ycd" clip="abby-mm-explore-idle^turn-90r^run-strafe-fw-r-foot" turnDegrees="90" turnBegin="0.144" turnEnd="1.566" turnFinish="1.782"/>
+  <Animation name="turn_move_left_180_run" source="mm-explore.ycd" clip="abby-mm-explore-idle^turn-180l^run-strafe-fw-l-foot" turnDegrees="-180" turnBegin="0.133" turnEnd="1.45" turnFinish="1.65"/>
+  <Animation name="turn_move_right_180_run" source="mm-explore.ycd" clip="abby-mm-explore-idle^turn-180r^run-strafe-fw-r-foot" turnDegrees="180" turnBegin="0.128" turnEnd="1.392" turnFinish="1.584"/>
+  <Animation name="obstacle_brace" source="obstacle_brace.ycd" clip="obstacle_brace"/>
+</AnimationLibrary>

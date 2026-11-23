@@ -53,12 +53,11 @@
            terrain_follow_entity=="CITYROOT Bastion")return;
         Vector3 position{0.f,0.f,0.f};
         std::string room;
-        for(auto const& object:scene.objects)
-            if(scene_pawn::is_local(scene,object)) {
-                position=object.position;
-                room=object.node.room;
-                break;
-            }
+        if (auto const index = scene_pawn::local_index(scene)) {
+            auto const& observer = scene.objects[*index];
+            position = observer.position;
+            room = observer.node.room;
+        }
         if(fps_camera) {
             position=fps_pose.position;
         } else if(editor && !preview && valid_selection()) {
@@ -81,7 +80,7 @@
                 scene_streaming.world()->clear_view_frustum();
                 static bool warned_camera_projection=false;
                 if(!warned_camera_projection) {
-                    std::fprintf(stderr,"[WARN] [scene.portal] camera frustum: %s\n",
+                    northstarcpp::diagnostics::console::logf("[WARN] [scene.portal] camera frustum: %s\n",
                                  error.what());
                     warned_camera_projection=true;
                 }
@@ -92,6 +91,9 @@
             scene_streaming.world()->clear_view_frustum();
         }
         scene_streaming.update(scene,position,room,seconds,preview.get());
+        if(graphics)
+            graphics->set_hlod_preload_budget(
+                scene_streaming.frame_budget().hlod_preload_starts);
     }
 
     void update_scene_world(float seconds)
@@ -122,6 +124,10 @@
             L"\nUpdate generation: " + std::to_wstring(data.generation) +
             L"\nAsync scene blocks pending: " +
                  std::to_wstring(stream_stats.pending_chunks) +
+            L"\nPending scene block bytes: " +
+                std::to_wstring(stream_stats.pending_chunk_bytes) +
+            L"\nFailed scene blocks: " +
+                std::to_wstring(stream_stats.failed_chunks) +
             L"\nDecoded scene blocks: " +
                  std::to_wstring(stream_stats.decoded_chunks) +
             L"\nAsset requests: " + std::to_wstring(stream_stats.requests) +
@@ -188,17 +194,19 @@
         Vector3 position{0.f, 0.f, 0.f};
         if (fps_camera) {
             position = fps_pose.position;
-        } else {
-            for (auto const& object : preview->scene().objects)
-                if (scene_pawn::is_local(preview->scene(),object)) {
-                    position = object.position;
-                    break;
-                }
+        } else if (preview) {
+            auto const& scene = preview->scene();
+            if (auto const index = scene_pawn::local_index(scene))
+                position = scene.objects[*index].position;
         }
         try {
-            asset_zones->update({position.x, position.y, position.z});
+            const std::array focus{position.x, position.y, position.z};
+            if (auto const ahead=scene_streaming.lookahead())
+                asset_zones->update(focus,{ahead->x,ahead->y,ahead->z});
+            else
+                asset_zones->update(focus);
         } catch(std::exception const& e) {
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[WARN] [engine.assets] Disabling invalid streaming zone: %s\n",
                 e.what());
             asset_zones.reset(); // Prevent a warning storm on later frames.

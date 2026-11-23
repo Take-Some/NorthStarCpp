@@ -27,6 +27,11 @@
     }
 
     class Prefab {
+        /** Native prefab VFS is exclusively owned by this adapter. */
+        static readDescriptor(path) {
+            
+            return NorthStar.modules.engine.Scene.readPrefab(path);
+        }
         static instantiate(path, options = {}) {
             if (typeof path !== "string" ||
                 !/^prefabs\/[A-Za-z0-9_./-]+\.nprefab$/.test(path) ||
@@ -37,17 +42,21 @@
             const {
                 position: anchor = {x: 0, y: 0, z: 0},
                 collision = undefined,
+                mass = undefined,
                 physics = "authored"
             } = options;
             if (Object.keys(options).some(name =>
-                    !["position", "collision", "physics"].includes(name)) ||
+                    !["position", "collision", "mass", "physics"].includes(name)) ||
                 ![anchor?.x, anchor?.y, anchor?.z].every(Number.isFinite) ||
                 (collision !== undefined && typeof collision !== "boolean") ||
+                (mass !== undefined &&
+                    (!Number.isFinite(mass) || mass < 0 || mass > 1000000)) ||
                 !["authored", "visual"].includes(physics) ||
-                (physics === "visual" && collision === true))
+                (physics === "visual" && (collision === true ||
+                    (mass !== undefined && mass !== 0))))
                 throw new TypeError("Prefab instance requires valid anchor and physics options");
 
-            const descriptor = engine.scene.prefabs.read(path);
+            const descriptor = Prefab.readDescriptor(path);
             if (!descriptor || !Array.isArray(descriptor.objects) ||
                 descriptor.objects.length === 0 || descriptor.objects.length > 128)
                 throw new Error("Invalid prefab template from VFS");
@@ -90,7 +99,31 @@
             // Generic animation components belong to the model prefab,
             // never to Player or a weapon system. Resolve every reference
             // before spawning anything so failed templates are atomic.
-            const animations = descriptor.animations ?? [];
+            const animations = Array.isArray(descriptor.animations) ?
+                [...descriptor.animations] : descriptor.animations ?? [];
+            // Resolve the character profile before spawning any entities.
+            // Old native animation.default entries are compatibility caches,
+            // never an independent source of the character's idle clip.
+            if (path.startsWith("prefabs/characters/") &&
+                typeof NorthStar.Assets?.characterPrefab === "function") {
+                const profile=NorthStar.Assets.characterPrefab(path);
+                const characterRoot=roots[0];
+                if(characterRoot.asset!==profile.resources.model)
+                    throw new Error("Character prefab model disagrees with character.xml");
+                if(profile.animationReady) {
+                    const idle=profile.states.idle??"idle";
+                    const animation=profile.resources.animations.find(
+                        item=>item.name===idle);
+                    if(!animation)
+                        throw new Error("Missing idle animation for character prefab");
+                    const initial=animation.source+"@"+animation.clip;
+                    const index=animations.findIndex(
+                        item=>item.entity===characterRoot.id);
+                    const entry={entity:characterRoot.id,clip:initial};
+                    if(index>=0)animations[index]=entry;
+                    else animations.push(entry);
+                }
+            }
             if (!Array.isArray(animations) || animations.length > ordered.length)
                 throw new Error("Invalid prefab animation component list");
             const animated = new Set();
@@ -123,9 +156,12 @@
                         size: definition.size,
                         // Visual native mesh units independent of collider.
                         scale: definition.scale ?? {x:1,y:1,z:1},
-                        // Socket-bound presentation is not a simulated rigid
-                        // body. The prefab definition retains its physical mass.
-                        mass: physics === "visual" ? 0 : definition.mass,
+                        // The same authored prefab works as equipped visual
+                        // and world pickup: per-instance physics overrides
+                        // affect only the root, never child body hierarchies.
+                        mass: physics === "visual" ? 0 :
+                            (definition.parent === "0" && mass !== undefined
+                                ? mass : definition.mass),
                         color: definition.color,
                         asset: definition.asset,
                         layer: definition.layer,

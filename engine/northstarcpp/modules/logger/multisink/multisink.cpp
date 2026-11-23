@@ -405,7 +405,12 @@ public:
         auto const stamp=utc_timestamp();
         auto const tid=GetCurrentThreadId();
         bool const important=rec.level>=NORTHSTAR_LOG_ERROR;
-        auto const text=text_record(stamp,rec.level,pid_,tid,channel,message);
+        // Structured-only sessions do not need the costly per-line text layout.
+        // Keep all file/console/debugger sinks on the original text path.
+        std::string text;
+        if (sinks_ & (NORTHSTAR_LOG_SINK_TEXT | NORTHSTAR_LOG_SINK_CONSOLE |
+                      NORTHSTAR_LOG_SINK_DEBUGGER))
+            text=text_record(stamp,rec.level,pid_,tid,channel,message);
         if(sinks_ & NORTHSTAR_LOG_SINK_TEXT)
             text_.append(text,rotate_bytes_,backups_,important);
         if(sinks_ & NORTHSTAR_LOG_SINK_STRUCTURED)

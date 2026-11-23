@@ -1,4 +1,5 @@
 #include <northstarcpp/physics.hpp>
+#include <northstarcpp/core/world_rebase.hpp>
 #include <northstarcpp/scene.hpp>
 #include "../engine/northstarcpp/modules/host/vehicle_rig_xml.hpp"
 #include <algorithm>
@@ -28,6 +29,43 @@ int main(int argc,char** argv) {
   physics.create_native_vehicle(index,rig.view(),3.14159265f);
   if(physics.native_vehicle_wheel_count(index)!=8)
    throw std::runtime_error("Vehicle has wrong wheel count");
+  // Native chassis, cached vehicle interpolation and contacts must share
+  // the same World Origin epoch. Restore to the original frame before drive QA.
+  for(int n=0;n<12;++n)physics.step(1.f/120.f);
+  northstarcpp::math::WorldOrigin origin({10000000000.,0.,-8000000000.});
+  northstarcpp::math::WorldRebaseCoordinator coordination(origin);
+  auto before=physics.native_vehicle_pose(index);
+  auto before_render=physics.native_vehicle_render_pose(index);
+  auto participant=physics.make_world_rebase_participant();
+  auto moved=coordination.commit_at_barrier(
+      {10000000064.,0.,-8000000032.},0,{participant});
+  if(moved.status!=northstarcpp::math::RebaseStatus::committed ||
+     origin.snapshot().revision!=1 ||
+     std::abs(physics.native_vehicle_pose(index).x-(before.x-64.f))>.03f ||
+     std::abs(physics.native_vehicle_pose(index).z-(before.z+32.f))>.03f ||
+     std::abs(physics.native_vehicle_render_pose(index).x-
+              (before_render.x-64.f))>.03f)
+    throw std::runtime_error("Native vehicle body/interpolation failed World Rebase");
+  auto rollback_participant=physics.make_world_rebase_participant();
+  northstarcpp::math::RebaseParticipant fail_after{
+      "Render",[](auto const&){return true;},
+      [](auto const&){return false;},
+      [](auto const&){}
+  };
+  auto failed=coordination.commit_at_barrier(
+      {10000000128.,0.,-8000000032.},1,
+      {rollback_participant,fail_after});
+  if(failed.status!=northstarcpp::math::RebaseStatus::apply_rejected ||
+     origin.snapshot().revision!=1 ||
+     std::abs(physics.native_vehicle_pose(index).x-(before.x-64.f))>.03f)
+    throw std::runtime_error("Native vehicle rollback failed");
+  auto reverse=physics.make_world_rebase_participant();
+  if(coordination.commit_at_barrier(
+      {10000000000.,0.,-8000000000.},1,{reverse}).status!=
+       northstarcpp::math::RebaseStatus::committed ||
+     std::abs(physics.native_vehicle_pose(index).x-before.x)>.03f ||
+     std::abs(physics.native_vehicle_render_pose(index).x-before_render.x)>.03f)
+    throw std::runtime_error("Vehicle epoch restoration lost render/physics alignment");
   auto initial=physics.native_vehicle_pose(index);
   physics.native_vehicle_controls(index,.8f,0.f,0.f);
   float peak=0.f;

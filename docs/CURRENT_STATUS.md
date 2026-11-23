@@ -1,44 +1,75 @@
 # NorthStarCpp — Current Engineering Status
 
-Updated: 2026-11-18. This page is the **status entry point**, not a replacement for system specifications or historical QA reports. Results below refer to the identified local build and source state, not a fully released product.
+Updated: 2026-11-20. Scope: the **current working tree** of NorthStarCpp
+(CMake source version **0.7.2**); this is **not** a released/clean-machine
+verified package. This file owns release risks and the most recent
+acceptance verdict, not a second list of implementation claims.
 
-## At a glance
+## What the engine can do today
 
-| Area | Current evidence | Not established |
-| --- | --- | --- |
-| Core engine | C++ runtime, Player and Qt Editor linked in the isolated local QA build | Clean-room distribution and complete compatibility matrix |
-| Gameplay / player | Controller events, Pawn transfers, versioned CharacterMotor bridge, Jolt integration; focused smoke QA | Full Unreal parity, multiplayer ownership, complete movement-state transitions |
-| Camera | View Target, self-collision, deleted-target cleanup, streaming camera QA, D3D12 image readback | Real KaylaNightCity third-/first-person visual acceptance on all providers |
-| AI navigation | Local NavMesh, physics movement, route replan on changed goals | Polygonal multilevel NavMesh, crowd avoidance at scale |
-| Animation | Skeletal/animation tooling and targeted smoke tests | GPU acceptance with Ellie, Isaac, Abby and full root-motion/IK continuity |
-| Assets | Build-time registry/DDC metadata, NEF8 XML YMAT only, deterministic NSP packing | Unified C++/Qt registry ABI, binary NEF8/prefab dependency closure and cooked GPU DDC |
-| Rendering | D3D12-focused capture/test paths, other providers under development | D3D12/Vulkan feature and performance parity, production GPU budgets |
-| Release 1.0 | A staged plan and smoke acceptance targets exist | Full regression, QA of a distributable Night City game and clean-machine release gate |
+**Single authoritative answer:**
+[Capability Registry](CAPABILITIES.md) generated from
+[architecture/capability_registry.json](../architecture/capability_registry.json).
 
-## Reproducible local verification
+The registry distinguishes `implemented`, `partial`, `experimental`,
+`blocked`, and `planned`; every entry lists its code, test source,
+responsible specification and limitation. A test's **existence** and a
+dated targeted **PASS** are different evidence classes. The actual module
+owners and provider targets come from the separate
+[architecture module catalog](../architecture/module_catalog.json), not
+from a hand-edited table in this or another Markdown file.
 
-On 2026-11-18 the separate QA build under out/q7 successfully linked
-the native Player and Qt Editor and passed a targeted gameplay, navigation,
-camera, asset and Qt authoring subset. This is NOT full-regression or
-release acceptance. The exact test names, sample counts and CPU draw-wall-time
-percentiles are maintained once in
-[Gameplay Production Gates](GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md).
-Those CPU draw timings are not GPU execution timestamps or Night City FPS.
+## Latest observed acceptance (dated, scoped)
 
-The historical [1.0 Execution Plan](NORTHSTARCPP_1_0_EXECUTION_PLAN_2026-11-18.md) records failed tests from a different `out/build` snapshot. Those older results must not be silently overwritten with the `out/q7` outcomes. A new clean-build QA matrix is required for release acceptance.
+The **2026-11-20 GPU Asset Residency P0** report records focused runtime, asset, renderer and Player verification under `out/build`. The manager introduces async AssetStore requests and fence-aware resource lifetime, and D3D12/Vulkan texture-upload paths were improved. It is **not** yet a universal production GPU manager for textures, meshes and all animation resources. See [GPU Asset Residency P0](assets/GPU_ASSET_RESIDENCY_P0_2026-11-20.md). These results come from the dated report; this documentation change did not run a new renderer benchmark or complete release suite.
 
-## Authoritative details and risks
+The **2026-11-19 TimeCycle / Weather / Audio slice** compiled Player and
+Qt Editor and reported seven passing native/Qt focused smoke tests. It
+included VFS-loading the actual KaylaNightCity Highway 101 profile, a
+600-step camera/observer traversal, GPU-image capture, and a native
+PCM test of underwater filtering. A simulated observer crossing is
+**not** a controlled Jolt pawn gameplay walkthrough. The exact
+measurements, implementation paths and limitations are in
+[TimeCycle Milestone Implementation and QA](environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md).
 
-Gameplay architecture and the specific outstanding work: [Gameplay Production Gates](GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md). The earlier [UE5.3 alignment](GAMEPLAY_FRAMEWORK_UE53_ALIGNMENT_2026-11-18.md) and [runtime phases](GAMEPLAY_FRAMEWORK_RUNTIME_PHASE2_2026-11-18.md) are historical snapshots.
+The previous **2026-11-18 isolated `out/q7`** gameplay/navigation/camera/
+asset/Qt verification and its exact tested cases remain documented in
+[Gameplay Production Gates](gameplay/GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md).
+That evidence is not a full-regression result for a later dirty checkout.
+Historical failed tests from the earlier `out/build` snapshot remain in
+[1.0 Execution Plan](release/NORTHSTARCPP_1_0_EXECUTION_PLAN_2026-11-18.md).
 
-Canonical YMAT is NEF8 kind 4 with XML; kind-30 JSON YMAT is no longer accepted. Distinct Material Function and Material Instance JSON asset types still exist; they are **not** legacy YMAT. See [XML YMAT Migration](YMAT_XML_ONLY_MIGRATION_2026-11-18.md).
+## Unclosed production gates
 
-Asset Registry identity and deterministic NSP packaging are partly integrated at build time. The shared input inventory and byte counts vary as assets change; never treat a historical `224` or `223` count as a permanent format invariant. See [Asset Pipeline P1](ASSET_PIPELINE_P1_FOUNDATION_2026-11-18.md) and run its verification before shipping.
+- **D3D12 long-run crash:** a recent KaylaNightCity 1,000-frame replay
+  terminated with `0xC0000005`. The observed stack involved script
+  input/JSON decoding; the memory corruption root cause is not established.
+- **Vulkan/D3D12 image parity:** the double-brightness G-buffer defect was
+  corrected, but measured luminance and cloud pixel differences persist;
+  HDR/SDR reference color management remains unaccepted.
+- **End-to-end game:** manual Qt Viewport/PIE authoring checks, genuine
+  vehicle passenger and Jolt-controlled weather traversals, live audio
+  capture, and large-population AI/navigation have not all passed.
+- **Release/SDK:** full clean build, complete CTest matrix, package
+  verification, independent Windows install, licensing review and ABI
+  substitution matrix have not been signed off.
 
-Rendering feature parity, full scripted interaction, real-world GPU/animation acceptance, stable moving-platform rider synchronization, crowded urban NPC behavior, and end-to-end release packaging remain open gates. These must be tested on current source and project assets.
+These are **release gates**, not proof that the underlying systems are
+absent. A focused smoke PASS cannot close any of these gates by itself.
 
-## Where to work next
+## Documentation and verification workflow
 
-Use [Quick Start](START_HERE.md) for the canonical preset build, [Documentation Index](INDEX.md) for subsystem references, and [1.0 Execution Plan](NORTHSTARCPP_1_0_EXECUTION_PLAN_2026-11-18.md) for acceptance criteria.
+Use [Quick Start](START_HERE.md) to build, [Module Loading](architecture/MODULES.md)
+for ABI precedence, [Capability Registry](CAPABILITIES.md) to ask whether a
+feature exists, and [Documentation Index](INDEX.md) for dated detailed
+reports. To detect drift after code changes:
 
-A successful targeted test run confirms only the tested slice. Do not mark the entire game, render backend or engine production-ready without complete evidence.
+```powershell
+python tools/docs_audit.py --write-index
+python tools/docs_audit.py --check
+python tools/capability_registry.py --check
+```
+
+No documentation inventory can automatically certify runtime stability.
+When an API changes, update its registry entry, primary specification and
+a reproducible test before declaring the new behavior supported.

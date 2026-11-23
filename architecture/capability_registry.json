@@ -1,0 +1,869 @@
+{
+  "schema": 1,
+  "engine": "NorthStarCpp",
+  "as_of": "2026-11-23",
+  "version_source": "CMakeLists.txt",
+  "module_registry": "architecture/module_catalog.json",
+  "policy": "Evidence describes the working-tree implementation on the stated date, not a shipped or production-certified release. A test source file is not a successful run.",
+  "status_definitions": {
+    "implemented": "Functionality exists for the stated scope; no claim of full-system/release QA.",
+    "partial": "Usable subset implemented, material integration or production acceptance still missing.",
+    "experimental": "Optional/legacy path, not default or not fully integrated.",
+    "blocked": "A known release/testing gate prevents declaring the scope ready.",
+    "planned": "No verified implementation in the referenced runtime."
+  },
+  "verification_definitions": {
+    "source_only": "Source exists; no current targeted test result asserted.",
+    "source+test_defined": "Implementation and named test source exist; no current PASS implied.",
+    "targeted_pass_2026-11-19": "A specifically scoped local test PASS was reported on 2026-11-19; not full regression.",
+    "observed_failure_2026-11-19": "Known crash in the 2026-11-19 GPU/runtime QA report; source remains present.",
+    "source+known_open_gates": "Implementation/tool exists but stated release gates are open."
+  },
+  "capabilities": [
+    {
+      "id": "audio.mixer",
+      "domain": "Audio / UI",
+      "name": "NorthStar Audio multivoice and NAC playback",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/audio/northstar/native_mixer.cpp"
+      ],
+      "tests": [
+        "tests/northstar_audio_mixer_smoke.cpp",
+        "tests/audio_provider_smoke.cpp"
+      ],
+      "owner_doc": "docs/audio/AUDIO_PROVIDER_FOUNDATION_2026-11-15.md",
+      "modules": [
+        "audio_northstar"
+      ],
+      "limit": "Actual hardware playback and all 3D spatial profiles still require acceptance."
+    },
+    {
+      "id": "audio.underwater",
+      "domain": "Audio / UI",
+      "name": "Underwater DSP optional Audio ABI v3",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/audio_environment_plugin.h",
+        "engine/northstarcpp/modules/audio/northstar/native_mixer.cpp"
+      ],
+      "tests": [
+        "tests/audio_environment_mixer_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "audio_northstar"
+      ],
+      "limit": "PCM attenuation/recovery tested; speaker capture, reverb and water optics not verified."
+    },
+    {
+      "id": "audio.weather",
+      "domain": "Audio / UI",
+      "name": "Recorded NAC weather playback synchronized with SkyEnvironment",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-23",
+      "sources": [
+        "engine/northstarcpp/resources/sharedAssets/api/sky/weather_audio.js",
+        "engine/northstarcpp/resources/sharedAssets/api/northstar/bootstrap.js"
+      ],
+      "tests": [
+        "tests/weather_audio_recorded_smoke.cjs",
+        "tests/weather_audio_native_smoke.py"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "audio_northstar",
+        "host"
+      ],
+      "limit": "Recorded NAC playback tested in Player; subjective acoustic acceptance and third-party distribution rights remain outstanding. Procedural weather sound generator removed."
+    },
+    {
+      "id": "editor.api",
+      "domain": "Editor / Tools",
+      "name": "Editor-only scene queries, material/command API and reflection",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/editor_scene_query_api.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/editor_commands_api.hpp"
+      ],
+      "tests": [
+        "tests/editor_scene_api_thread_smoke.cpp",
+        "tests/engine_api_registry_smoke.cpp"
+      ],
+      "owner_doc": "docs/scripting/EDITOR_ENGINE_API_SCENE_QUERY_ASSET_METADATA_STAGE6_2026-11-19.md",
+      "modules": [
+        "api",
+        "editor"
+      ],
+      "limit": "Not all native tools migrated; editor permission scope does not expose writes to Player."
+    },
+    {
+      "id": "editor.assets",
+      "domain": "Editor / Tools",
+      "name": "Dual-root Content Browser and asset inspection",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/editor/qt_content_browser.cpp"
+      ],
+      "tests": [
+        "tests/editor_asset_thumbnails_smoke.cpp",
+        "tests/qt_material_asset_dialog_smoke.cpp"
+      ],
+      "owner_doc": "docs/editor/QT_CONTENT_BROWSER.md",
+      "modules": [
+        "editor",
+        "models"
+      ],
+      "limit": "Very large NEF8 collections and full save/rename workflows need QA."
+    },
+    {
+      "id": "editor.materials",
+      "domain": "Editor / Tools",
+      "name": "Material Library / YMAT multi-entry edit & graph",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/host/material_ymat_authoring.cpp"
+      ],
+      "tests": [
+        "tests/qt_material_library_edit_smoke.cpp",
+        "tests/material_graph_v3_smoke.cpp"
+      ],
+      "owner_doc": "docs/materials/YMAT_MULTI_ENTRY_EDITABLE_MATERIAL_EDITOR_QA_2026-11-15.md",
+      "modules": [
+        "editor",
+        "host"
+      ],
+      "limit": "Live GPU material visual, every YMAT entry save/persistence not proven for all assets."
+    },
+    {
+      "id": "editor.pie",
+      "domain": "Editor / Tools",
+      "name": "Play-in-Editor and full-window gameplay handoff",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/editor/qt_editor_window_play.cpp"
+      ],
+      "tests": [
+        "tests/qt_pie_command_state_smoke.cpp"
+      ],
+      "owner_doc": "docs/gameplay/GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md",
+      "modules": [
+        "editor"
+      ],
+      "limit": "Complete UI capture/escape/restore from live Night City still pending."
+    },
+    {
+      "id": "editor.qt",
+      "domain": "Editor / Tools",
+      "name": "Qt Editor, dockable viewport and authoring",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/editor/qt_editor_main.cpp"
+      ],
+      "tests": [
+        "tests/qt_editor_workflow_ux_smoke.cpp",
+        "tests/qt_editor_gizmo_smoke.cpp"
+      ],
+      "owner_doc": "docs/CURRENT_STATUS.md",
+      "modules": [
+        "editor",
+        "viewport"
+      ],
+      "limit": "Manual create→edit→Play→export QA and GPU readback pending."
+    },
+    {
+      "id": "editor.timecycle",
+      "domain": "Editor / Tools",
+      "name": "TimeCycle Qt timeline/volume XML editor",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/editor/qt_sky_timecycle_editor.hpp"
+      ],
+      "tests": [
+        "tests/sky_timecycle_qt_timeline_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "editor",
+        "render_vulkan",
+        "render_d3d12"
+      ],
+      "limit": "Offscreen Qt scrub/Save/Cancel passed; actual GPU viewport image acceptance missing."
+    },
+    {
+      "id": "foundation.api_registry",
+      "domain": "Foundation",
+      "name": "EngineApiRegistry and reflection/bindings",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/engine_api_registry.hpp"
+      ],
+      "tests": [
+        "tests/engine_api_registry_smoke.cpp",
+        "tests/engine_api_script_bridge_smoke.cpp"
+      ],
+      "owner_doc": "docs/scripting/ENGINE_API_EDITOR_MIGRATION_2026-11-18.md",
+      "modules": [
+        "api",
+        "host",
+        "editor"
+      ],
+      "limit": "Not every Qt tool and runtime domain has migrated to the registry."
+    },
+    {
+      "id": "foundation.asset_registry",
+      "domain": "Foundation",
+      "name": "Asset dependency registry, DDC and cooking",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/asset_streaming.hpp"
+      ],
+      "tests": [
+        "tests/asset_dependency_registry_smoke.cpp"
+      ],
+      "owner_doc": "docs/assets/ASSET_PIPELINE_P1_FOUNDATION_2026-11-18.md",
+      "modules": [
+        "host",
+        "assets_directory"
+      ],
+      "limit": "Unified editor/provider registry and complete cooked binary dependency closure remain pending."
+    },
+    {
+      "id": "foundation.assets_vfs",
+      "domain": "Foundation",
+      "name": "Shared/project VFS and NSP archive mounting",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/host/assets.cpp"
+      ],
+      "tests": [
+        "tests/nsp_vfs_smoke.cpp",
+        "tests/nsp_hot_swap_smoke.cpp"
+      ],
+      "owner_doc": "docs/assets/VFS_SHARED_ASSETS.md",
+      "modules": [
+        "assets_directory",
+        "host"
+      ],
+      "limit": "Open archive handles and hot replacement still need native GUI/Windows verification."
+    },
+    {
+      "id": "foundation.character_prefab_xml",
+      "domain": "Foundation",
+      "name": "Canonical XML character prefabs and shared animation libraries",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/resources/sharedAssets/api/character/services.js",
+        "engine/northstarcpp/resources/sharedAssets/api/scene/Prefab.js",
+        "engine/northstarcpp/resources/sharedAssets/api/assets/assets.js",
+        "engine/northstarcpp/resources/sharedAssets/characters/abby/character.xml",
+        "engine/northstarcpp/modules/editor/asset_catalog.cpp"
+      ],
+      "tests": [
+        "tests/character_manifest_sdk_smoke.cjs",
+        "tests/character_prefab_animation_smoke.cjs",
+        "tests/asset_catalog_smoke.cpp"
+      ],
+      "owner_doc": "docs/animation/CHARACTER_PREFAB_MANIFEST_MIGRATION_2026-11-19.md",
+      "modules": [
+        "host",
+        "editor"
+      ],
+      "limit": "XML/profile and catalog QA passed; ICE native playback, full rig retarget parity and GUI visual acceptance remain unverified."
+    },
+    {
+      "id": "foundation.diagnostics",
+      "domain": "Foundation",
+      "name": "Multisink logging and crash diagnostics",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/logger/multisink"
+      ],
+      "tests": [
+        "tests/logger_smoke.cpp"
+      ],
+      "owner_doc": "docs/architecture/LOGGER.md",
+      "modules": [
+        "logger_multisink",
+        "shared"
+      ],
+      "limit": "Diagnostics coverage is not proof that all access violations are recovered."
+    },
+    {
+      "id": "foundation.ecs",
+      "domain": "Foundation",
+      "name": "Flecs ECS provider",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/ecs/flecs/flecs.cpp"
+      ],
+      "tests": [
+        "tests/ecs_smoke.cpp"
+      ],
+      "owner_doc": "docs/architecture/ARCHITECTURE.md",
+      "modules": [
+        "ecs_flecs"
+      ],
+      "limit": "Full editor/game object parity is not independently certified."
+    },
+    {
+      "id": "foundation.frame_qos",
+      "domain": "Foundation",
+      "name": "FrameQoS normalized profiler counters",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/shared/frame_qos.hpp",
+        "engine/northstarcpp/modules/shared/frame_profiler.hpp"
+      ],
+      "tests": [
+        "tests/frame_qos_visibility_smoke.cpp"
+      ],
+      "owner_doc": "docs/rendering/FRAME_QOS_STREAM_BUDGET_VISIBILITY_P0_2026-11-19.md",
+      "modules": [
+        "shared",
+        "host"
+      ],
+      "limit": "Counters cover instrumented sources only; no full VRAM/GPU visibility profiling."
+    },
+    {
+      "id": "foundation.input",
+      "domain": "Foundation",
+      "name": "Win32 and XInput input provider",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/input/win32/win32_xinput.cpp"
+      ],
+      "tests": [
+        "tests/input_smoke.cpp"
+      ],
+      "owner_doc": "docs/architecture/MODULES.md",
+      "modules": [
+        "input_win32"
+      ],
+      "limit": "Windows provider; cross-platform client input not certified."
+    },
+    {
+      "id": "foundation.module_loader",
+      "domain": "Foundation",
+      "name": "Capability ABI and provider selection",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/host/module_loader.cpp"
+      ],
+      "tests": [
+        "tests/provider_inspector_smoke.cpp"
+      ],
+      "owner_doc": "docs/architecture/MODULES.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "The existence of ABI dispatch does not prove all providers interchangeable."
+    },
+    {
+      "id": "foundation.prefabs",
+      "domain": "Foundation",
+      "name": "Prefab composition and authored actors",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/editor/editor_prefab_composition.cpp"
+      ],
+      "tests": [
+        "tests/prefab_composition_smoke.cpp"
+      ],
+      "owner_doc": "docs/gameplay/PREFABS.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "Full editor prefab regression/round-trip and every weapon prefab are not certified."
+    },
+    {
+      "id": "foundation.scene",
+      "domain": "Foundation",
+      "name": "NEF8 binary scenes and Scene V3",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/host/scene_v3.cpp"
+      ],
+      "tests": [
+        "tests/scene_binary_smoke.cpp",
+        "tests/scene_chunked_smoke.cpp"
+      ],
+      "owner_doc": "docs/world/SCENE_V3_STREAMING.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "World streaming and binary scene round-trips require additional project-specific acceptance."
+    },
+    {
+      "id": "foundation.scripting",
+      "domain": "Foundation",
+      "name": "V8 scripts and script-service provider",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/editor/window_script_bindings.cpp"
+      ],
+      "tests": [
+        "tests/scripting_smoke.cpp",
+        "tests/engine_api_script_bridge_smoke.cpp"
+      ],
+      "owner_doc": "docs/scripting/SCRIPTING_API.md",
+      "modules": [
+        "host",
+        "scripting_v8",
+        "scripting_v8_sidecar"
+      ],
+      "limit": "Native V8 SDK is optional; script host stability has a live D3D12-frame regression."
+    },
+    {
+      "id": "foundation.stream_budgeter",
+      "domain": "Foundation",
+      "name": "Adaptive streaming prefetch budget",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/host/stream_budgeter.hpp",
+        "engine/northstarcpp/modules/editor/window_scene_streaming.cpp"
+      ],
+      "tests": [
+        "tests/frame_qos_visibility_smoke.cpp"
+      ],
+      "owner_doc": "docs/rendering/FRAME_QOS_STREAM_BUDGET_VISIBILITY_P0_2026-11-19.md",
+      "modules": [
+        "host",
+        "editor"
+      ],
+      "limit": "Applies only to window prefetch starts; scene cell/GPU upload budget not unified."
+    },
+    {
+      "id": "foundation.ymat_xml",
+      "domain": "Foundation",
+      "name": "NEF8 XML YMAT material format",
+      "status": "implemented",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/host/material_ymat_xml.cpp"
+      ],
+      "tests": [
+        "tests/material_resources_smoke.cpp"
+      ],
+      "owner_doc": "docs/materials/YMAT_XML_ONLY_MIGRATION_2026-11-18.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "This XML-only rule applies to YMAT, not every independent asset type."
+    },
+    {
+      "id": "gameplay.animation",
+      "domain": "Physics / Gameplay",
+      "name": "Skeletal animation and Animation Graph/IK",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/animation"
+      ],
+      "tests": [
+        "tests/scene_animation_smoke.cpp",
+        "tests/character_prefab_animation_smoke.cjs"
+      ],
+      "owner_doc": "docs/animation/ANIMATION_GRAPH_ARCHITECTURE_2026-11-17.md",
+      "modules": [
+        "animation",
+        "models",
+        "host"
+      ],
+      "limit": "Live character continuity across full gameplay and root-motion parity are not certified."
+    },
+    {
+      "id": "gameplay.camera",
+      "domain": "Physics / Gameplay",
+      "name": "Camera view targets, presets and collision",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/camera.hpp"
+      ],
+      "tests": [
+        "tests/camera_owner_clearance_smoke.cpp",
+        "tests/camera_view_target_gpu_smoke.cpp"
+      ],
+      "owner_doc": "docs/camera/CAMERA_SYSTEM.md",
+      "modules": [
+        "host",
+        "viewport"
+      ],
+      "limit": "In-game first-person/vehicle and manual GPU acceptance remain separate."
+    },
+    {
+      "id": "gameplay.navigation",
+      "domain": "Physics / Gameplay",
+      "name": "NavMesh, NPC routing and crowd steering",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/navigation_navmesh.hpp"
+      ],
+      "tests": [
+        "tests/navigation_navmesh_smoke.cpp",
+        "tests/navigation_crowd_smoke.cpp"
+      ],
+      "owner_doc": "docs/ai/GAMEPLAY_FRAMEWORK_NAVMESH_CAMERA_NPC_QA_2026-11-18.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "Multilevel navmesh, high-density crowd and sector transitions need live tests."
+    },
+    {
+      "id": "gameplay.player",
+      "domain": "Physics / Gameplay",
+      "name": "PlayerController, Pawn, CharacterMotor and camera rig",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/player_character_components.hpp"
+      ],
+      "tests": [
+        "tests/player_action_events_smoke.cpp",
+        "tests/player_blueprint_physics_smoke.cpp"
+      ],
+      "owner_doc": "docs/gameplay/GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "Full animation/possession/collision acceptance and Unreal parity are not established."
+    },
+    {
+      "id": "gameplay.vehicles",
+      "domain": "Physics / Gameplay",
+      "name": "Jolt vehicle dynamics, occupants, lanes and signals",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/vehicle_service.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/physics_vehicle_frame_plugin.h"
+      ],
+      "tests": [
+        "tests/vehicle_runtime_domains_smoke.cpp",
+        "tests/jolt_vehicle_integration_smoke.cpp"
+      ],
+      "owner_doc": "docs/vehicles/VEHICLE_TRAFFIC_DAMAGE_FRAMES_QA_2026-11-19.md",
+      "modules": [
+        "physics_jolt",
+        "host"
+      ],
+      "limit": "Lane-aware crowd traffic, AI intersections and Night City passenger p99 remain open."
+    },
+    {
+      "id": "gameplay.weapons",
+      "domain": "Physics / Gameplay",
+      "name": "FPS weapons, pickups, grip and bullet effects",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/fps_weapon_effects.hpp"
+      ],
+      "tests": [
+        "tests/fps_weapon_effects_smoke.cpp",
+        "tests/pistol_fullsize_prefab_smoke.py"
+      ],
+      "owner_doc": "docs/gameplay/GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md",
+      "modules": [
+        "host",
+        "viewport"
+      ],
+      "limit": "Weapon aim/grip/readback and pickup physical scale still require end-to-end checks."
+    },
+    {
+      "id": "physics.bullet",
+      "domain": "Physics / Gameplay",
+      "name": "Optional legacy Bullet provider",
+      "status": "experimental",
+      "verification": "source_only",
+      "sources": [
+        "engine/northstarcpp/modules/physics/bullet"
+      ],
+      "tests": [],
+      "owner_doc": "docs/architecture/ARCHITECTURE.md",
+      "modules": [
+        "physics_bullet"
+      ],
+      "limit": "Disabled in default CMake builds; do not advertise as production-selected physics."
+    },
+    {
+      "id": "physics.jolt",
+      "domain": "Physics / Gameplay",
+      "name": "Jolt physics and collision residency",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/physics/jolt/jolt.cpp"
+      ],
+      "tests": [
+        "tests/physics/physics_residency_smoke.cpp",
+        "tests/jolt_vehicle_integration_smoke.cpp"
+      ],
+      "owner_doc": "docs/gameplay/GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md",
+      "modules": [
+        "physics_jolt"
+      ],
+      "limit": "Crowded world and complete physical character/vehicle gameplay QA remain incomplete."
+    },
+    {
+      "id": "release.package",
+      "domain": "Release",
+      "name": "Reproducible CMake/CTest and package gate",
+      "status": "blocked",
+      "verification": "source+known_open_gates",
+      "sources": [
+        "tools/build_dist.py"
+      ],
+      "tests": [
+        "tests/test_provider_catalog_sync.py"
+      ],
+      "owner_doc": "docs/release/NORTHSTARCPP_1_0_EXECUTION_PLAN_2026-11-18.md",
+      "modules": [
+        "host"
+      ],
+      "limit": "No clean-machine acceptance; D3D12 crash and renderer parity block release 1.0."
+    },
+    {
+      "id": "render.clouds",
+      "domain": "Rendering",
+      "name": "3D volumetric clouds and temporal sky history",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/render/shared/sky_cloud_temporal.hpp"
+      ],
+      "tests": [
+        "tests/sky_cloud_temporal_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/CLOUD_TEMPORAL_HISTORY_FOG_PARITY_2026-11-18.md",
+      "modules": [
+        "render_d3d12",
+        "render_vulkan"
+      ],
+      "limit": "D3D12/Vulkan visual cloud parity and per-scene temporal stability not complete."
+    },
+    {
+      "id": "render.d3d11",
+      "domain": "Rendering",
+      "name": "Direct3D 11 provider",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/render/d3d11/d3d11.cpp"
+      ],
+      "tests": [
+        "tests/render_d3d11_material_smoke.cpp"
+      ],
+      "owner_doc": "docs/architecture/MODULES.md",
+      "modules": [
+        "render_d3d11"
+      ],
+      "limit": "Compatibility fallback; modern D3D12/Vulkan effects are not feature-parity verified."
+    },
+    {
+      "id": "render.d3d12",
+      "domain": "Rendering",
+      "name": "Direct3D 12 provider",
+      "status": "partial",
+      "verification": "observed_failure_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/render/d3d12/renderer_frame.cpp"
+      ],
+      "tests": [
+        "tests/render_d3d12_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "render_d3d12"
+      ],
+      "limit": "1000-frame KaylaNightCity rerun crashed in script input JSON path; overall runtime QA remains blocked."
+    },
+    {
+      "id": "render.deferred",
+      "domain": "Rendering",
+      "name": "Deferred G-buffer and HDR postprocessing",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/render/vulkan/deferred_resolve.frag"
+      ],
+      "tests": [
+        "tests/renderer_gbuffer_parity_gpu.py"
+      ],
+      "owner_doc": "docs/rendering/RENDERER_GBUFFER_POSTFX_PARITY_2026-11-16.md",
+      "modules": [
+        "render_d3d12",
+        "render_vulkan"
+      ],
+      "limit": "Color-managed HDR/SDR parity and full GPU post-FX acceptance still open."
+    },
+    {
+      "id": "render.material_graph",
+      "domain": "Rendering",
+      "name": "Material Graph and asynchronous material authoring",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/host/material_graph_xml.cpp"
+      ],
+      "tests": [
+        "tests/material_graph_v3_smoke.cpp",
+        "tests/material_precache_smoke.cpp"
+      ],
+      "owner_doc": "docs/materials/MATERIAL_EDITOR_VISUAL_WORKSPACE_2026-11-16.md",
+      "modules": [
+        "host",
+        "editor",
+        "render_vulkan",
+        "render_d3d12"
+      ],
+      "limit": "GPU preview/compilation PSO timing and uniform parity require production validation."
+    },
+    {
+      "id": "render.render_graph",
+      "domain": "Rendering",
+      "name": "Render Graph resources and execution",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/render/shared/render_graph.hpp"
+      ],
+      "tests": [
+        "tests/render_graph_smoke.cpp",
+        "tests/render_graph_vulkan_executor_smoke.cpp"
+      ],
+      "owner_doc": "docs/rendering/NORTHSTAR_RENDER_GRAPH_RESOURCES_2026-11-15.md",
+      "modules": [
+        "render_d3d12",
+        "render_vulkan"
+      ],
+      "limit": "Alias/barrier and cross-backend graph parity not release verified."
+    },
+    {
+      "id": "render.sky_weather",
+      "domain": "Rendering",
+      "name": "Sky, global TimeCycle and priority Environment Volumes",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/sky_environment.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/sky_environment_volumes.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/sky_timecycle_profile.hpp"
+      ],
+      "tests": [
+        "tests/sky_environment_volumes_smoke.cpp",
+        "tests/sky_nightcity_traversal_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "render_vulkan",
+        "render_d3d12",
+        "editor"
+      ],
+      "limit": "Native observer traversal passed; full player/Jolt/weather GPU and audio acceptance remains pending."
+    },
+    {
+      "id": "render.vfx_particles",
+      "domain": "Rendering",
+      "name": "Bounded CPU weather/fire/particle systems and GPU sprites",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/vfx_domain_systems.hpp"
+      ],
+      "tests": [
+        "tests/vfx_gpu_d3d12_smoke.cpp",
+        "tests/vfx_gpu_vulkan_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "render_d3d12",
+        "render_vulkan",
+        "host"
+      ],
+      "limit": "Rain collision splashes/wet materials not implemented to production criteria."
+    },
+    {
+      "id": "render.visibility_pass",
+      "domain": "Rendering",
+      "name": "Conservative CPU VisibilityPass",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/render/shared/visibility_pass.hpp",
+        "engine/northstarcpp/modules/viewport/viewport_draw.cpp"
+      ],
+      "tests": [
+        "tests/frame_qos_visibility_smoke.cpp"
+      ],
+      "owner_doc": "docs/rendering/FRAME_QOS_STREAM_BUDGET_VISIBILITY_P0_2026-11-19.md",
+      "modules": [
+        "viewport",
+        "render_d3d12",
+        "render_vulkan"
+      ],
+      "limit": "No Hi-Z GPU occlusion/native mesh bounds; real-world FPS improvement not measured."
+    },
+    {
+      "id": "render.vulkan",
+      "domain": "Rendering",
+      "name": "Vulkan provider",
+      "status": "partial",
+      "verification": "targeted_pass_2026-11-19",
+      "sources": [
+        "engine/northstarcpp/modules/render/vulkan/renderer_frame.cpp"
+      ],
+      "tests": [
+        "tests/render_vulkan_smoke.cpp",
+        "tests/sky_gpu_dynamics_smoke.cpp"
+      ],
+      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "modules": [
+        "render_vulkan"
+      ],
+      "limit": "Sky luminance/cloud pixel disparity vs D3D12 remains; no complete rendering parity."
+    },
+    {
+      "id": "ui.native",
+      "domain": "Audio / UI",
+      "name": "engine.ui native layout, input and overlays",
+      "status": "partial",
+      "verification": "source+test_defined",
+      "sources": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/ui.hpp"
+      ],
+      "tests": [
+        "tests/ui_native_smoke.cpp",
+        "tests/ui_interaction_runtime_smoke.py"
+      ],
+      "owner_doc": "docs/ui/UI_API.md",
+      "modules": [
+        "ui",
+        "viewport"
+      ],
+      "limit": "GPU compositing, IME/scroll and complete Flex/Grid are not certified."
+    }
+  ]
+}

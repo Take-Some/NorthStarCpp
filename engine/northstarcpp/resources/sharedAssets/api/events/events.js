@@ -26,6 +26,8 @@
     }
 
     class Events {
+        /** Native event availability is owned by the Events adapter. */
+        static available() { return typeof engine.on === "function"; }
         static #contracts = new Map();
         static #subscriptions = new Map();
         static #emitted = new Map();
@@ -62,10 +64,14 @@
             const dispose = () => {
                 if (!active) return false;
                 active = false;
-                if (typeof nativeDispose === "function") nativeDispose();
-                else if (typeof engine.off === "function") engine.off(name, handler);
-                records.delete(dispose);
-                if (!records.size) Events.#subscriptions.delete(name);
+                try {
+                    if (typeof nativeDispose === "function") nativeDispose();
+                    else if (typeof engine.off === "function") engine.off(name, handler);
+                } finally {
+                    // A failing native disposer must not corrupt JS bookkeeping.
+                    records.delete(dispose);
+                    if (!records.size) Events.#subscriptions.delete(name);
+                }
                 return true;
             };
             records.set(dispose, handler);
@@ -121,11 +127,18 @@
         static once(name, handler) {
             if (typeof handler !== "function")
                 throw new TypeError("Event listener must be a function");
-            let unsubscribe;
-            unsubscribe = Events.on(name, value => {
-                unsubscribe();
+            // Native providers may synchronously deliver a queued event while
+            // registering. Mark it consumed even before on() returns a handle.
+            let fired = false;
+            let unsubscribe = null;
+            const dispose = Events.on(name, value => {
+                if (fired) return;
+                fired = true;
+                unsubscribe?.();
                 handler(value);
             });
-            return unsubscribe;
+            unsubscribe = dispose;
+            if (fired) dispose();
+            return dispose;
         }
     }

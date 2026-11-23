@@ -19,7 +19,7 @@
 #include "qt_prefab_preview.hpp"
 #include "editor_prefab.hpp"
 #include "qt_material_authoring.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include "qt_material_instances.hpp"
 #include "qt_material_graph_editor.hpp"
 #include "qt_material_gpu_preview.hpp"
@@ -287,6 +287,7 @@ void QtEditorWindow::launchGame(bool embedded) {
 #ifdef _WIN32
         auto* surface=beginPlayOverlay();
         if(!surface)return;
+        surface->setGpuBadgeComposited(true);
         args<<"--embed-parent" <<
             ("0x"+QString::number(qulonglong(surface->nativeParentHandle()),16));
 #else
@@ -437,6 +438,9 @@ bool QtEditorWindow::runEmbeddedRenderSmoke(QString const& executable,
        playerProcess_->state()!=QProcess::NotRunning)
         return false;
     auto* overlay=beginPlayOverlay();
+    // Exercise the production path: the Player's own GPU UI layer owns the
+    // permanent label, and Qt only displays its temporary loading fallback.
+    overlay->setGpuBadgeComposited(true);
     QPointer<QtPlaySurface> guarded=overlay;
     bool attached=false,escaped=false;
     connect(overlay,&QtPlaySurface::playerAttachedChanged,this,
@@ -457,6 +461,22 @@ bool QtEditorWindow::runEmbeddedRenderSmoke(QString const& executable,
     qint64 attachedAt=-1;
     bool sentEscape=false;
     bool pausedOk=false,stepOk=false,resumedOk=false,ejectedOk=false,possessedOk=false;
+    bool badgeInitiallyVisible=false,badgeRestoredAfterRestack=false;
+    bool forcedPlayerRestack=false;
+    bool badgeVisibleLate=false;
+    auto badgeIsAbovePlayer=[&]() {
+        if(!guarded || !guarded->isVisible() || !guarded->playerAttached())
+            return false;
+        auto* nativeLabel=guarded->findChild<QLabel*>(
+            "northstarPlayingFromEditor");
+        auto const player=reinterpret_cast<HWND>(guarded->nativePlayerHandle());
+        // The Qt badge must be hidden in actual render mode. The persistent
+        // player-owned badge is verified independently by readback of actual
+        // post-compositor GPU frames (northstarcpp_pie_badge_gpu).
+        return nativeLabel && IsWindow(player) &&
+            nativeLabel->text()=="PLAYING FROM EDITOR" &&
+            !nativeLabel->isVisible();
+    };
     int controlPhase=0;
     while(elapsed.elapsed()<17500) {
         QCoreApplication::processEvents(QEventLoop::AllEvents,30);
@@ -484,9 +504,25 @@ bool QtEditorWindow::runEmbeddedRenderSmoke(QString const& executable,
                 possessGame(); possessedOk=!pieEjected_ &&
                     guarded && guarded->isVisible(); ++controlPhase;
             }
+            if(time>=450 && time<820 && badgeIsAbovePlayer())
+                badgeInitiallyVisible=true;
+            // Model a renderer recreating or lifting its child swapchain.
+            // The Qt badge must return to HWND_TOP on subsequent sync ticks,
+            // without any user interaction, and remain through possess.
+            if(time>=1160 && !forcedPlayerRestack && !pieEjected_) {
+                auto const hwnd=reinterpret_cast<HWND>(guarded->nativePlayerHandle());
+                if(hwnd && IsWindow(hwnd)) {
+                    SetWindowPos(hwnd,HWND_TOP,0,0,0,0,
+                        SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                    forcedPlayerRestack=true;
+                }
+            }
+            if(forcedPlayerRestack && time>=1400 && badgeIsAbovePlayer())
+                badgeRestoredAfterRestack=true;
+            if(time>=2600 && badgeIsAbovePlayer())badgeVisibleLate=true;
         }
         if(attachedAt>=0 && !sentEscape &&
-           elapsed.elapsed()-attachedAt>=1700 &&
+           elapsed.elapsed()-attachedAt>=3200 &&
            playerProcess_->state()==QProcess::Running && guarded) {
             // The real renderer's surface has existed long enough to
             // receive frames; exercise Escape with focus inside Player.
@@ -519,9 +555,15 @@ bool QtEditorWindow::runEmbeddedRenderSmoke(QString const& executable,
              <<" escapeSent="<<sentEscape<<" notified="<<escaped
              <<" exited="<<cleanExit<<" restored="<<restored<<std::endl;
     std::cerr<<"PIE controls: pause="<<pausedOk<<" step="<<stepOk<<" resume="<<resumedOk
-             <<" eject="<<ejectedOk<<" possess="<<possessedOk<<std::endl;
+             <<" eject="<<ejectedOk<<" possess="<<possessedOk
+             <<" badge_initial="<<badgeInitiallyVisible
+             <<" badge_after_gpu_restack="<<badgeRestoredAfterRestack
+             <<" forced_restack="<<forcedPlayerRestack
+             <<" badge_late="<<badgeVisibleLate<<std::endl;
     return attached && sentEscape && escaped && cleanExit && restored &&
-           pausedOk && stepOk && resumedOk && ejectedOk && possessedOk;
+           pausedOk && stepOk && resumedOk && ejectedOk && possessedOk &&
+           badgeInitiallyVisible && forcedPlayerRestack &&
+           badgeRestoredAfterRestack && badgeVisibleLate;
 #else
     Q_UNUSED(executable);Q_UNUSED(scene);
     return false;

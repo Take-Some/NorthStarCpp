@@ -5,7 +5,7 @@ The procedural GPU atmosphere remains a fullscreen shader background.
 from pathlib import Path
 import datetime,sys
 root=Path(__file__).resolve().parents[2]
-p=root/"engine/northstarcpp/modules/render/vulkan/renderer_materials.cpp"
+p=root/"engine/northstarcpp/modules/render/vulkan/systems/materials/renderer_materials.cpp"
 source=p.read_text(encoding="utf8").replace("\r\n","\n")
 start=source.index("        if(sky) {\n            bool const gpu_atmosphere")
 end=source.index("        for(std::size_t i=0;i+2<batch.vertices.size();i+=3) {",start)

@@ -34,20 +34,55 @@ const context={engine:{render:{sky:{
             native.timeOfDay=(native.timeOfDay+seconds*24/native.dayLengthSeconds)%24;
         return true;
     },
+    configureTimeCycle(json) {
+        const keys=JSON.parse(json);
+        records.push(["timecycle",keys]);
+        native.timeCycleKeys=keys.length;
+        return true;
+    },
+    clearTimeCycle() {native.timeCycleKeys=0;return true;},
+    setTimeCycleModifier(json,seconds) {
+        const values=JSON.parse(json);
+        records.push(["modifier",values,seconds]);
+        native.timeCycleModifierActive=true;
+        return true;
+    },
+    clearTimeCycleModifier(seconds) {
+        records.push(["clearModifier",seconds]);
+        native.timeCycleModifierActive=false;
+        return true;
+    },
+    windAt(x,y,z) {
+        records.push(["windAt",x,y,z]);
+        return {xMps:5,zMps:0,speedMps:5,gustMultiplier:1};
+    },
+    requestAmbient(x,y,z) {
+        records.push(["requestAmbient",x,y,z]);
+        return 42;
+    },
+    pollAmbient(ticket) {
+        records.push(["pollAmbient",ticket]);
+        return {ticket,sourceRevision:5,daylight:.75,sunIntensity:.3};
+    },
     state() {return structuredClone(native);}
 }}}};
 vm.runInNewContext(bundle,context,{filename:"engine-sky-bootstrap.js"});
-const Sky=context.NorthStar.modules.engine.RenderSky;
+const Sky=context.NorthStar.modules.engine.Sky;
+assert.strictEqual(context.NorthStar.modules.engine.RenderSky,Sky);
 const API=context.NorthStar.modules.engine.API;
 assert.equal(typeof Sky,"function");
 assert.strictEqual(API.render.sky,Sky,"Nested API.render.sky must reuse canonical Sky module");
+assert.strictEqual(API.sky,Sky,"Root API.sky must reuse canonical Sky module");
 const configured=Sky.configure({
     enabled:true,timeOfDay:17.5,cloudCoverage:.66,
-    clouds:true,stars:true,latitudeDegrees:52,dayOfYear:120
+    clouds:true,stars:true,latitudeDegrees:52,dayOfYear:120,
+    windHeadingDegrees:-135,windGustiness:.7
 });
 assert.equal(configured.enabled,true);
 assert.equal(configured.timeOfDay,17.5);
 assert.equal(configured.cloudCoverage,.66);
+assert.equal(configured.windHeadingDegrees,-135);
+assert.equal(configured.windGustiness,.7);
 assert.ok(Object.isFrozen(configured));
 assert.ok(Object.isFrozen(configured.sunDirection));
 assert.equal(records[0][0],"configure");
@@ -73,7 +108,38 @@ assert.equal(Sky.timeOfDay,6.5);
 Sky.pause(false);
 Sky.advance(.5);
 assert.ok(Sky.timeOfDay>6.5);
+const midnight={
+    sunIntensity:.05,moonIntensity:.8,cloudCoverage:.8,
+    fogDensity:.10,haze:.7,starDensity:.9
+};
+const midday={
+    sunIntensity:2,moonIntensity:.05,cloudCoverage:.1,
+    fogDensity:.005,haze:.05,starDensity:.05
+};
+Sky.configureTimeCycle([{hour:12,...midday},{hour:0,...midnight}]);
+assert.equal(Sky.state().timeCycleKeys,2);
+assert.equal(records.at(-1)[0],"timecycle");
+Sky.setTimeCycleModifier(midnight,1);
+assert.equal(Sky.state().timeCycleModifierActive,true);
+Sky.clearTimeCycleModifier(.5);
+assert.equal(Sky.state().timeCycleModifierActive,false);
+Sky.clearTimeCycle();
+assert.equal(Sky.state().timeCycleKeys,0);
+assert.throws(()=>Sky.configureTimeCycle([{hour:24,...midnight}]),{name:"RangeError"});
+assert.throws(()=>Sky.setTimeCycleModifier({...midday,fogDensity:2}),{name:"RangeError"});
+const wind=Sky.windAt({x:17,y:2,z:-8});
+assert.equal(wind.xMps,5);
+assert.ok(Object.isFrozen(wind));
+assert.deepEqual(records.at(-1),["windAt",17,2,-8]);
+assert.throws(()=>Sky.windAt({x:0,y:0,z:Infinity}),{name:"RangeError"});
+const ambientTicket=Sky.requestAmbient({x:3,y:4,z:5});
+assert.equal(ambientTicket,42);
+assert.equal(Sky.pollAmbient(ambientTicket).sourceRevision,5);
+assert.throws(()=>Sky.requestAmbient({x:NaN,y:0,z:0}),{name:"RangeError"});
+assert.throws(()=>Sky.pollAmbient(0),{name:"RangeError"});
 assert.throws(()=>Sky.configure({cloudCoverage:1.5}),{name:"RangeError"});
+assert.throws(()=>Sky.configure({windHeadingDegrees:361}),{name:"RangeError"});
+assert.throws(()=>Sky.configure({windGustiness:-.1}),{name:"RangeError"});
 assert.throws(()=>Sky.configure({timeOfDay:24}),{name:"RangeError"});
 assert.throws(()=>Sky.configure({invalidSetting:1}),{name:"RangeError"});
 assert.throws(()=>API.render.sky.setClouds({wrong:1}),{name:"RangeError"});

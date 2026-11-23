@@ -2,7 +2,7 @@
 // Transport: ASCII hex newline frames, no native libraries shared with Qt.
 // The d8 shell is not a production security boundary.
 "use strict";
-(() => {
+(async () => {
   const protocolPrint=print;
   const protocolRead=readline;
   const hex="0123456789abcdef";
@@ -74,8 +74,12 @@
           if(!fn){
             const child=ns+"."+method;
             fn=new Proxy((...args)=>native(ns,method,args),{
-              get(_target,nested){
+              get(target,nested){
                 if(typeof nested!=="string"||nested==="then")return undefined;
+                // Preserve native Function methods; otherwise .call would
+                // dispatch a bogus nested engine.* method via the Proxy.
+                if(nested==="call"||nested==="bind")
+                  return Reflect.get(target,nested);
                 return exposed(child)[nested];
               }
             });
@@ -152,6 +156,20 @@
       if(line==="EXIT" || typeof line!=="string")break;
       try {
         if(line==="RESET") {reset();protocolPrint("OK|6e756c6c");continue;}
+        if(line==="HEAP") {
+          // V8's JS memory estimate, not native Isolate::used_heap_size().
+          // Await allows the d8 shell to run the scheduled measurement task.
+          const stats=await performance.measureMemory();
+          const total=stats?.total;
+          const range=total?.jsMemoryRange;
+          if(!Number.isSafeInteger(total?.jsMemoryEstimate) ||
+             !Array.isArray(range) || range.length!==2 ||
+             !range.every(Number.isSafeInteger))
+            throw new Error("V8 JS memory estimate unavailable");
+          protocolPrint("HEAP|"+total.jsMemoryEstimate+"|"+
+            range[0]+"|"+range[1]);
+          continue;
+        }
         const parts=line.split("|");
         if(parts.length!==3||parts[0]!=="E")
           throw new Error("Malformed eval frame");

@@ -21,7 +21,7 @@ from blake3 import blake3
 from tools.dev.install_nightcity_npcs import ROOT
 
 SHARED=ROOT/"engine/northstarcpp/resources/sharedAssets/characters"
-OUT=ROOT/"Projects/KaylaNightCity/assets/animations/npcs"
+OUT=ROOT.parent/"Projects/KaylaNightCity/assets/animations/npcs"
 SOURCE="characters/abby/animations/mm-explore.ycd"
 CLIPS={"npc-idle":"abby-mm-explore-idle","npc-walk":"abby-mm-explore-walk-loop-fw"}
 CORE={

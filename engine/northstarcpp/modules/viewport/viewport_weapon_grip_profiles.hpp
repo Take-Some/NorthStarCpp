@@ -24,6 +24,8 @@ struct WeaponFingerProfile {
     math::float3 support_grip{0.f,0.f,0.f};
     bool has_support_grip=false;
     float sight_eye_distance=.34f;
+    // Authored gameplay duration used to retime the original body reload.
+    float reload_seconds=2.f;
     // Project-authored ADS two-hand silhouette (metres, unitless stiffness).
     float ads_elbow_outward_bias=.39f,ads_elbow_drop_bias=.40f;
     float ads_support_hand_stiffness=1.f;

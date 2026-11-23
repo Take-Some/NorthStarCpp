@@ -31,7 +31,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = ROOT / "Projects" / "NorthStarEngineQA"
+PROJECT = ROOT.parent / "Projects" / "NorthStarEngineQA"
 DEFAULT_MANIFEST = PROJECT / "qa.manifest.json"
 DEFAULT_OUTPUT = ROOT / "out" / "qa"
 SHORT_TIMEOUT = 100
@@ -234,7 +234,7 @@ def run_release(build: Path, report: Path, python: str, logs: Path) -> list[dict
     engine = packages[0]
     for provider in ("jolt",):
         cmd = [python, "-m", "tools.build_game",
-               "--project", str(ROOT / "Projects/NorthStarFPSArena"),
+               "--project", str(ROOT.parent / "Projects/NorthStarFPSArena"),
                "--engine-package", str(engine),
                "--output-dir", str(package_root / "games"),
                "--physics", provider]

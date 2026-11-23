@@ -47,6 +47,14 @@ int main(int argc,char** argv){
         stats.resident_geometry_bytes==sizeof(verts)+sizeof(idx) &&
         stats.lifetime_geometry_uploaded_bytes==sizeof(verts)+sizeof(idx),
         "immutable mesh GPU bytes inaccurate");
+  // Two uploads without a set_instances/draw in between validate that the
+  // batched command list records disjoint VB/IB copies and retains both
+  // upload buffers until the shared fence retires.
+  NorthStarRigidMesh second{1002,verts,4,idx,6};
+  check(api->upload_mesh(context,&second)!=0,"second batched immutable mesh");
+  check(api->read_stats(context,&stats)!=0 && stats.resident_meshes==2 &&
+        stats.resident_geometry_bytes==2*(sizeof(verts)+sizeof(idx)),
+        "batched mesh residency");
   verts[0].x=123456.f;idx[0]=1000;
   check(api->upload_mesh(context,&mesh)!=0,"cached immutable mesh");
   NorthStarRigidInstance v{};v.mesh_key=1001;v.entity_id=7;v.index_count=6;
@@ -55,13 +63,28 @@ int main(int argc,char** argv){
   v.material.base_color[2]=.1f;v.material.base_color[3]=1;
   v.material.roughness=.5f;
   NorthStarRenderFrame frame{};frame.first_person=1;
+  NorthStarRigidInstance pair[]{v,v};
+  pair[1].mesh_key=1002;
+  pair[1].entity_id=8;
+  pair[1].world[12]=2.f;
+  check(api->set_instances(context,pair,2)!=0,
+        "two immutable GPU instances in one batch");
+  check(renderer->draw(context,&frame)!=0,
+        "batched copy and indexed GPU render");
+  check(api->read_stats(context,&stats)!=0 && stats.active_draws==2 &&
+        stats.resident_meshes==2 && stats.last_drawn_indices==12,
+        "multi-mesh GPU draw stats");
+  // Identical static instance list must reuse GPU constants/descriptors
+  // without freezing the next camera/depth frame or invalidating buffers.
+  check(api->set_instances(context,pair,2)!=0,"reuse identical batch");
+  check(renderer->draw(context,&frame)!=0,"render reused static batch");
   for(int k=0;k<11;++k) {
     v.world[12]=k*.03f;
     check(api->set_instances(context,&v,1)!=0,"update matrix");
     check(renderer->draw(context,&frame)!=0,"indexed render");
     stats.struct_size=sizeof(stats);
     check(api->read_stats(context,&stats)!=0 && stats.active_draws==1 &&
-          stats.resident_meshes==1 && stats.last_transform_bytes==64 &&
+          stats.resident_meshes==2 && stats.last_transform_bytes==64 &&
           stats.last_drawn_indices==6,"transform-only GPU telemetry wrong");
   }
   v.first_index=7;
@@ -73,6 +96,9 @@ int main(int argc,char** argv){
   check(api->set_instances(context,nullptr,0)!=0,"clear active draws");
   check(residency->release_meshes(context,&key,1)!=0,
         "fence-safe per-mesh retirement failed");
+  uint64_t second_key=1002;
+  check(residency->release_meshes(context,&second_key,1)!=0,
+        "second mesh retirement after shared upload fence failed");
   stats.struct_size=sizeof(stats);
   check(api->read_stats(context,&stats)!=0 && stats.resident_meshes==0 &&
         stats.resident_geometry_bytes==0,"actual D3D12 buffers not released");

@@ -27,6 +27,14 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     HMODULE retained=nullptr;
     try {
+        // An unopened Module must not call FreeLibrary(nullptr): doing so
+        // clobbers the calling thread's Windows error state.
+        {
+            Module unopened("engine.render");
+            SetLastError(0x1234);
+        }
+        require(GetLastError()==0x1234,
+                "Unopened provider changed the Windows last-error state");
         auto const file=std::filesystem::absolute(
             std::filesystem::u8path(argv[1]));
         require(std::filesystem::is_regular_file(file),"DLL fixture missing");

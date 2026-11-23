@@ -27,6 +27,7 @@ public:
     bool gain(std::uint64_t id, float gain);
     bool position(std::uint64_t id, NorthStarAudioVector3 position);
     bool listener(NorthStarAudioListener const&);
+    bool set_underwater(float wet) noexcept;
     void mix(std::int16_t* interleaved_stereo, std::uint32_t frames);
     std::size_t voice_count() const noexcept { return voices_.size(); }
 
@@ -38,8 +39,12 @@ private:
         std::uint64_t loop_start = 0;
         double cursor = 0.0;
         float gain = 1.0f;
-        bool looping = false, spatial = false;
+        bool looping = false, spatial = false, long_range = false;
         NorthStarAudioVector3 pos{};
+        // Lightweight binaural ITD/head-shadow state (not measured HRIR).
+        std::array<float,64> ear_delay{};
+        std::uint32_t ear_cursor=0;
+        float shadow_left=0.f,shadow_right=0.f;
     };
     Voice* find(std::uint64_t id);
     std::vector<Voice> voices_;
@@ -47,6 +52,8 @@ private:
     // Block peak limiter state, shared across output channels to preserve
     // stereo imaging and avoid the crackle of hard PCM16 clipping.
     float output_gain_ = 1.f;
+    float underwater_target_ = 0.f, underwater_wet_ = 0.f;
+    float underwater_lp_l_ = 0.f, underwater_lp_r_ = 0.f;
     NorthStarAudioListener listener_{sizeof(NorthStarAudioListener),
         {0, 0, 0}, {0, 0, -1}, {0, 1, 0}};
 };

@@ -1,7 +1,7 @@
 # Verify active NorthStarCpp sources do not drift out of the module catalog.
 foreach(_directory IN ITEMS
     host editor viewport shared ecs/flecs physics/bullet physics/jolt
-    audio/winmm render/d3d11 input/win32 assets/directory)
+    audio/northstar render/d3d11 input/win32 assets/directory)
     if(NOT IS_DIRECTORY "${ROOT}/engine/northstarcpp/modules/${_directory}")
         message(FATAL_ERROR "Missing engine module directory: ${_directory}")
     endif()
@@ -13,7 +13,7 @@ foreach(_file IN ITEMS
     shared/module_provider.hpp
     ecs/flecs/flecs.cpp
     physics/bullet/bullet.cpp physics/jolt/jolt.cpp
-    audio/winmm/winmm.cpp render/d3d11/d3d11.cpp
+    audio/northstar/northstar.cpp render/d3d11/d3d11.cpp
     input/win32/win32_xinput.cpp assets/directory/directory.cpp host/assets.cpp)
     if(NOT EXISTS "${ROOT}/engine/northstarcpp/modules/${_file}")
         message(FATAL_ERROR "Missing registered engine source: ${_file}")

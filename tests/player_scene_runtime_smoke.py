@@ -52,6 +52,10 @@ Events.on("start", () => {
 Events.on("update", () => {
     if (++ticks === 2) {
         staticEntity.setPosition({x:48,y:1,z:45}).setColor(0x3399FF);
+    }
+    // Jolt defers kinematic platform targets until the fixed-physics barrier.
+    // Do not assume immediate broadphase relocation in the same script event.
+    if (ticks === 4) {
         let oldHit = Physics.sweepSphere(
             {x:45,y:5,z:45},{x:45,y:2,z:45},0.2);
         let newHit = Physics.sweepSphere(
@@ -91,8 +95,15 @@ def verify(player: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="northstar-scene-runtime-") as work:
         root = Path(work)
         project = root / "project"
-        shutil.copytree(ROOT / "Projects/NorthStarFirstPersonPlatform", project)
+        fixture = ROOT.parent / "Projects/NorthStarFirstPersonPlatform"
+        if not fixture.is_dir():
+            # Current project layout may have moved the legacy FPS fixture.
+            fixture = ROOT / "tests/fixtures/legacy_fps_project"
+        if not any((fixture / name).is_file() for name in ("main.nscn", "main.nscene")):
+            raise FileNotFoundError("Missing Player scene integration fixture: " + str(fixture))
+        shutil.copytree(fixture, project)
         script = project / "assets" / "scripts" / "main.js"
+        script.parent.mkdir(parents=True, exist_ok=True)
         script.write_text(SCRIPT, encoding="utf-8")
         (project / "assets" / "scripts" / "playerConfig.js").write_text(
             "NorthStar.player.configure({enabled:false});\n", encoding="utf-8")

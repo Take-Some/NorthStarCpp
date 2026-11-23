@@ -55,7 +55,7 @@ struct PieFrameStepper {
         if(!pie_paused) {pending=false;return {raw_seconds,false};}
         if(!pending)return {0.f,true};
         pending=false;
-        return {1.f/60.f,false}; // exactly one fixed simulation tick
+        return {1.f/120.f,false}; // exactly one fixed simulation tick
     }
 };
 } // namespace northstarcpp::editor

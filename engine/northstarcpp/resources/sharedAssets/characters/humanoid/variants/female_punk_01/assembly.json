@@ -1,0 +1,406 @@
+{
+  "schema": "northstar.character.assembly.v1",
+  "id": "female_punk_01",
+  "quality": "real-original-RED4-distinct-outfit",
+  "runtimeModel": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+  "skeleton": "characters/humanoid/skeletons/female_base.ymt",
+  "nativeJointCount": 71,
+  "sourceJointCount": null,
+  "parts": [
+    {
+      "slot": "neck_skinned",
+      "vertices": 166,
+      "triangles": 230,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@neck"
+    },
+    {
+      "slot": "hands_skinned",
+      "vertices": 2802,
+      "triangles": 4934,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@hands"
+    },
+    {
+      "slot": "skin_chest_skinned",
+      "vertices": 561,
+      "triangles": 962,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@skin_body"
+    },
+    {
+      "slot": "skin_stomach_skinned",
+      "vertices": 341,
+      "triangles": 580,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@skin_body"
+    },
+    {
+      "slot": "skin_hips_skinned",
+      "vertices": 470,
+      "triangles": 706,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@skin_body"
+    },
+    {
+      "slot": "skin_shoulders_skinned",
+      "vertices": 446,
+      "triangles": 770,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@skin_body"
+    },
+    {
+      "slot": "skin_forearms_skinned",
+      "vertices": 578,
+      "triangles": 1028,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@skin_body"
+    },
+    {
+      "slot": "face_skinned",
+      "vertices": 7160,
+      "triangles": 13138,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@face"
+    },
+    {
+      "slot": "face_details_skinned",
+      "vertices": 35,
+      "triangles": 48,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@face_details"
+    },
+    {
+      "slot": "shirt_punk_0_skinned",
+      "vertices": 4763,
+      "triangles": 7252,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@shirt_punk_0"
+    },
+    {
+      "slot": "shirt_punk_1_skinned",
+      "vertices": 599,
+      "triangles": 587,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@shirt_punk_1"
+    },
+    {
+      "slot": "shirt_punk_2_skinned",
+      "vertices": 292,
+      "triangles": 205,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@shirt_punk_2"
+    },
+    {
+      "slot": "shirt_punk_3_skinned",
+      "vertices": 282,
+      "triangles": 276,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@shirt_punk_3"
+    },
+    {
+      "slot": "jacket_punk_0_skinned",
+      "vertices": 6628,
+      "triangles": 11268,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@jacket_punk_0"
+    },
+    {
+      "slot": "jacket_punk_1_skinned",
+      "vertices": 112,
+      "triangles": 136,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@jacket_punk_1"
+    },
+    {
+      "slot": "pants_punk_0_skinned",
+      "vertices": 6323,
+      "triangles": 10758,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@pants_punk_0"
+    },
+    {
+      "slot": "pants_punk_1_skinned",
+      "vertices": 8763,
+      "triangles": 12772,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@pants_punk_1"
+    },
+    {
+      "slot": "shoes_boots_0_skinned",
+      "vertices": 8405,
+      "triangles": 12167,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@shoes_boots_0"
+    },
+    {
+      "slot": "shoes_boots_1_skinned",
+      "vertices": 540,
+      "triangles": 504,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@shoes_boots_1"
+    },
+    {
+      "slot": "hair_pixie_0_skinned",
+      "vertices": 8320,
+      "triangles": 8004,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@hair_pixie_0"
+    },
+    {
+      "slot": "hair_pixie_1_skinned",
+      "vertices": 6749,
+      "triangles": 6308,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@hair_pixie_1"
+    },
+    {
+      "slot": "hair_pixie_2_skinned",
+      "vertices": 746,
+      "triangles": 830,
+      "material": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat@hair_pixie_2"
+    }
+  ],
+  "materialLibrary": "characters/humanoid/variants/female_punk_01/materials/distinct_appearance.ymat",
+  "textureDictionary": "characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd",
+  "animationCatalog": "characters/humanoid/variants/female_urban_01/animations/animations.xml",
+  "hairSource": "characters/humanoid/variants/female_urban_01/source/hair/modern_bob.glb",
+  "hairGeometry": "original-modern-bob; geometry shared among all 4 variants",
+  "hairColor": "burgundy",
+  "sourceModel": "C:\\Users\\Kayla\\Documents\\NorthStar\\Projects\\KaylaNightCity\\migration\\source-assets\\models\\characters\\cyberpunk\\crowd\\crowd__districts_wa_punk_01.glb",
+  "sourceMeshSha256": "063a02de3cfbab857551a1df9c00b89671bb84835f102ce6fb12978e35be134a",
+  "sourceTextureStem": "crowd__districts_wa_punk_01",
+  "runtimeVisualAccepted": false,
+  "footContactVerified": false,
+  "physicsCapsuleVerified": false,
+  "distinctHairGeometry": false,
+  "nativeSkinCompanion": "characters/humanoid/variants/female_punk_01/models/female_punk_01.skeleton.ymt",
+  "sourceHighDefinitionModel": "characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
+  "materialProfile": {
+    "vest": true,
+    "sweater": [
+      0.41,
+      0.33,
+      0.52
+    ],
+    "vest_color": [
+      0.28,
+      0.29,
+      0.34
+    ],
+    "jeans": [
+      0.36,
+      0.38,
+      0.43
+    ],
+    "hair": [
+      0.75,
+      0.27,
+      0.39
+    ],
+    "shoes": [
+      0.32,
+      0.31,
+      0.37
+    ]
+  },
+  "crowdLodArchived": "out/qa/npc_hd_quality_20261122/original_crowd_lod/female_punk_01/models/female_punk_01.ydd",
+  "gpuVisualVerified": false,
+  "sourceParts": {
+    "head": "canonical_head",
+    "top": "punk_torn",
+    "outer": "punk_bomber",
+    "pants": "punk_pants",
+    "shoes": "street_boots",
+    "hair": "pixie_hair"
+  },
+  "sharedSkinTextures": "characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd",
+  "sourceMaterialRecipes": {
+    "punk_torn": {
+      "original_source_model": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\gang_voodoo\\torso\\t1_074_tank__torn_shirt\\t1_074_waf_tank__torn_shirt.glb",
+      "original_setup": "ml_t1_074_wa_tank__torn_shirt_grey_",
+      "template": "base\\surfaces\\materials\\fabric\\cotton_twill\\cotton_twill_clean_01_30.mltemplate",
+      "source_color_scale": "fcf1b4_d42857",
+      "original_tint": [
+        0.277700007,
+        0.289600015,
+        0.289600015
+      ],
+      "original_uv_tile": 5.5,
+      "files": {
+        "albedo": "punk_torn_albedo",
+        "roughness": "punk_torn_roughness",
+        "normal": "punk_torn_normal"
+      },
+      "normal_source": "base\\characters\\garment\\gang_voodoo\\torso\\t1_074_tank__torn_shirt\\textures\\t1_074_wa_tank__torn_shirt_n01.xbm",
+      "baked_single_layer": true,
+      "complete_red4_mlmask_parity": false,
+      "native_decal_sections": {
+        "shirt_punk_1": {
+          "name": "stitches",
+          "base_color": "shirt_punk_1_decal_albedo",
+          "normal": "shirt_punk_1_decal_normal",
+          "original_albedo": "base\\characters\\common\\textures\\decals\\garment_decals_d01.xbm",
+          "original_normal": "base\\characters\\common\\textures\\decals\\garment_decals_n01.xbm"
+        },
+        "shirt_punk_2": {
+          "name": "threads",
+          "base_color": "shirt_punk_2_decal_albedo",
+          "normal": "shirt_punk_2_decal_normal",
+          "original_albedo": "base\\characters\\common\\textures\\decals\\garment_decals_d02.xbm",
+          "original_normal": "base\\characters\\common\\textures\\decals\\garment_decals_n02.xbm"
+        },
+        "shirt_punk_3": {
+          "name": "tornedges",
+          "base_color": "shirt_punk_3_decal_albedo",
+          "normal": "shirt_punk_3_decal_normal",
+          "original_albedo": "base\\characters\\common\\textures\\decals\\garment_decals_d01.xbm",
+          "original_normal": "base\\characters\\common\\textures\\decals\\garment_decals_n01.xbm"
+        }
+      }
+    },
+    "punk_bomber": {
+      "original_source_model": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\gang_lizzy\\torso\\t2_098_jacket__bomber_jacket\\t2_098_wa_jacket__bomber_jacket.glb",
+      "original_setup": "ml_t2_098_wa_jacket__bomber_jacket",
+      "template": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_30.mltemplate",
+      "source_color_scale": "1a99c8_null",
+      "original_tint": [
+        0.00716299983,
+        0.103500001,
+        0.363599986
+      ],
+      "original_uv_tile": 6.07000017,
+      "files": {
+        "albedo": "punk_bomber_albedo",
+        "roughness": "punk_bomber_roughness",
+        "metallic": "punk_bomber_metallic",
+        "normal": "punk_bomber_normal"
+      },
+      "normal_source": "base\\characters\\garment\\gang_lizzy\\torso\\t2_098_jacket__bomber_jacket\\textures\\t2_098_wa_jacket__bomber_jacket_n01.xbm",
+      "baked_single_layer": true,
+      "complete_red4_mlmask_parity": false,
+      "native_decal_sections": {
+        "jacket_punk_1": {
+          "name": "ziper_dec",
+          "base_color": "jacket_punk_1_decal_albedo",
+          "normal": "jacket_punk_1_decal_normal",
+          "original_albedo": "base\\characters\\common\\textures\\decals\\garment_decals_d01.xbm",
+          "original_normal": "base\\characters\\common\\textures\\decals\\garment_decals_n01.xbm"
+        }
+      }
+    },
+    "punk_pants": {
+      "original_source_model": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\player_equipment\\legs\\l1_063_pants__leather\\l1_063_pwa_pants__leather.glb",
+      "original_setup": "ml_l1_063_pwa_pants__leather",
+      "template": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30.mltemplate",
+      "source_color_scale": "3eaf77_null",
+      "original_tint": [
+        0.0302600004,
+        0.0302600004,
+        0.0302600004
+      ],
+      "original_uv_tile": 10.6899996,
+      "files": {
+        "albedo": "punk_pants_albedo",
+        "roughness": "punk_pants_roughness",
+        "normal": "punk_pants_normal"
+      },
+      "normal_source": "base\\characters\\garment\\player_equipment\\legs\\l1_063_pants__leather\\textures\\l1_063_pwa_pants__leather_n01.xbm",
+      "baked_single_layer": true,
+      "complete_red4_mlmask_parity": false
+    },
+    "street_boots": {
+      "original_source_model": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\gang_wraiths\\feet\\s1_066_boot__bovver\\s1_066_wa_boot__bovver.glb",
+      "original_setup": "ml_s1_066_ma_boot__bovver",
+      "template": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30.mltemplate",
+      "source_color_scale": "3eaf77_null",
+      "original_tint": [
+        0.0302600004,
+        0.0302600004,
+        0.0302600004
+      ],
+      "original_uv_tile": 4,
+      "files": {
+        "albedo": "street_boots_albedo",
+        "roughness": "street_boots_roughness",
+        "normal": "street_boots_normal"
+      },
+      "normal_source": "base\\characters\\garment\\gang_wraiths\\feet\\s1_066_boot__bovver\\textures\\s1_066_ma_boot__bovver_n01.xbm",
+      "baked_single_layer": true,
+      "complete_red4_mlmask_parity": false,
+      "native_decal_sections": {
+        "shoes_boots_1": {
+          "name": "dec_stitches",
+          "base_color": "shoes_boots_1_decal_albedo",
+          "normal": "shoes_boots_1_decal_normal",
+          "original_albedo": "base\\characters\\common\\textures\\decals\\garment_decals_d01.xbm",
+          "original_normal": "base\\characters\\common\\textures\\decals\\garment_decals_n01.xbm"
+        }
+      }
+    }
+  },
+  "red4_mlmask_parity": false,
+  "original_RED4_source_masks": {
+    "punk_torn": {
+      "original_setup": "ml_t1_074_wa_tank__torn_shirt_grey_",
+      "original_mlmask": "base\\characters\\garment\\gang_voodoo\\torso\\t1_074_tank__torn_shirt\\textures\\ml_t1_074_wa_tank__torn_shirt_grey_masksset.mlmask",
+      "mask_source_sha256": "2e2c54dd7f4309241f970ec9b21f6c00ebb3f2eb5b2a634e02ce6d3a9c970d8f",
+      "source_layer_index": 2,
+      "source_activated_layers": 8,
+      "exact_mask_sha256": "eae2e5b7bbc6da9443eb40632b1a84eb8409e111e6c68801d2f85b05579cf354",
+      "template": "base\\surfaces\\materials\\fabric\\cotton_twill\\cotton_twill_clean_01_30.mltemplate",
+      "uv_repeat": 7.5,
+      "opacity": 1,
+      "source_tint": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "material_sections": 1,
+      "single_original_overlay_active": true,
+      "remaining_red4_layers_not_yet_runtime_composited": true
+    },
+    "punk_bomber": {
+      "original_setup": "ml_t2_098_wa_jacket__bomber_jacket",
+      "original_mlmask": "base\\characters\\garment\\gang_lizzy\\torso\\t2_098_jacket__bomber_jacket\\textures\\ml_t2_098_wa_jacket__bomber_jacket_masksset.mlmask",
+      "mask_source_sha256": "69981196d7606a8fbb8d37ca15d19c48fa9b2eaa8d2f9fc6f3f01aa3e2d8d6c3",
+      "source_layer_index": 5,
+      "source_activated_layers": 5,
+      "exact_mask_sha256": "428dc2e2e79cd132ccd86d6848141fc3bd43ca8fdf7a0e1f7c7ab3ea619492fc",
+      "template": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_30.mltemplate",
+      "uv_repeat": 48.56000136,
+      "opacity": 1,
+      "source_tint": [
+        0.00716299983,
+        0.103500001,
+        0.363599986,
+        1.0
+      ],
+      "material_sections": 1,
+      "single_original_overlay_active": true,
+      "remaining_red4_layers_not_yet_runtime_composited": true
+    },
+    "punk_pants": {
+      "original_setup": "ml_l1_063_pwa_pants__leather",
+      "original_mlmask": "base\\characters\\garment\\player_equipment\\legs\\l1_063_pants__leather\\textures\\ml_l1_063_pwa_pants__leather_masksset.mlmask",
+      "mask_source_sha256": "df068a7cac0c4460c7cd820bff83a9be19646765d0fd6a1e3b5bfbd80b3c791e",
+      "source_layer_index": 7,
+      "source_activated_layers": 11,
+      "exact_mask_sha256": "50ff497f02f4092e0e96884e8ab084e9189e8e4c3a09b574b19c932a953b0cc4",
+      "template": "base\\surfaces\\materials\\fabric\\corduroy\\corduroy_clean_01_30.mltemplate",
+      "uv_repeat": 80.8000032,
+      "opacity": 1,
+      "source_tint": [
+        0.151999995,
+        0.0600799993,
+        0.0286599994,
+        1.0
+      ],
+      "material_sections": 2,
+      "single_original_overlay_active": true,
+      "remaining_red4_layers_not_yet_runtime_composited": true
+    },
+    "street_boots": {
+      "original_setup": "ml_s1_066_ma_boot__bovver",
+      "original_mlmask": "base\\characters\\garment\\gang_wraiths\\feet\\s1_066_boot__bovver\\textures\\ml_s1_066_ma_boot__bovver_masksset.mlmask",
+      "mask_source_sha256": "952898a8a9465204d31649cd89d4aeb4a21a5dcad492910dccb4625acfee33b3",
+      "source_layer_index": 1,
+      "source_activated_layers": 17,
+      "exact_mask_sha256": "01dc56f12ce1d81a4baba6e2bb8a4a896e21697e578c55b2424e1803b73be6e3",
+      "template": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30.mltemplate",
+      "uv_repeat": 16.0,
+      "opacity": 1,
+      "source_tint": [
+        0.0359699987,
+        0.0328699984,
+        0.0336299986,
+        1.0
+      ],
+      "material_sections": 1,
+      "single_original_overlay_active": true,
+      "remaining_red4_layers_not_yet_runtime_composited": true
+    }
+  },
+  "source_native_masked_layers_enabled": true,
+  "full_red4_mlmask_parity": false
+}

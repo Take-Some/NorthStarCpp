@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf8'?>
+<AnimationLibrary version="1" character="female_urban_01">
+  <Animation name="idle" source="characters/humanoid/variants/female_urban_01/animations/idle.ycd" clip="idle" />
+  <Animation name="walk" source="characters/humanoid/variants/female_urban_01/animations/walk.ycd" clip="walk" />
+  <Animation name="walk_backward" source="characters/humanoid/variants/female_urban_01/animations/walk_backward.ycd" clip="walk_backward" />
+  <Animation name="run" source="characters/humanoid/variants/female_urban_01/animations/run.ycd" clip="run" />
+  <Animation name="sprint" source="characters/humanoid/variants/female_urban_01/animations/sprint.ycd" clip="sprint" />
+  <Animation name="jump" source="characters/humanoid/variants/female_urban_01/animations/jump.ycd" clip="jump" />
+  <Animation name="fall" source="characters/humanoid/variants/female_urban_01/animations/fall.ycd" clip="fall" />
+  <Animation name="land_soft" source="characters/humanoid/variants/female_urban_01/animations/land_soft.ycd" clip="land_soft" />
+  <Animation name="land_medium" source="characters/humanoid/variants/female_urban_01/animations/land_medium.ycd" clip="land_medium" />
+  <Animation name="land_hard" source="characters/humanoid/variants/female_urban_01/animations/land_hard.ycd" clip="land_hard" />
+  <Animation name="walk_talk_back" source="characters/humanoid/variants/female_urban_01/animations/walk_talk_back.ycd" clip="walk_0__talk__neutral_back__01" />
+  <Animation name="walk_talk_right" source="characters/humanoid/variants/female_urban_01/animations/walk_talk_right.ycd" clip="walk_0__talk__neutral_right__01" />
+</AnimationLibrary>

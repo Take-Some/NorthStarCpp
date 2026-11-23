@@ -41,6 +41,8 @@ public:
 
     std::string provider_name() const;
     bool supports_voices() const noexcept;
+    bool supports_environment_filter() const noexcept;
+    bool set_underwater(float wet);
 
     // Always works with a valid ABI 1 provider (legacy single-stream playback).
     void play(NorthStarPcm16 const& pcm);

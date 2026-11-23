@@ -70,6 +70,7 @@ char const* kind_name(AssetKind k) noexcept {
     case AssetKind::particle:return "Particle";
     case AssetKind::scene:return "Scene";
     case AssetKind::prefab:return "Prefab";
+    case AssetKind::vehicle:return "Vehicle";
     case AssetKind::character:return "Character";
     case AssetKind::material_function:return "Material Function";
     case AssetKind::script:return "Script";
@@ -88,6 +89,12 @@ AssetKind kind_from_extension(fs::path const& p) noexcept {
     if(filename.size()>=12 &&
        filename.compare(filename.size()-12,12,".nagraph.xml")==0)
         return AssetKind::animation;
+    // Canonical editable XML profile; legacy .character.json remains readable
+    // as an editor compatibility projection during migration.
+    if(filename=="character.xml" &&
+       lowercase(p.parent_path().parent_path().filename().u8string())=="characters")
+        return AssetKind::character;
+    if(filename=="animations.xml")return AssetKind::animation;
     static constexpr char character_suffix[]=".character.json";
     constexpr auto character_suffix_length=sizeof(character_suffix)-1;
     if(filename.size()>character_suffix_length &&
@@ -108,6 +115,7 @@ AssetKind kind_from_extension(fs::path const& p) noexcept {
     if(e==".wav" || e==".ogg" || e==".mp3" || e==".flac" || e==".nac")return AssetKind::audio;
     if(e==".nui")return AssetKind::ui_document;
     if(e==".nprefab")return AssetKind::prefab;
+    if(e==".nvehicle")return AssetKind::vehicle;
     if(e==".nscn" || e==".nscene" || e==".ymap" || e==".world")return AssetKind::scene;
     if(e==".js" || e==".mjs" || e==".cjs" || e==".jsx" ||
        e==".ts" || e==".tsx" || e==".ysc" || e==".lua" ||

@@ -73,7 +73,7 @@ std::uint64_t Mixer::play(PreparedPcm&& pcm,
     if(!next_id_)next_id_=1;
     v.rate=pcm.rate;v.channels=pcm.channels;v.frames=pcm.frames;
     v.gain=opt.gain;v.looping=opt.looping!=0;
-    v.spatial=opt.spatial!=0;v.pos=opt.position;
+    v.spatial=opt.spatial!=0;v.long_range=opt.spatial==2u;v.pos=opt.position;
     v.pcm=std::move(pcm.samples); // O(1) under the real-time mixer lock.
     voices_.push_back(std::move(v));
     return voices_.back().id;
@@ -107,23 +107,37 @@ bool Mixer::listener(NorthStarAudioListener const& l) {
     return true;
 }
 
+bool Mixer::set_underwater(float wet) noexcept {
+    if(!std::isfinite(wet) || wet<0.f || wet>1.f)return false;
+    underwater_target_=wet;
+    return true;
+}
 void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
     if (!output || frames > block_frames)
         throw std::invalid_argument("NorthStar Audio: block larger than 256 frames");
     std::array<float, block_frames * 2> accum{};
     auto const right = normalized(cross(listener_.forward,listener_.up));
     for (auto& voice : voices_) {
-        float gl = voice.gain, gr = voice.gain;
+        float gl = voice.gain, gr = voice.gain, pan = 0.f;
         if (voice.spatial) {
             auto const relative = sub(voice.pos, listener_.position);
             float const dist = std::sqrt(dot(relative,relative));
-            // V1 stereo spatialization: distance attenuation and equal-power panning.
-            float const atten = 1.f / (1.f + 0.08f * dist * dist);
-            float const pan = dist > 0.0001f ?
+            // Physical distance attenuation; binaural delay/head-shadow is
+            // applied per sample below. This is not a measured HRTF dataset.
+            // Atmospheric events travel kilometres: wavefront pressure decays
+            // approximately as 1/r. Do not reuse near-field contact falloff.
+            float const atten = voice.long_range ?
+                1.f / (1.f + dist / 1000.f) :
+                1.f / (1.f + 0.08f * dist * dist);
+            pan = dist > 0.0001f ?
                 std::clamp(dot(relative,right) / dist,-1.f,1.f) : 0.f;
-            gl = voice.gain * atten * std::sqrt(1.f-pan);
-            gr = voice.gain * atten * std::sqrt(1.f+pan);
+            gl = voice.gain * atten * std::sqrt(1.f-.85f*pan);
+            gr = voice.gain * atten * std::sqrt(1.f+.85f*pan);
         }
+        // Simple interaural-time difference (about 0.6ms at full lateral
+        // azimuth), plus single-pole far-ear head shadow. No allocations.
+        const auto itd = unsigned(std::clamp(std::lround(
+            std::abs(pan)*0.00060f*float(sample_rate)),0l,32l));
         auto const step = double(voice.rate) / double(sample_rate);
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
             if (voice.cursor >= voice.frames) {
@@ -144,6 +158,24 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
                 if (voice.spatial) l=r=(a+second)*0.5f;
                 else r=second;
             }
+            if(voice.spatial) {
+                auto constexpr ring=64u;
+                const float mono=(l+r)*.5f;
+                voice.ear_delay[voice.ear_cursor]=mono;
+                const unsigned past=(voice.ear_cursor+ring-itd)%ring;
+                const float far=voice.ear_delay[past];
+                const float alpha=std::clamp(1.f-std::abs(pan)*.72f,.28f,1.f);
+                if(pan>0.f) {
+                    voice.shadow_left+=alpha*(far-voice.shadow_left);
+                    l=voice.shadow_left;
+                    r=mono;
+                }else if(pan<0.f) {
+                    voice.shadow_right+=alpha*(far-voice.shadow_right);
+                    r=voice.shadow_right;
+                    l=mono;
+                }
+                voice.ear_cursor=(voice.ear_cursor+1u)%ring;
+            }
             accum[std::size_t(frame)*2] += l*gl;
             accum[std::size_t(frame)*2+1] += r*gr;
             voice.cursor += step;
@@ -151,6 +183,23 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
     }
     voices_.erase(std::remove_if(voices_.begin(),voices_.end(),
         [](Voice const& v){return !v.looping && v.cursor >= v.frames;}),voices_.end());
+    // One shared underwater bus DSP: filtered high frequencies and narrowed
+    // stereo field. Smooth the wet amount per sample to prevent clicks.
+    for(std::uint32_t i=0;i<frames;++i) {
+        underwater_wet_+=(underwater_target_-underwater_wet_)*.0013f;
+        const float wet=std::clamp(underwater_wet_,0.f,1.f);
+        const float hz=18000.f*(1.f-wet)+850.f*wet;
+        const float alpha=1.f-std::exp(-6.2831853f*hz/float(sample_rate));
+        const float left=accum[2u*i],right=accum[2u*i+1u];
+        underwater_lp_l_+=alpha*(left-underwater_lp_l_);
+        underwater_lp_r_+=alpha*(right-underwater_lp_r_);
+        const float width=1.f-.58f*wet;
+        const float mono=(underwater_lp_l_+underwater_lp_r_)*.5f;
+        const float filtered_l=mono+width*(underwater_lp_l_-mono);
+        const float filtered_r=mono+width*(underwater_lp_r_-mono);
+        accum[2u*i]=left*(1.f-wet)+filtered_l*wet;
+        accum[2u*i+1u]=right*(1.f-wet)+filtered_r*wet;
+    }
     // Mixing many independent voices can exceed 0 dBFS even when every
     // individual PCM stream is valid. Hard clamping produced harsh audible
     // crackle on gunshots/metal impacts. Apply one stereo-linked peak limiter

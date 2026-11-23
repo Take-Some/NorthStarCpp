@@ -379,14 +379,9 @@ public:
                 return 33;
             auto renderCount=std::count_if(providerChoices_.begin(),providerChoices_.end(),
                 [](auto const& c){return c.capability=="engine.render";});
-            auto physicsCount=std::count_if(providerChoices_.begin(),providerChoices_.end(),
-                [](auto const& c){return c.capability=="engine.physics";});
             if(fs::is_regular_file(ns::executable_directory()/"render_d3d12.dll") &&
                fs::is_regular_file(ns::executable_directory()/"render_d3d11.dll") &&
                renderCount<2)return 34;
-            if(fs::is_regular_file(ns::executable_directory()/"physics_bullet.dll") &&
-               fs::is_regular_file(ns::executable_directory()/"physics_jolt.dll") &&
-               physicsCount<2)return 35;
             if(fs::is_regular_file(ns::executable_directory()/"AssetManager.dll") &&
                std::none_of(providerChoices_.begin(),providerChoices_.end(),
                    [](auto const& c) {return c.capability=="engine.assets" &&
@@ -640,6 +635,10 @@ private:
         auto* import=actionButton("Import Existing",0xf07c,sidebar);
         connect(import,&QPushButton::clicked,this,[this]{importProject();});
         side->addWidget(import);
+        auto* importUnreal=actionButton("Import UE5 (Staging)",0xf1b2,sidebar);
+        importUnreal->setToolTip("Create a native NEF8 staging project; Unreal assets and Blueprints require export and cooking.");
+        connect(importUnreal,&QPushButton::clicked,this,[this]{importUnrealProject();});
+        side->addWidget(importUnreal);
         auto* scan=actionButton("Scan Directory",0xf002,sidebar);
         connect(scan,&QPushButton::clicked,this,[this]{scanProjects();});
         side->addWidget(scan);
@@ -1804,6 +1803,61 @@ private:
             auto p=catalog_.import(fspath(folder));
             filter_=0;refresh(p.directory);
         } catch (std::exception const& e){messageError(this,"Cannot import project",e);}
+    }
+    void importUnrealProject()
+    {
+        QString const folder=QFileDialog::getExistingDirectory(
+            this,"Select Unreal Engine 5 project",qpath(catalog_.projects_directory()));
+        if(folder.isEmpty())return;
+        try {
+            auto source=fspath(folder);
+            auto destination=source.parent_path()/(source.filename().wstring()+L"_NorthStar");
+            if(fs::exists(destination))
+                throw std::runtime_error("Import destination already exists");
+            fs::path root=ns::executable_directory();
+            fs::path script;
+            for(int i=0;i<6;++i){
+                auto candidate=root/"tools"/"import_unreal_project.py";
+                if(fs::is_regular_file(candidate)){script=candidate;break;}
+                if(root==root.parent_path())break;
+                root=root.parent_path();
+            }
+            if(script.empty())
+                throw std::runtime_error("Missing NorthStar UE5 importer tool");
+            QString python=QFileInfo("C:/msys64/mingw64/bin/python.exe").isFile()
+                ? "C:/msys64/mingw64/bin/python.exe" : "python";
+            auto* task=new QProcess(this);
+            task->setWorkingDirectory(qpath(root));
+            task->setProgram(python);
+            task->setArguments({qpath(script),folder,"--destination",qpath(destination)});
+            connect(task,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
+                this,[this,task,destination](int code,QProcess::ExitStatus status){
+                    QString diagnostic=QString::fromUtf8(task->readAllStandardError());
+                    task->deleteLater();
+                    if(code!=0 || status!=QProcess::NormalExit) {
+                        QMessageBox::warning(this,"UE5 Import Failed",diagnostic.left(2048));
+                        return;
+                    }
+                    try{
+                        auto project=catalog_.import(destination);
+                        filter_=0;
+                        refresh(project.directory);
+                        QMessageBox::information(this,"UE5 Import",
+                            "Native staging project created and indexed. "
+                            "UE5 binary assets and Blueprints still require export and cooking.");
+                    }catch(std::exception const& e){
+                        messageError(this,"UE5 project registration failed",e);
+                    }
+                });
+            connect(task,&QProcess::errorOccurred,this,
+                [this,task](QProcess::ProcessError error){
+                    if(error==QProcess::FailedToStart){
+                        QMessageBox::warning(this,"UE5 Import","Python process could not be started");
+                        task->deleteLater();
+                    }
+                });
+            task->start();
+        }catch(std::exception const& e){messageError(this,"UE5 Import",e);}
     }
     void scanProjects()
     {

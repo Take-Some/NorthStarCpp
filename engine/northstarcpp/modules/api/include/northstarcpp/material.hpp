@@ -1,6 +1,7 @@
 // First-class NorthStarCpp material resource, resolved through engine.assets VFS.
 // No Qt/editor dependency; the same material describes Editor and Player geometry.
 #pragma once
+#include <northstarcpp/render_material_layers_api.h>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -10,10 +11,59 @@
 #include <memory>
 
 namespace northstarcpp {
+// Unified CPU source/authoring budgets. These guard allocations and JSON
+// recursion; GPU shader expression byte limits remain a separate, stricter
+// validation contract enforced by material_shader_prefix().
+namespace material_graph_limits {
+inline constexpr std::size_t max_nodes=256;
+inline constexpr std::size_t max_source_bytes=128u*1024u;
+}
 class AssetStore;
 struct MaterialImage {
     std::uint32_t width=0,height=0;
     std::vector<std::uint8_t> rgba8;
+};
+// Runtime layer state is independent of any backend and survives
+// material-instance inheritance. The output maps are compiled once when a
+// material is loaded, not blended per entity or per render frame.
+struct MaterialLayerDefinition {
+    std::string id;
+    std::string blend="mix";
+    std::string mask_channel="r";
+    float opacity=1.f;
+    float uv_scale_u=1.f,uv_scale_v=1.f;
+    float uv_offset_u=0.f,uv_offset_v=0.f;
+    std::array<float,4> base_color{1.f,1.f,1.f,1.f};
+    float roughness=0.65f,metallic=0.f;
+    // Stable source references are retained after the one-time composition;
+    // decoded layer pixels are discarded to avoid multiplying RAM usage by
+    // the number of instances of a 20-layer material.
+    std::array<std::string,5> texture_references{};
+    std::string mask_reference;
+    std::array<MaterialImage,5> textures;
+    MaterialImage mask;
+};
+// Provider-neutral packed texture arrays: layer-major RGBA slices.
+// Owned by the material asset. The render C ABI only borrows their bytes.
+struct MaterialLayerGpuImages {
+    std::uint32_t width=0,height=0,slices=0;
+    std::vector<std::uint8_t> rgba8;
+};
+struct MaterialLayerGpuStack {
+    std::vector<NorthStarMaterialLayerParams> params;
+    std::array<MaterialLayerGpuImages,NORTHSTARCPP_MATERIAL_LAYER_TEXTURE_SLOTS> textures;
+    bool empty() const noexcept {return params.empty();}
+};
+// Foliage deformation is opt-in per material section.
+struct FoliageWindResponse {
+    float strength=0.f;     // multiplier [0,1], zero opts out
+    float stiffness=.45f;   // [0,1], one is rigid
+    float max_bend_m=.35f;  // world metres, [0,2]
+    float anchor=0.f;       // fixed fraction of local mesh height, [0,1]
+
+    bool active() const noexcept {
+        return strength>0.f && stiffness<1.f && max_bend_m>0.f && anchor<1.f;
+    }
 };
 struct MaterialDefinition {
     std::array<float,4> base_color{1.f,1.f,1.f,1.f};
@@ -37,10 +87,17 @@ struct MaterialDefinition {
     std::string gbuffer_hlsl_asset;
     // 0=Base Color, 1=Normal, 2=Roughness, 3=Metallic, 4=Emissive.
     std::array<MaterialImage,5> textures;
+    std::vector<MaterialLayerDefinition> layers;
+    MaterialLayerGpuStack gpu_layers; // original unbaked layers for GPU providers
+    FoliageWindResponse foliage_wind;
 };
 // Nodes support scalar, color, UV, texture sample, add, multiply, lerp,
  // one-minus, saturate; output expressions are compiled into HLSL defines.
 std::string compile_material_graph(std::string const& graph_json);
+// Isolate one authored expression as Base Color for a temporary GPU
+// diagnostic preview. Never mutates the source YMAT or project graph.
+std::string material_graph_node_preview_document(
+    std::string const& graph_json,std::string const& node_id);
 // Resolve reusable .material-function.json sources through a read-only VFS
 // callback. Dependencies are expanded and type-checked before HLSL emission;
 // no file system, Qt or renderer ABI is embedded in the compiler.

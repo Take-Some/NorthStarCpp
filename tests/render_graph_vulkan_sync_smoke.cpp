@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/render_graph_vulkan_sync.hpp"
+#include "../engine/northstarcpp/modules/render/shared/graph/render_graph_vulkan_sync.hpp"
 #include <stdexcept>
 #define REQUIRE(condition) do { if(!(condition))     throw std::runtime_error("Vulkan sync2 acceptance failed: " #condition); } while(false)
 int main() {
@@ -27,6 +27,17 @@ int main() {
     REQUIRE(barrier.newLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     REQUIRE(barrier.srcQueueFamilyIndex==VK_QUEUE_FAMILY_IGNORED);
     REQUIRE(barrier.dstQueueFamilyIndex==VK_QUEUE_FAMILY_IGNORED);
+    auto storage=vulkan_sync2_access(ResourceAccess::StorageWrite);
+    REQUIRE(storage.access&VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    REQUIRE(storage.layout==VK_IMAGE_LAYOUT_GENERAL);
+    auto fake_buffer=reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0x4321));
+    auto buffer_barrier=vulkan_sync2_buffer_barrier({
+        0,ResourceAccess::StorageWrite,ResourceAccess::StorageRead},
+        fake_buffer);
+    REQUIRE(buffer_barrier.buffer==fake_buffer);
+    REQUIRE(buffer_barrier.srcAccessMask&VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    REQUIRE(buffer_barrier.dstAccessMask&VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    REQUIRE(buffer_barrier.size==VK_WHOLE_SIZE);
     auto depth=vulkan_sync2_access(ResourceAccess::DepthWrite);
     REQUIRE(depth.layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     REQUIRE(depth.access&VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);

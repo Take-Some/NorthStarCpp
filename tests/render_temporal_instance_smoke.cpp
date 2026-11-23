@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/temporal_instance_motion.hpp"
+#include "../engine/northstarcpp/modules/render/shared/temporal/temporal_instance_motion.hpp"
 #include <array>
 #include <cassert>
 #include <cmath>

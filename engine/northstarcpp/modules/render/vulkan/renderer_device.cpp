@@ -1,5 +1,5 @@
 #include "renderer_private.hpp"
-#include "../shared/height_fog.hpp"
+#include "../shared/fog/height_fog.hpp"
 #include "shader_spirv.hpp"
 #include <algorithm>
 #include <array>
@@ -146,6 +146,17 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         required.dynamicRendering=VK_TRUE;
         required.synchronization2=VK_TRUE;
+        // Shaderc's optimized masked Material Graph emits SPIR-V 1.6
+        // DemoteToHelperInvocation. Enable the Vulkan 1.3 core feature
+        // only when supported; previously validation rejected those modules.
+        VkPhysicalDeviceVulkan13Features supported{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceFeatures2 feature_query{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        feature_query.pNext=&supported;
+        vkGetPhysicalDeviceFeatures2(physical_,&feature_query);
+        required.shaderDemoteToHelperInvocation=
+            supported.shaderDemoteToHelperInvocation;
         const char* swap_extension=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext=&required;
@@ -159,6 +170,8 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
         pci.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         check(vkCreateCommandPool(device_,&pci,nullptr,&command_pool_),
               "vkCreateCommandPool");
+        check(vkCreateCommandPool(device_,&pci,nullptr,&material_transfer_pool_),
+              "vkCreateCommandPool(material transfer)");
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ai.commandPool=command_pool_;ai.commandBufferCount=1;
         ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -186,6 +199,13 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
                   "vkCreateQueryPool(timing)");
             timestamp_period_ns_=gpu_properties.limits.timestampPeriod;
             timestamp_valid_bits_=family_properties[family_].timestampValidBits;
+            if(auto const* enabled=std::getenv("NORTHSTARCPP_MATERIAL_TIMING");
+               enabled && enabled[0]=='1' && enabled[1]=='\0') {
+                pool.queryCount=2u*NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES;
+                if(vkCreateQueryPool(device_,&pool,nullptr,
+                                     &material_timing_queries_)!=VK_SUCCESS)
+                    material_timing_queries_=VK_NULL_HANDLE;
+            }
         }
         char deferred_setting[8]{};
         // Deferred is required for the Vulkan directional CSM resolve.
@@ -211,11 +231,37 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
             sizeof(csm_setting));
         csm_enabled_=deferred_enabled_ &&
             (csm_setting_size==0 || (csm_setting_size==1 && csm_setting[0]=='1'));
+        pcss_settings_=northstarcpp::render::load_pcss_settings();
+        std::fprintf(stderr,
+            "[INFO] [render.vulkan.shadow] CSM=%s deferred=%s forward_world=%s "
+            "cascades=3 resolution=1024 PCSS=%s quality=%d "
+            "sun_radius=%.2fdeg max_filter=%.1fpx\n",
+            csm_enabled_?"enabled":"disabled",
+            deferred_enabled_?"enabled":"disabled",
+            csm_enabled_?"enabled":"disabled",
+            csm_enabled_ && pcss_settings_.enabled?"on":"off",
+            pcss_settings_.quality,
+            double(pcss_settings_.angular_radius_degrees),
+            double(pcss_settings_.max_filter_radius_texels));
         char gbuffer_setting[8]{};
         gbuffer_v2_=deferred_enabled_ && GetEnvironmentVariableA(
             "NORTHSTARCPP_GBUFFER_VERSION",gbuffer_setting,
             sizeof(gbuffer_setting))>0 &&
             gbuffer_setting[0]=='2' && gbuffer_setting[1]=='\0';
+        char packed_normal_setting[8]{};
+        gbuffer_normal_snorm8_=deferred_enabled_ &&
+            GetEnvironmentVariableA("NORTHSTARCPP_GBUFFER_NORMAL_SNORM8",
+                packed_normal_setting,sizeof(packed_normal_setting))==1 &&
+            packed_normal_setting[0]=='1';
+        if(gbuffer_normal_snorm8_)
+            gbuffer_formats_[1]=VK_FORMAT_R8G8B8A8_SNORM;
+        std::fprintf(stderr,"[INFO] [render.vulkan.gbuffer] v2=%d "
+            "normal=%s bytes_per_pixel=%u\n",int(gbuffer_v2_),
+            gbuffer_normal_snorm8_?"RGBA8_SNORM":"RGBA16_SFLOAT",
+            northstarcpp::render::gbuffer_bytes_per_pixel(
+                gbuffer_v2_?northstarcpp::render::GbufferVersion::Extended:
+                            northstarcpp::render::GbufferVersion::Legacy,
+                gbuffer_normal_snorm8_));
         char hdr_setting[8]{};
         hdr_enabled_=deferred_enabled_ && GetEnvironmentVariableA(
             "NORTHSTARCPP_ENABLE_VULKAN_HDR",
@@ -434,6 +480,9 @@ void Renderer::destroy_pipeline() noexcept {
         vkDestroyPipeline(device_,material_pipeline_,nullptr);
     if(material_gbuffer_pipeline_)
         vkDestroyPipeline(device_,material_gbuffer_pipeline_,nullptr);
+    if(rigid_material_pipeline_)vkDestroyPipeline(device_,rigid_material_pipeline_,nullptr);
+    if(rigid_gbuffer_pipeline_)vkDestroyPipeline(device_,rigid_gbuffer_pipeline_,nullptr);
+    rigid_material_pipeline_=rigid_gbuffer_pipeline_=VK_NULL_HANDLE;
     for(auto& entry:material_variant_pipelines_)
         if(entry.second)vkDestroyPipeline(device_,entry.second,nullptr);
     material_variant_pipelines_.clear();
@@ -449,6 +498,9 @@ void Renderer::destroy_pipeline() noexcept {
     if(pipeline_layout_)vkDestroyPipelineLayout(device_,pipeline_layout_,nullptr);
     if(vertex_shader_)vkDestroyShaderModule(device_,vertex_shader_,nullptr);
     if(fragment_shader_)vkDestroyShaderModule(device_,fragment_shader_,nullptr);
+    if(pick_id_fragment_shader_)
+        vkDestroyShaderModule(device_,pick_id_fragment_shader_,nullptr);
+    pick_id_fragment_shader_=VK_NULL_HANDLE;
     pipeline_=pipeline_hdr_=VK_NULL_HANDLE;
     pick_pipeline_=VK_NULL_HANDLE;
     pipeline_layout_=VK_NULL_HANDLE;
@@ -525,13 +577,13 @@ void Renderer::destroy_swapchain() noexcept {
     if(!device_)return;
     destroy_ui_resources();
     destroy_hdr_resources();
+    destroy_pipeline();
     destroy_deferred_resources();
     // Must be called after vkDeviceWaitIdle on resize/shutdown, including
     // after any vkQueuePresentKHR waiting on these binary semaphores.
     for(auto semaphore:present_ready_)
         if(semaphore)vkDestroySemaphore(device_,semaphore,nullptr);
     present_ready_.clear();
-    destroy_pipeline();
     destroy_readback();
     destroy_depth();
     for(auto view:image_views_)
@@ -545,6 +597,7 @@ void Renderer::shutdown() noexcept {
     if(device_)vkDeviceWaitIdle(device_);
     destroy_async_pick();
     destroy_swapchain();
+    destroy_rigid_meshes();
     destroy_skin_resources();
     destroy_world_resources();
     destroy_material_resources();
@@ -553,7 +606,11 @@ void Renderer::shutdown() noexcept {
     if(device_) {
         if(completed_)vkDestroyFence(device_,completed_,nullptr);
         if(timing_queries_)vkDestroyQueryPool(device_,timing_queries_,nullptr);
+        if(material_timing_queries_)
+            vkDestroyQueryPool(device_,material_timing_queries_,nullptr);
         if(available_)vkDestroySemaphore(device_,available_,nullptr);
+        if(material_transfer_pool_)
+            vkDestroyCommandPool(device_,material_transfer_pool_,nullptr);
         if(command_pool_)vkDestroyCommandPool(device_,command_pool_,nullptr);
         vkDestroyDevice(device_,nullptr);
     }
@@ -673,10 +730,10 @@ void Renderer::create_swapchain() {
     create_readback();
     create_depth();
     create_pipeline();
+    if(deferred_enabled_){create_deferred_resources();create_hiz_resources();}
     create_world_pipeline();
     create_material_pipeline();
     if(deferred_enabled_) {
-        create_deferred_resources();
         if(hdr_enabled_)create_hdr_resources();
         create_deferred_pipelines();
         if(hdr_enabled_)create_hdr_pipelines();
@@ -691,6 +748,8 @@ void Renderer::create_pipeline() {
     };
     shader(shaders::basic_vertex,std::size(shaders::basic_vertex),vertex_shader_);
     shader(shaders::basic_fragment,std::size(shaders::basic_fragment),fragment_shader_);
+    shader(shaders::pick_id_fragment,std::size(shaders::pick_id_fragment),
+           pick_id_fragment_shader_);
     VkPushConstantRange forward_fog_push{};
     forward_fog_push.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
     forward_fog_push.offset=0;
@@ -761,6 +820,9 @@ void Renderer::create_pipeline() {
     // swapchain BGRA/sRGB format, preventing ID corruption by gamma encoding.
     VkFormat const pick_format=VK_FORMAT_R8G8B8A8_UNORM;
     rendering.pColorAttachmentFormats=&pick_format;
+    // The previous ID pipeline reused basic.frag: height fog changed
+    // RGB24 token bytes and destroyed object selection in textured worlds.
+    stages[1].module=pick_id_fragment_shader_;
     check(create_cached_graphics_pipelines(1,&pi,&pick_pipeline_),
           "vkCreateGraphicsPipelines(ID picking)");
 }

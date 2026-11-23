@@ -58,7 +58,7 @@ def verify(player:Path) -> None:
     try:
         with tempfile.TemporaryDirectory(prefix="northstar-ui-root-e2e-") as temp:
             project=Path(temp)/"Project"
-            shutil.copytree(ROOT/"Projects/NorthStarFirstPersonPlatform",project)
+            shutil.copytree(ROOT.parent/"Projects/NorthStarFirstPersonPlatform",project)
             (project/"scripts/main.js").write_text(SOURCE,encoding="utf-8")
             result=run_direct(player,project,seconds=30)
             start=result["markers"]["scripting_start"]

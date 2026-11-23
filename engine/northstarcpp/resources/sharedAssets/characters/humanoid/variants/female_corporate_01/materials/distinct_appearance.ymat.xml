@@ -1,0 +1,195 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="neck" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hands" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="skin_body" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="face_business_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@face_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@face_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt_business_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_4" blend="mix" mask="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_layer_4_mask" mask_channel="r" opacity="0.40000001" scale_u="60" scale_v="60" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.07305,0.064649999,0.089709997,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_layer_4_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_layer_4_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shirt_layer_4_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="jacket_business_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_2" blend="mix" mask="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_mask" mask_channel="r" opacity="0.60000002" scale_u="40" scale_v="40" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.063809998,0.063809998,0.063809998,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="jacket_business_1" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_2" blend="mix" mask="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_mask" mask_channel="r" opacity="0.60000002" scale_u="40" scale_v="40" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.063809998,0.063809998,0.063809998,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_jacket_layer_2_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="jacket_business_2" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@jacket_business_2_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@jacket_business_2_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="jacket_business_3" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@jacket_business_3_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@jacket_business_3_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="jeans" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@jeans_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@jeans_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@jeans_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shoes_business_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_1" blend="mix" mask="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_layer_1_mask" mask_channel="r" opacity="1" scale_u="4" scale_v="4" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.035610002,0.035610002,0.035610002,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_layer_1_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_layer_1_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@business_shoes_layer_1_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="hair_corporate_0" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_corporate_01/textures/distinct_appearance.ytd@hair_albedo" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

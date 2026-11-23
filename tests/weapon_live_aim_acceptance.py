@@ -148,7 +148,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="northstar-aim-qa-") as t:
         base=Path(t)
         game=base/"game"
-        shutil.copytree(ROOT/"Projects/AbbyPistolDemo",game)
+        shutil.copytree(ROOT.parent/"Projects/AbbyPistolDemo",game)
         source_path=game/"assets/scripts/main.js"
         source=source_path.read_text(encoding="utf-8")
         assert source.count("Factory.weapon({")==1

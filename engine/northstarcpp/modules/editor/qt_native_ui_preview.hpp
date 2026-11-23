@@ -14,6 +14,8 @@
 #include <QWheelEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTimer>
+#include <QPointer>
 #include <QWidget>
 #include <algorithm>
 #include <cmath>
@@ -29,11 +31,14 @@ public:
         : QWidget(parent), module_(NORTHSTARCPP_CAPABILITY_UI),
           base_(*module_.query<NorthStarUIApi>(NORTHSTARCPP_UI_ABI)),
           raster_(module_.query_extension<NorthStarUIRasterApi>(NORTHSTARCPP_UI_RASTER_ABI)),
-          input_(module_.query_extension<NorthStarUIInputApi>(NORTHSTARCPP_UI_INPUT_ABI)) {
-        if (!raster_) throw std::runtime_error("UI native raster ABI is unavailable");
+          input_(module_.query_extension<NorthStarUIInputApi>(NORTHSTARCPP_UI_INPUT_ABI)),
+          html_(module_.query_extension<NorthStarUIHtmlApi>(NORTHSTARCPP_UI_HTML_ABI)),
+          frame_(module_.query_extension<NorthStarUIFrameApi>(NORTHSTARCPP_UI_FRAME_ABI)) {
+        if (!raster_) throw std::runtime_error("Selected UI provider lacks raster ABI");
         NorthStarUIConfig config{sizeof(NorthStarUIConfig),0,nullptr};
         require(base_.create_context(&config,&context_));
         auto root=create(NORTHSTAR_UI_ROOT,0,"preview");
+        previewRoot_=root;
         auto panel=create(NORTHSTAR_UI_PANEL,root,"inspector");
         set(panel,"background",rgba(0x1a2738ff));
         set(panel,"width",number(430));
@@ -55,20 +60,104 @@ public:
         setMouseTracking(true);
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_InputMethodEnabled,true);
+        // Chromium's off-screen output is asynchronous: keep the CEF
+        // context alive and pump it even without incoming Qt events.
+        if(module_.provider()=="cef") {
+            cefPumpTimer_=new QTimer(this);
+            QObject::connect(cefPumpTimer_,&QTimer::timeout,this,[this]{
+                if(!context_)return;
+                if(base_.pump_events(context_)!=NORTHSTAR_UI_OK) {
+                    cefPumpTimer_->stop();
+                    return;
+                }
+                if(frame_) {
+                    std::uint64_t serial=0;
+                    if(frame_->get_serial(context_,&serial)==NORTHSTAR_UI_OK) {
+                        if(serial==lastObservedFrameSerial_)return;
+                        lastObservedFrameSerial_=serial;
+                    }
+                }
+                update();
+            });
+            cefPumpTimer_->start(16);
+        }
     }
     ~NativeUIPreview() override {
+        if(cefPumpTimer_)cefPumpTimer_->stop();
         if(context_)base_.destroy_context(context_);
     }
     unsigned clickCount() const noexcept { return clicks_; }
+    bool supportsHtmlCss() const noexcept {return html_!=nullptr;}
+    // Use the provider-owned HTML5 renderer, not a WebView substitute. The
+    // trusted caller must read project/shared UI assets through the VFS.
+    void showHtmlFragment(QString const& markup,QString const& css) {
+        if(!html_)throw std::runtime_error("CEF HTML/CSS provider is not selected");
+        auto const bytes=markup.toUtf8();
+        auto const stylesheet=css.toUtf8();
+        if(bytes.isEmpty() || bytes.size()>262144 || stylesheet.size()>131072)
+            throw std::invalid_argument("HTML/CSS asset exceeds safe limits");
+        auto const oldRoot=previewRoot_;
+        NorthStarUIHandle nextRoot=0, panel=0;
+        try {
+            auto rootDesc=ui::element(NORTHSTAR_UI_ROOT,0,"htmlPreview");
+            require(base_.create_element(context_,&rootDesc,&nextRoot));
+            auto panelDesc=ui::element(NORTHSTAR_UI_PANEL,nextRoot,"htmlPanel");
+            require(base_.create_element(context_,&panelDesc,&panel));
+            auto logicalWidth=ui::number(std::max(1,width()));
+            auto logicalHeight=ui::number(std::max(1,height()));
+            require(base_.set_property(context_,nextRoot,ui::string("width"),
+                                       &logicalWidth));
+            require(base_.set_property(context_,nextRoot,ui::string("height"),
+                                       &logicalHeight));
+            require(base_.set_property(context_,panel,ui::string("width"),
+                                       &logicalWidth));
+            require(base_.set_property(context_,panel,ui::string("height"),
+                                       &logicalHeight));
+            auto const responsive=ui::text("width:100%;height:100%;");
+            require(base_.set_property(context_,nextRoot,ui::string("css"),
+                                       &responsive));
+            require(base_.set_property(context_,panel,ui::string("css"),
+                                       &responsive));
+            require(html_->set_markup(context_,panel,
+                    ui::string(std::string_view(bytes.constData(),bytes.size()))));
+            require(html_->set_stylesheet(context_,
+                    ui::string(std::string_view(stylesheet.constData(),
+                                                stylesheet.size()))));
+        }catch(...) {
+            if(nextRoot)base_.destroy_element(context_,nextRoot);
+            throw;
+        }
+        if(oldRoot)require(base_.destroy_element(context_,oldRoot));
+        previewRoot_=nextRoot;
+        button_=inputHandle_=0;
+        orderedHandles_.clear();
+        namesByHandle_.clear();
+        buffer_=QImage();
+        update();
+    }
+    void applyCefStylesheet(QString const& css) {
+        if(!html_)throw std::runtime_error("CEF HTML/CSS provider is not selected");
+        auto bytes=css.toUtf8();
+        if(bytes.size()>131072)
+            throw std::invalid_argument("CSS exceeds 128 KiB");
+        require(html_->set_stylesheet(context_,
+                ui::string(std::string_view(bytes.constData(),bytes.size()))));
+        update();
+    }
     void onElementClicked(std::function<void(QString)> callback) {
         selected_=std::move(callback);
+    }
+    // Generic HTML data-action (e.g. actor:<id>) is an engine.ui event value.
+    // Dispatch outside CEF's synchronous pump to avoid reentrant provider calls.
+    void onHtmlAction(std::function<void(QString)> callback) {
+        htmlAction_=std::move(callback);
     }
     // Move preview elements without substituting a Qt rasterizer for the
     // engine provider. Callback receives logical-pixel drag displacement.
     void onElementDragged(std::function<void(QString,QPointF)> callback) {
         dragged_=std::move(callback);
     }
-    // Preview the exact serialized UI asset through engine.ui.native.
+    // Preview serialized UI assets through the selected engine.ui provider.
     // Failed imports leave the previous preview intact.
     void showAsset(QJsonObject const& document) {
         if(!QStringList{"northstar.ui/1","northstar.ui/2"}.contains(document.value("schema").toString()))
@@ -93,9 +182,11 @@ public:
                 throw std::invalid_argument("Invalid UI design token");
         if(nodes.size()>256)
             throw std::invalid_argument("UI document exceeds 256 nodes");
+        const bool reuseCef=(module_.provider()=="cef");
         NorthStarUIConfig cfg{sizeof(NorthStarUIConfig),0,nullptr};
-        void* replacement=nullptr;
-        require(base_.create_context(&cfg,&replacement));
+        void* replacement=reuseCef?context_:nullptr;
+        if(!reuseCef)require(base_.create_context(&cfg,&replacement));
+        NorthStarUIHandle newRoot=0;
         std::unordered_map<std::string,NorthStarUIHandle> handles;
         std::vector<std::pair<QString,NorthStarUIHandle>> ordered;
         try {
@@ -107,7 +198,8 @@ public:
                 require(base_.create_element(replacement,&desc,&result));
                 return result;
             };
-            handles.emplace("",createIn(NORTHSTAR_UI_ROOT,0,"preview"));
+            newRoot=createIn(NORTHSTAR_UI_ROOT,0,"preview");
+            handles.emplace("",newRoot);
             QRegularExpression valid("^[A-Za-z][A-Za-z0-9_.-]{0,63}$");
             for(auto const& item:nodes) {
                 if(!item.isObject())throw std::invalid_argument("Invalid UI node");
@@ -188,11 +280,21 @@ public:
             }
             require(base_.set_event_callback(replacement,&NativeUIPreview::onEvent,this));
         }catch(...) {
-            base_.destroy_context(replacement);
+            if(reuseCef) {
+                // Transactional CEF refresh: the previous root remains
+                // rendered until the replacement has been fully authored.
+                if(newRoot)base_.destroy_element(replacement,newRoot);
+            } else base_.destroy_context(replacement);
             throw;
         }
-        if(context_)base_.destroy_context(context_);
-        context_=replacement;
+        if(reuseCef) {
+            if(previewRoot_)require(base_.destroy_element(context_,previewRoot_));
+        } else {
+            if(context_)base_.destroy_context(context_);
+            context_=replacement;
+            lastRasterWidth_=lastRasterHeight_=0;
+        }
+        previewRoot_=newRoot;
         namesByHandle_.clear();
         orderedHandles_=std::move(ordered);
         for(const auto& [name,handle]:handles)
@@ -211,7 +313,13 @@ protected:
         if(widthPx>8192||heightPx>8192)return;
         if(buffer_.size()!=QSize(widthPx,heightPx))
             buffer_=QImage(widthPx,heightPx,QImage::Format_RGBA8888);
-        if(base_.resize(context_,widthPx,heightPx,static_cast<float>(dpi))!=NORTHSTAR_UI_OK)return;
+        if(lastRasterWidth_!=widthPx || lastRasterHeight_!=heightPx ||
+           lastRasterDpi_!=static_cast<float>(dpi)) {
+            if(base_.resize(context_,widthPx,heightPx,static_cast<float>(dpi))!=NORTHSTAR_UI_OK)return;
+            lastRasterWidth_=widthPx;
+            lastRasterHeight_=heightPx;
+            lastRasterDpi_=static_cast<float>(dpi);
+        }
         if(raster_->draw_rgba(context_,buffer_.bits(),
                               static_cast<uint32_t>(buffer_.bytesPerLine()),
                               widthPx,heightPx)!=NORTHSTAR_UI_OK)return;
@@ -321,7 +429,7 @@ private:
     }
     void require(int32_t code) {
         if(code!=NORTHSTAR_UI_OK)
-            throw std::runtime_error("engine.ui.native: "+
+            throw std::runtime_error("engine.ui provider: "+
                 std::string(module_.error("UI provider failed").what()));
     }
     NorthStarUIHandle create(uint32_t kind,NorthStarUIHandle parent,const char* name) {
@@ -339,6 +447,17 @@ private:
             auto name=self.namesByHandle_.find(event->target);
             if(name!=self.namesByHandle_.end() && self.selected_)
                 self.selected_(name->second);
+        }
+        if(event && event->kind==NORTHSTAR_UI_EVENT_CLICK &&
+           event->value.kind==NORTHSTAR_UI_VALUE_STRING &&
+           event->value.string.data && event->value.string.length>0 &&
+           event->value.string.length<=128 && self.htmlAction_) {
+            auto const action=QString::fromUtf8(
+                event->value.string.data,int(event->value.string.length));
+            QPointer<NativeUIPreview> live(&self);
+            QTimer::singleShot(0,&self,[live,action] {
+                if(live && live->htmlAction_)live->htmlAction_(action);
+            });
         }
         if(event && event->target==self.button_ && event->kind==NORTHSTAR_UI_EVENT_CLICK)
             ++self.clicks_;
@@ -361,13 +480,21 @@ private:
     const NorthStarUIApi& base_;
     const NorthStarUIRasterApi* raster_;
     const NorthStarUIInputApi* input_;
+    const NorthStarUIHtmlApi* html_;
+    const NorthStarUIFrameApi* frame_;
     void* context_=nullptr;
+    std::uint64_t lastObservedFrameSerial_=0;
+    QTimer* cefPumpTimer_=nullptr;
+    int lastRasterWidth_=0,lastRasterHeight_=0;
+    float lastRasterDpi_=0.f;
+    NorthStarUIHandle previewRoot_=0;
     NorthStarUIHandle button_=0;
     NorthStarUIHandle inputHandle_=0;
     QImage buffer_;
     unsigned clicks_=0,shownClicks_=0;
     std::unordered_map<NorthStarUIHandle,QString> namesByHandle_;
     std::function<void(QString)> selected_;
+    std::function<void(QString)> htmlAction_;
     std::function<void(QString,QPointF)> dragged_;
     std::vector<std::pair<QString,NorthStarUIHandle>> orderedHandles_;
     QPointF dragStart_{},dragDelta_{};

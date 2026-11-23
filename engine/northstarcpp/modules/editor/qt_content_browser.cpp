@@ -1,20 +1,23 @@
 // Native Qt 6 Content Browser for NorthStar Editor.
 // No dependency on HWND, Windows Common Controls, or shell icons.
 #include "qt_content_browser.hpp"
-#include "qt_nsp_icons.hpp"
+#include "content_browser/qt_nsp_icons.hpp"
 #include "qt_content_browser_internal.hpp"
 #include "qt_content_browser_thumbnails.hpp"
 #include <northstarcpp/assets.hpp>
+#include <northstarcpp/material.hpp>
 #include <northstarcpp/sky_project_config.hpp>
 #include <northstarcpp/embedded_script_api.hpp>
 #include "editor_asset_thumbnails.hpp"
+#include "editor_vfs_session_manager.hpp"
+#include "../host/vehicle_rig_xml.hpp"
 #include "qt_asset_preview_dialog.hpp"
 #include "qt_text_asset_editor.hpp"
 #include "qt_audio_preview_dialog.hpp"
 #include "qt_prefab_preview.hpp"
 #include "editor_prefab_composition.hpp"
 #include "editor_asset_material_source.hpp"
-#include "qt_asset_card_delegate.hpp"
+#include "content_browser/qt_asset_card_delegate.hpp"
 #include "qt_content_browser_favorites.hpp"
 #include "asset_browser_query.hpp"
 #include "asset_browser_collections.hpp"
@@ -41,6 +44,7 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QXmlStreamReader>
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -120,6 +124,7 @@ Palette asset_palette(AssetKind kind) {
     case AssetKind::audio:return {QColor("#D8A24E"),"WAV"};
     case AssetKind::scene:return {QColor("#70B7C6"),"LVL"};
     case AssetKind::prefab:return {QColor("#55C29F"),"PFB"};
+    case AssetKind::vehicle:return {QColor("#67B8D4"),"CAR"};
     case AssetKind::character:return {QColor("#B38FD9"),"CHR"};
     case AssetKind::material_function:return {QColor("#d08fd8"),"FUNC"};
     case AssetKind::script:return {QColor("#D97893"),"JS"};
@@ -164,7 +169,12 @@ public:
     Qt::DropActions supportedDragActions() const override {return Qt::CopyAction;}
 };
 }
-QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
+QtContentBrowser::QtContentBrowser(
+    QWidget* parent,std::shared_ptr<api::EngineApiRegistry> registry,
+    bool publish):QWidget(parent),
+    api_registry_(registry?std::move(registry):
+                   std::make_shared<api::EngineApiRegistry>()),
+    publish_api_(publish) {
     ensure_northstar_qt_icons();
     setObjectName("northstarContentBrowser");
     pool_.setMaxThreadCount(2);
@@ -183,31 +193,28 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     auto* root=new QVBoxLayout(this);
     root->setContentsMargins(8,8,8,8);
     root->setSpacing(6);
+    auto* navigation=new QHBoxLayout;
+    navigation->setSpacing(5);
     auto* toolbar=new QHBoxLayout;
     toolbar->setSpacing(5);
-    auto tool=[&](QString const& title,QString const& tip)->QToolButton* {
+    auto tool=[this](QHBoxLayout* row,QString const& title,QString const& tip) {
         auto* button=new QToolButton(this);
         button->setText(title);
         button->setToolTip(tip);
+        button->setAccessibleName(tip);
         button->setCursor(Qt::PointingHandCursor);
         button->setMinimumHeight(31);
-        toolbar->addWidget(button);
+        row->addWidget(button);
         return button;
     };
-    add_=tool("+ Add","Import assets or create a folder");
-    add_->setObjectName("browserAddAsset");
-    import_=tool("Import","Import source files into the project");
-    import_->setObjectName("browserImportAsset");
-    open_content_=tool("Open Content","Select a project Content folder");
-    open_content_->setObjectName("contentRootChooser");
-    back_=tool("‹","Back");
-    forward_=tool("›","Forward");
-    up_=tool("↑","Parent folder");
-    reload_=tool("⟳","Rescan project content");
+    back_=tool(navigation,"‹","Back");
+    forward_=tool(navigation,"›","Forward");
+    up_=tool(navigation,"↑","Parent folder");
     crumb_=new QLabel("Content /",this);
     crumb_->setObjectName("breadcrumb");
     crumb_->setTextFormat(Qt::RichText);
-    crumb_->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
+    crumb_->setTextInteractionFlags(Qt::LinksAccessibleByMouse |
+                                    Qt::LinksAccessibleByKeyboard);
     crumb_->setOpenExternalLinks(false);
     connect(crumb_,&QLabel::linkActivated,this,[this](QString const& href) {
         if(!href.startsWith("crumb:"))return;
@@ -218,17 +225,27 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
         if(count>path.size())return;
         openFolder(path.mid(0,count).join('/'));
     });
-    crumb_->setMinimumWidth(120);
-    crumb_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
-    toolbar->addWidget(crumb_,1);
+    crumb_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    navigation->addWidget(crumb_,1);
+    reload_=tool(navigation,"⟳","Rescan project content");
+    list_mode_=tool(navigation,"List","Toggle grid/list view");
+    auto* viewOptions=tool(navigation,"View","Content Browser view and navigation");
+    viewOptions->setObjectName("assetViewOptions");
+    root->addLayout(navigation);
+    add_=tool(toolbar,"+ Add","Add assets, folders or collections");
+    add_->setObjectName("browserAddAsset");
+    import_=tool(toolbar,"Import","Import source files into the project");
+    import_->setObjectName("browserImportAsset");
+    open_content_=tool(toolbar,"Open Content","Select a project Content folder");
+    open_content_->setObjectName("contentRootChooser");
     search_=new QLineEdit(this);
     search_->setPlaceholderText("Search Content...");
     search_->setClearButtonEnabled(true);
     search_->setMinimumWidth(170);
-    toolbar->addWidget(search_);
+    toolbar->addWidget(search_,1);
     types_=new QComboBox(this);
     for(auto const& item:{"All Assets","Meshes","Materials","Textures","Audio",
-                          "Scenes","Scripts","Animations","Shaders","Other","Prefabs","Characters","Material Functions","Collisions","UI Documents","Particles"})
+                          "Scenes","Scripts","Animations","Shaders","Other","Prefabs","Characters","Material Functions","Collisions","UI Documents","Particles","Vehicles"})
         types_->addItem(item);
     types_->setMinimumWidth(130);
     toolbar->addWidget(types_);
@@ -238,9 +255,6 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     collections_->setMinimumWidth(128);
     collections_->addItem("All Content",QString{});
     toolbar->addWidget(collections_);
-    list_mode_=tool("▦","Toggle grid/list view");
-    auto* viewOptions=tool("View","Show/hide Content Browser panels");
-    viewOptions->setObjectName("assetViewOptions");
     root->addLayout(toolbar);
 
     splitter_=new QSplitter(Qt::Horizontal,this);
@@ -248,7 +262,7 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     folders_->setObjectName("folderTree");
     folders_->setHeaderHidden(true);
     folders_->setIndentation(18);
-    folders_->setMinimumWidth(155);
+    folders_->setMinimumWidth(96);
     folders_->setAnimated(true);
     folders_->setUniformRowHeights(true);
     folders_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -268,6 +282,15 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     grid_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     entries_=new AssetGridModel(this);
     grid_->setModel(entries_);
+    selectActorsUsingAsset_=new QAction("Select Actors Using This Asset",this);
+    selectActorsUsingAsset_->setObjectName("selectActorsUsingAssetAction");
+    selectActorsUsingAsset_->setToolTip(
+        "Select actors with a direct reference to this asset in the open scene");
+    connect(selectActorsUsingAsset_,&QAction::triggered,this,[this] {
+        if(auto const* asset=selectedSceneAsset())
+            emit selectActorsUsingAssetRequested(from8(asset->asset_reference()),
+                                                engine_selected_,asset->is_list_file());
+    });
     for(auto* view:{grid_->viewport(),folders_->viewport()}) {
         view->setAcceptDrops(true);
         view->installEventFilter(this);
@@ -278,7 +301,7 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     grid_->setIconSize(QSize(144,144)); // Only the classic ListMode uses icons.
     grid_->setGridSize(cards->cellSize());
     grid_->setSpacing(10);
-    grid_->setMinimumWidth(260);
+    grid_->setMinimumWidth(120);
 
     // Inspector content may be longer than the dock itself. Keep its
     // scrolling internal so selection never changes the editor dock size.
@@ -286,7 +309,7 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     detailsScroll->setObjectName("assetDetailsScroll");
     detailsScroll->setWidgetResizable(true);
     detailsScroll->setFrameShape(QFrame::NoFrame);
-    detailsScroll->setMinimumSize(160,0);
+    detailsScroll->setMinimumSize(112,0);
     detailsScroll->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Ignored);
     auto* details=new QWidget;
     details->setObjectName("assetDetails");
@@ -336,6 +359,30 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     // UE-style view options keep source, inspector and card list independent.
     // They change visibility only, never force a new dock height.
     auto* viewMenu=new QMenu(viewOptions);
+    auto goToFolder=[this] {
+        if(root_.isEmpty())return;
+        bool accepted=false;
+        QString path=QInputDialog::getText(this,"Go to Asset Folder",
+            engine_selected_?"Folder in Engine Shared Assets":
+                             "Folder in Project Assets",
+            QLineEdit::Normal,folder_,&accepted).trimmed();
+        if(!accepted)return;
+        path.replace('\\','/');
+        path=QDir::cleanPath(QStringLiteral("/")+path).mid(1);
+        auto const* record=activeCatalog().find(path.toUtf8().toStdString());
+        if(!path.isEmpty() && (!record || !record->directory)) {
+            status_->setText("Folder not found in this source: "+path);
+            return;
+        }
+        search_->clear();
+        openFolder(path);
+    };
+    auto* goToFolderAction=viewMenu->addAction("Go to Folder...",this,goToFolder);
+    goToFolderAction->setObjectName("assetGoToFolder");
+    goToFolderAction->setShortcut(QKeySequence("Ctrl+L"));
+    goToFolderAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    addAction(goToFolderAction);
+    viewMenu->addSeparator();
     QSettings viewState(QStringLiteral("Kayla's Systems"),
                         QStringLiteral("NorthStarCpp"));
     auto* sourcesAction=viewMenu->addAction("Show Sources Panel");
@@ -370,6 +417,8 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
     auto* bottom=new QHBoxLayout;
     status_=new QLabel("No project loaded",this);
     status_->setObjectName("assetStatus");
+    status_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    status_->setTextFormat(Qt::PlainText);
     bottom->addWidget(status_,1);
     sort_=new QComboBox(this);
     sort_->setObjectName("assetSortOrder");
@@ -383,8 +432,10 @@ QtContentBrowser::QtContentBrowser(QWidget* parent):QWidget(parent) {
         sort_->setCurrentIndex(std::clamp(
             settings.value("ContentBrowser/Sort",0).toInt(),0,4));
     }
-    bottom->addWidget(new QLabel("Thumbnail Size",this));
+    bottom->addWidget(new QLabel("Size",this));
     zoom_=new QSlider(Qt::Horizontal,this);
+    zoom_->setAccessibleName("Thumbnail size");
+    zoom_->setToolTip("Thumbnail size");
     zoom_->setRange(80,240);
     zoom_->setValue(144);
     zoom_->setMaximumWidth(130);
@@ -418,6 +469,8 @@ QLabel#previewMetadata,QLabel#assetStatus {color:#97a9bd;}
 QSplitter::handle {background:#2c394a;width:4px;}
 QScrollBar:vertical {background:#17202a;width:10px;}
 QScrollBar::handle:vertical {background:#475568;border-radius:4px;}
+QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;border:0;}
+QScrollBar::add-page,QScrollBar::sub-page {background:none;}
 )QSS");
 
     // Editor-focused shortcuts, without changing global editor commands.
@@ -495,6 +548,7 @@ QScrollBar::handle:vertical {background:#475568;border-radius:4px;}
     });
     connect(list_mode_,&QToolButton::clicked,this,[this,cards,listItems] {
         bool const list=grid_->viewMode()==QListView::IconMode;
+        list_mode_->setText(list?"Grid":"List");
         grid_->setViewMode(list?QListView::ListMode:QListView::IconMode);
         grid_->setFlow(list?QListView::TopToBottom:QListView::LeftToRight);
         grid_->setWrapping(!list);
@@ -548,11 +602,21 @@ QtContentBrowser::~QtContentBrowser() {
     pool_.waitForDone();
 }
 void QtContentBrowser::setEditorDockMode(bool enabled) {
+    if(enabled && !editor_dock_mode_)zoom_->setValue(96);
     editor_dock_mode_=enabled;
     // In the unified editor the project manager / scene owns the root.
     // Never offer a second arbitrary directory picker in the asset panel.
     open_content_->setVisible(!enabled);
     open_content_->setEnabled(!enabled);
+    import_->setVisible(!enabled);
+    search_->setMinimumWidth(enabled?70:170);
+    types_->setMinimumWidth(enabled?91:130);
+    collections_->setMinimumWidth(enabled?98:128);
+    for(auto* filter:{types_,collections_}) {
+        filter->setMinimumContentsLength(enabled?8:0);
+        filter->setSizeAdjustPolicy(enabled?QComboBox::AdjustToMinimumContentsLengthWithIcon:
+                                            QComboBox::AdjustToContentsOnFirstShow);
+    }
 }
 void QtContentBrowser::focusSearch() {
     search_->setFocus(Qt::ShortcutFocusReason);
@@ -628,16 +692,19 @@ void QtContentBrowser::setContentRoot(QString const& path) {
     back_history_.clear();forward_history_.clear();
     thumbs_.clear();icons_.clear();pending_.clear();
     project_catalog_=AssetCatalog{};
+    project_api_lease_={};
     catalog_ready_=false;
     entries_->clear();
     visible_items_.clear();
     refresh();
     emit contentRootsChanged(project_root_,engine_root_);
 }
-void QtContentBrowser::revealAsset(QString const& virtualReference) {
+void QtContentBrowser::revealAsset(QString const& virtualReference,
+                                   bool resolveSceneReference) {
     if((project_root_.isEmpty() && engine_root_.isEmpty()) ||
        virtualReference.trimmed().isEmpty())return;
     pending_reveal_=virtualReference;
+    pending_reveal_for_scene_=resolveSceneReference;
     completeReveal();
 }
 void QtContentBrowser::completeReveal() {
@@ -650,17 +717,16 @@ void QtContentBrowser::completeReveal() {
                 if(from8(entry.asset_reference())==path)return &entry;
         return record;
     };
-    if(!locate(activeCatalog(),desired)) {
-        if(locate(engine_selected_?project_catalog_:engine_catalog_,desired))
-            selectAssetSource(!engine_selected_);
-    }
-    auto const* record=activeCatalog().find(desired.toUtf8().toStdString());
-    if(!record) {
-        for(auto const& entry:activeCatalog().entries())
-            if(QString::fromUtf8(entry.asset_reference().c_str())==desired) {
-                record=&entry;
-                break;
-            }
+    auto const* projectFile=pending_reveal_for_scene_?
+        project_catalog_.find(desired.section('@',0,0).toUtf8().toStdString()):nullptr;
+    bool shared=engine_selected_;
+    auto const* record=locate(activeCatalog(),desired);
+    if(projectFile && (!projectFile->directory || projectFile->is_list_file())) {
+        shared=false;
+        record=locate(project_catalog_,desired);
+    } else if(!record) {
+        record=locate(shared?project_catalog_:engine_catalog_,desired);
+        if(record)shared=!shared;
     }
     pending_reveal_.clear();
     if(!record) {
@@ -670,9 +736,17 @@ void QtContentBrowser::completeReveal() {
     auto const virtualPath=QString::fromUtf8(record->virtual_path.c_str());
     auto const destination=record->directory?
         virtualPath:parentVirtual(virtualPath);
-    if(!search_->text().isEmpty())search_->clear();
-    if(types_->currentIndex()!=0)types_->setCurrentIndex(0);
-    openFolder(destination);
+    selectAssetSource(shared);
+    bool const resetFilters=!search_->text().isEmpty() || types_->currentIndex()!=0;
+    {
+        QSignalBlocker blockSearch(search_),blockType(types_);
+        search_->clear();
+        types_->setCurrentIndex(0);
+    }
+    if(destination==folder_ && active_collection_.isEmpty() && resetFilters)
+        populateItems();
+    else
+        openFolder(destination);
     for(int row=0;row<entries_->rowCount();++row) {
         auto const index=entries_->index(row,0);
         if(index.data(role_reference).toString()==desired ||
@@ -701,6 +775,8 @@ void QtContentBrowser::refresh() {
                 item->data(0,role_path).toString());
     }
     auto const version=++generation_;
+    auto scanClock=std::make_shared<QElapsedTimer>();
+    scanClock->start();
     ++registry_generation_;
     registry_.reset();
     git_decorations_.clear();
@@ -720,10 +796,12 @@ void QtContentBrowser::refresh() {
     if(!hasProject && !hasEngine) {
         project_catalog_=AssetCatalog{};
         engine_catalog_=AssetCatalog{};
+        publishAssetApis();
         entries_->clear();
         visible_items_.clear();
         populateTree();
         status_->setText("Open a project or connect Engine Shared Assets.");
+        emit indexReport(version,0,0,0,"EMPTY");
         updateBreadcrumb();
         updateDetails();
         return;
@@ -731,16 +809,21 @@ void QtContentBrowser::refresh() {
     status_->setText("Indexing Project and Engine Shared Assets...");
     auto const project=hasProject?project_root_:QString{};
     auto const engine=hasEngine?engine_root_:QString{};
-    using Sources=std::pair<AssetCatalog,AssetCatalog>;
+    struct Sources {
+        AssetCatalog first,second;
+        std::shared_ptr<IAssetCatalogReader> project_api,shared_api;
+    };
     auto* watcher=new QFutureWatcher<Sources>(this);
     connect(watcher,&QFutureWatcher<Sources>::finished,this,
             [this,watcher,version,folderBefore,sourceBefore,currentBefore,
-             selectedBefore,scrollBefore,expandedBefore] {
+             selectedBefore,scrollBefore,expandedBefore,scanClock] {
         try {
             auto result=watcher->result();
             if(version==generation_) {
                 project_catalog_=std::move(result.first);
                 engine_catalog_=std::move(result.second);
+                publishAssetApis(std::move(result.project_api),
+                                 std::move(result.shared_api));
                 catalog_ready_=true;
                 configureFileWatching();
                 scheduleDependencyIndex();
@@ -793,10 +876,18 @@ void QtContentBrowser::refresh() {
                     updateDetails();
                 }
                 completeReveal();
+                emit indexReport(version,
+                    static_cast<int>(project_catalog_.entries().size()),
+                    static_cast<int>(engine_catalog_.entries().size()),
+                    scanClock->elapsed(),"PASS");
+            }else {
+                emit indexReport(version,0,0,scanClock->elapsed(),"STALE");
             }
         }catch(std::exception const& e) {
             if(version==generation_)
                 status_->setText(QString::fromUtf8(e.what()));
+            if(version==generation_)
+                emit indexReport(version,0,0,scanClock->elapsed(),"FAIL");
         }
         watcher->deleteLater();
     });
@@ -806,11 +897,32 @@ void QtContentBrowser::refresh() {
             result.first.scan(native(project),100000);
         if(!engine.isEmpty())
             result.second.scan(native(engine),100000,true);
+        // Materialize public snapshots on the indexing worker, not the UI
+        // thread: copying large NEF8 indexes must not stall dock interaction.
+        result.project_api=std::make_shared<AssetCatalogSnapshot>(result.first);
+        result.shared_api=std::make_shared<AssetCatalogSnapshot>(result.second);
         return result;
     }));
 }
+void QtContentBrowser::publishAssetApis(
+    std::shared_ptr<IAssetCatalogReader> project,
+    std::shared_ptr<IAssetCatalogReader> shared) {
+    if(!publish_api_)return;
+    // Publish immutable snapshots, never raw pointers into a reindexed catalog.
+    // On normal refresh the snapshots are built by QtConcurrent's worker.
+    if(!project)project=std::make_shared<AssetCatalogSnapshot>(project_catalog_);
+    if(!shared)shared=std::make_shared<AssetCatalogSnapshot>(engine_catalog_);
+    project_api_lease_=api_registry_->publishOwned<IAssetCatalogReader>(
+        {"engine.editor.assets.project","northstar.editor",1,0,api::ApiContext::editor},
+        std::move(project));
+    shared_api_lease_=api_registry_->publishOwned<IAssetCatalogReader>(
+        {"engine.editor.assets.shared","northstar.editor",1,0,api::ApiContext::editor},
+        std::move(shared));
+}
 int QtContentBrowser::recordCount() const {
-    return static_cast<int>(activeCatalog().entries().size());
+    auto service=assetCatalogApi(engine_selected_);
+    return service?static_cast<int>(service->count()):
+                   static_cast<int>(activeCatalog().entries().size());
 }
 int QtContentBrowser::visibleCount() const {return entries_->rowCount();}
 QImage QtContentBrowser::cachedThumbnail(QString const& path) const {
@@ -840,6 +952,8 @@ void QtContentBrowser::populateTree() {
     for(int source=0;source!=2;++source) {
         auto const shared=source==1;
         auto const& catalog=shared?engine_catalog_:project_catalog_;
+        auto reader=assetCatalogApi(shared);
+        auto const& records=reader?reader->records():catalog.entries();
         auto const path=shared?engine_root_:project_root_;
         auto* root=new QTreeWidgetItem(folders_,{
             shared?"Engine Shared Assets":"Project Assets"});
@@ -854,7 +968,7 @@ void QtContentBrowser::populateTree() {
         lookup.insert(QString{},root);
         std::vector<QString> paths;
         paths.reserve(catalog.entries().size());
-        for(auto const& rec:catalog.entries())
+        for(auto const& rec:records)
             if(rec.directory)paths.push_back(from8(rec.virtual_path));
         std::sort(paths.begin(),paths.end(),
                   [](QString const& a,QString const& b) {
@@ -866,7 +980,8 @@ void QtContentBrowser::populateTree() {
             auto* item=new QTreeWidgetItem(owner,{folder.section('/',-1)});
             item->setData(0,role_path,folder);
             item->setData(0,role_source,source);
-            auto const* record=catalog.find(folder.toUtf8().toStdString());
+            auto const* record=reader?reader->find(folder.toUtf8().toStdString()):
+                                      catalog.find(folder.toUtf8().toStdString());
             item->setIcon(0,record?iconForDirectory(*record):
                                      iconFor(AssetKind::folder));
             lookup.insert(folder,item);
@@ -890,8 +1005,10 @@ void QtContentBrowser::populateTree() {
         bool const shared=source==1;
         auto const& catalog=shared?engine_catalog_:project_catalog_;
         QString const home=shared?engine_root_:project_root_;
+        auto reader=assetCatalogApi(shared);
         for(QString const& path:browser_favorites::load(home)) {
-            auto const* rec=catalog.find(path.toUtf8().toStdString());
+            auto const* rec=reader?reader->find(path.toUtf8().toStdString()):
+                                   catalog.find(path.toUtf8().toStdString());
             if(!rec || !rec->directory)continue;
             auto* item=new QTreeWidgetItem(favorites,{
                 (shared?"Engine: ":"Project: ")+path.section('/',-1)});
@@ -910,28 +1027,27 @@ void QtContentBrowser::populateTree() {
     updateBreadcrumb();
 }
 void QtContentBrowser::openFolder(QString const& folder,bool history) {
-    if(!active_collection_.isEmpty()) {
+    bool const moved=folder!=folder_;
+    if(moved && !folder.isEmpty()) {
+        auto const* record=activeCatalog().find(folder.toUtf8().toStdString());
+        if(!record || !record->directory)return;
+        if(!record->embedded_engine_api) {
+            try {
+                auto const backing=activeCatalog().backing_file(record->virtual_path);
+                if(record->is_list_file()?
+                        !fs::is_regular_file(backing):!fs::is_directory(backing))
+                    return;
+            } catch(std::exception const&) {return;}
+        }
+    }
+    bool const wasCollection=!active_collection_.isEmpty();
+    if(wasCollection) {
         active_collection_.clear();
         QSignalBlocker blocker(collections_);
         collections_->setCurrentIndex(0);
     }
-    if(folder==folder_)return;
-    if(!folder.isEmpty()) {
-        auto const* record=activeCatalog().find(folder.toUtf8().toStdString());
-        if(!record || !record->directory)return;
-        if(record->embedded_engine_api) {
-            if(history){back_history_.push_back(folder_);forward_history_.clear();}
-            changeFolder(folder);
-            return;
-        }
-        try {
-            auto const backing=activeCatalog().backing_file(record->virtual_path);
-            if(record->is_list_file()?
-                    !fs::is_regular_file(backing):!fs::is_directory(backing))
-                return;
-        } catch(std::exception const&) {return;}
-    }
-    if(history){back_history_.push_back(folder_);forward_history_.clear();}
+    if(!moved && !wasCollection)return;
+    if(moved && history){back_history_.push_back(folder_);forward_history_.clear();}
     changeFolder(folder);
 }
 void QtContentBrowser::browseTo(QString const& virtualFolder) {
@@ -996,6 +1112,12 @@ void QtContentBrowser::openAssetPreview(QString const& virtualPath) {
             emit materialEditorRequested(reference);
             return;
         }
+    }
+    // A .nvehicle is a visual rig asset, not merely an XML document.
+    if(record->kind==AssetKind::vehicle) {
+        openAssetPreviewModal(this,native(root_),
+                              record->asset_reference(),record->kind);
+        return;
     }
     // Text assets are first-class authoring documents, not binary preview tiles.
     // Shared engine resources remain inspectable but never writable here.
@@ -1274,8 +1396,10 @@ void QtContentBrowser::populateItems() {
     for(QString const& path:collectionList)collectionSet.insert(path);
     auto choice=types_->currentIndex();
     std::vector<AssetRecord const*> matches;
-    matches.reserve(activeCatalog().entries().size());
-    for(auto const& rec:activeCatalog().entries()) {
+    auto reader=assetCatalogApi(engine_selected_);
+    auto const& records=reader?reader->records():activeCatalog().entries();
+    matches.reserve(records.size());
+    for(auto const& rec:records) {
         auto path=from8(rec.virtual_path);
         if(!active_collection_.isEmpty() &&
            !collectionSet.contains(path))continue;
@@ -1297,6 +1421,7 @@ void QtContentBrowser::populateItems() {
             case 8:desired=AssetKind::shader;break;
             case 9:desired=AssetKind::other;break;
             case 15:desired=AssetKind::particle;break;
+            case 16:desired=AssetKind::vehicle;break;
         case 14:desired=AssetKind::ui_document;break;
             case 10:desired=AssetKind::prefab;break;
             case 11:desired=AssetKind::character;break;
@@ -1357,7 +1482,7 @@ void QtContentBrowser::populateItems() {
         visible_items_.insert(path,item);
     }
     QString status=QString::number(entries_->rowCount())+" items  |  "+
-                   QString::number(activeCatalog().entries().size())+" indexed";
+                   QString::number(records.size())+" indexed";
     if(activeCatalog().truncated())status+="  |  index limit reached";
     status_->setText(status);
     updateBreadcrumb();
@@ -1390,7 +1515,7 @@ void QtContentBrowser::queueThumbnail(QString const& path) {
     const auto k=rec->kind;
     if(!isImage(path) && k!=AssetKind::texture &&
        k!=AssetKind::mesh && k!=AssetKind::material &&
-       k!=AssetKind::prefab)return;
+       k!=AssetKind::prefab && k!=AssetKind::vehicle)return;
     auto const version=thumbnail_generation_;
     auto const base=root_;
     auto const physical=from8(rec->container_path.empty()?
@@ -1452,24 +1577,38 @@ void QtContentBrowser::updateDetails() {
     auto index=grid_->currentIndex();
     auto kind=static_cast<AssetKind>(index.data(role_kind).toInt());
     audio_preview_->setVisible(kind==AssetKind::audio);
+    auto reader=assetCatalogApi(engine_selected_);
+    auto const* rec=reader?reader->find(selected.toUtf8().toStdString()):
+                           activeCatalog().find(selected.toUtf8().toStdString());
     auto filename=selected.section('/',-1);
-    if(auto const* selectedRecord=activeCatalog().find(
-            selected.toUtf8().toStdString());
-       selectedRecord && selectedRecord->is_virtual_entry())
-        filename=from8(selectedRecord->filename);
+    if(rec && rec->is_virtual_entry())
+        filename=from8(rec->filename);
     preview_name_->setText(filename);
     preview_name_->setToolTip(filename);
     if(thumbs_.contains(selected)) {
         preview_icon_->setPixmap(QPixmap::fromImage(thumbs_[selected]).scaled(
             190,190,Qt::KeepAspectRatio,Qt::SmoothTransformation));
     } else {
-        auto const* selectedRecord=activeCatalog().find(selected.toUtf8().toStdString());
-        auto const icon=selectedRecord?
-            iconForRecord(*selectedRecord):iconFor(kind);
+        auto const icon=rec?iconForRecord(*rec):iconFor(kind);
         preview_icon_->setPixmap(icon.pixmap(130,130));
     }
     QString info=QString::fromLatin1(kind_name(kind))+"\nContent / "+selected;
-    auto const* rec=activeCatalog().find(selected.toUtf8().toStdString());
+
+    if(rec && kind==AssetKind::vehicle) {
+        try {
+            auto assets=EditorVfsSessionManager::instance().acquire_content(native(root_));
+            auto const bytes=assets->read(selected.toUtf8().toStdString());
+            auto rig=parse_vehicle_rig_xml(std::string_view(
+                reinterpret_cast<char const*>(bytes.data()),bytes.size()));
+            info+="\nWheels: "+QString::number(rig.wheels.size());
+            info+="\nSeats: "+QString::number(rig.seats.size());
+            info+="\nMass: "+QString::number(rig.setup.mass,'f',0)+" kg";
+            info+="\nContact: "+QString::fromStdString(rig.contact_mode);
+            info+="\nModel: "+QString::fromStdString(rig.visual_mesh);
+        }catch(std::exception const& e) {
+            info+="\nInvalid vehicle: "+QString::fromUtf8(e.what());
+        }
+    }
     if(rec && kind==AssetKind::prefab) {
         try {
             info+="\n"+prefab_preview::details(
@@ -1482,7 +1621,7 @@ void QtContentBrowser::updateDetails() {
         try {
             QFile function(qt(activeCatalog().backing_file(rec->virtual_path)));
             if(!function.open(QIODevice::ReadOnly) ||
-               function.size()>32768)
+               function.size()>qint64(northstarcpp::material_graph_limits::max_source_bytes))
                 throw std::runtime_error("Cannot read bounded Material Function");
             QJsonParseError parse{};
             auto doc=QJsonDocument::fromJson(function.readAll(),&parse);
@@ -1510,7 +1649,33 @@ void QtContentBrowser::updateDetails() {
             info+="\nInvalid Material Function: "+QString::fromUtf8(e.what());
         }
     }
-    if(rec && kind==AssetKind::character) {
+    if(rec && kind==AssetKind::character &&
+       fs::path(rec->virtual_path).filename()=="character.xml") {
+        QFile source(qt(activeCatalog().backing_file(rec->virtual_path)));
+        if(!source.open(QIODevice::ReadOnly))
+            info+="\nCharacter XML unavailable";
+        else {
+            QXmlStreamReader xml(source.readAll());
+            if(xml.readNextStartElement() &&
+               xml.name()==QStringLiteral("Character")) {
+                info+="\nPrefab: "+xml.attributes().value("prefab").toString();
+                info+="\nResource owner: "+
+                    xml.attributes().value("resourceOwner").toString();
+                while(xml.readNextStartElement()) {
+                    if(xml.name()==QStringLiteral("Resources")) {
+                        auto const resources=xml.attributes();
+                        info+="\nModel: "+resources.value("model").toString();
+                        info+="\nSkeleton: "+resources.value("skeleton").toString();
+                        info+="\nAnimation catalog: "+
+                            resources.value("animationLibrary").toString();
+                    }
+                    xml.skipCurrentElement();
+                }
+                if(xml.hasError())
+                    info+="\nInvalid character XML: "+xml.errorString();
+            } else info+="\nInvalid character XML root";
+        }
+    } else if(rec && kind==AssetKind::character) {
         try {
             QFile manifest(qt(activeCatalog().backing_file(rec->virtual_path)));
             if(!manifest.open(QIODevice::ReadOnly) ||

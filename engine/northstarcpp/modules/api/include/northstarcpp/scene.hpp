@@ -6,19 +6,23 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <filesystem>
 #include <string>
 #include <vector>
 
-#include <northstarcpp/math.hpp>
+#include <northstarcpp/core/math.hpp>
 
 namespace northstarcpp {
 
 using Vector3 = northstarcpp::math::float3;
 
-// Legacy v1/v2 cap stays at 1024. V3 supports larger partitioned worlds.
-inline constexpr std::size_t max_legacy_scene_objects = 1024;
-inline constexpr std::size_t max_scene_objects = 16384;
+// Object counts are dynamic in all scene versions; codecs validate
+// encoded field widths and available payload bytes instead.
+// This is the current render/frame wire-format address space, NOT a
+// creative/editor scene limit. Large scenes use dynamic CPU containers.
+inline constexpr std::size_t max_scene_objects =
+    static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
 
 // Scene node metadata is kept distinct from an ECS provider implementation.
 // Ids are scene-document stable, not transient ECS handles.

@@ -1,6 +1,6 @@
 #pragma once
 #include "qt_content_browser.hpp"
-#include "qt_asset_card_delegate.hpp"
+#include "content_browser/qt_asset_card_delegate.hpp"
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QFile>

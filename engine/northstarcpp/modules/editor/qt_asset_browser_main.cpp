@@ -1,14 +1,14 @@
 // NorthStar native Qt 6 Content Browser host.
 // QtContentBrowser is owned by Qt Editor; this executable is a QA/compatibility launcher.
 #include "qt_content_browser.hpp"
-#include "qt_nsp_icons.hpp"
+#include "content_browser/qt_nsp_icons.hpp"
 #include "../shared/crash_handler.hpp"
 #include "qt_nac_icons_smoke.hpp"
 #include "qt_git_status_smoke.hpp"
 #include "qt_content_browser_layout_smoke.hpp"
 #include "qt_collision_icons_smoke.hpp"
 #include "qt_menu_theme.hpp"
-#include "qt_asset_card_delegate.hpp"
+#include "content_browser/qt_asset_card_delegate.hpp"
 #include "qt_prefab_preview.hpp"
 #include "qt_editor_viewport.hpp"
 #include <northstarcpp/scene.hpp>
@@ -623,9 +623,9 @@ int main(int argc,char** argv) {
                 int count;
             };
             std::array<FolderCase,4> const tests{{
-                {"textures/skydome.ytd","Texture","Texture Р В Р’В Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС›Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· ", "#4DBA87",5},
-                {"models/skydome.ydd","Mesh","Mesh Р В Р’В Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС›Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· embedded","#58A7DB",1},
-                {"materials/skydome.ymat","Material","Material Р В Р’В Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС›Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В· embedded","#A66AD6",3},
+                {"textures/skydome.ytd","Texture",QStringLiteral("Texture \u00b7 "),"#4DBA87",5},
+                {"models/skydome.ydd","Mesh",QStringLiteral("Mesh \u00b7 embedded"),"#58A7DB",1},
+                {"materials/skydome.ymat","Material",QStringLiteral("Material \u00b7 embedded"),"#A66AD6",3},
                 {"","Folder","Folder","#C99A52",3}
             }};
             int checked=0;
@@ -636,7 +636,11 @@ int main(int argc,char** argv) {
                 if(tc.parent.isEmpty())
                     okay=view->visibleCount()>=tc.count;
                 else okay=view->visibleCount()==tc.count;
-                if(!okay)break;
+                if(!okay) {
+                    std::cerr<<"Asset card fixture "<<tc.parent.toStdString()
+                             <<" has "<<view->visibleCount()<<" visible entries\n";
+                    break;
+                }
                 int const target=tc.parent.isEmpty()?0:grid->model()->rowCount();
                 int const checkCount=tc.parent.isEmpty()?1:target;
                 for(int row=0;row<checkCount && okay;++row) {

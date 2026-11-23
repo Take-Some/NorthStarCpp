@@ -1,0 +1,87 @@
+#version 450
+// Previous-frame Hi-Z GPU visibility -> native VkDrawIndirectCommand.
+// Conventional depth: pyramid stores MAX (farthest occluder) and receiver
+// nearest Z must be strictly behind ALL covered conservative mip cells.
+// No CPU visibility readback is required in normal rendering.
+layout(local_size_x=64,local_size_y=1,local_size_z=1) in;
+layout(set=0,binding=0) uniform sampler2D hiz_depth;
+struct Candidate {
+    vec4 bounds_uv;      // u_min,v_min,u_max,v_max
+    vec4 depth_info;     // x=nearest projected depth; y=1 if eligible
+    uvec4 draw;          // vertexCount,instanceCount,firstVertex,firstInstance
+};
+layout(std430,set=0,binding=1) readonly buffer Candidates {
+    Candidate items[];
+} candidates;
+layout(std430,set=0,binding=2) writeonly buffer DrawCommands {
+    uvec4 commands[];
+} indirect;
+layout(push_constant) uniform Params {
+    uint draw_count;
+    uint viewport_width;
+    uint viewport_height;
+    uint mip_count;
+} params;
+void main() {
+    uint index=gl_GlobalInvocationID.x;
+    if(index>=params.draw_count)return;
+    Candidate candidate=candidates.items[index];
+    uvec4 command=candidate.draw;
+    if(command.x==0u || command.y==0u || candidate.depth_info.y<.5) {
+        indirect.commands[index]=command;
+        return;
+    }
+    vec4 bounds=candidate.bounds_uv;
+    if(any(isnan(bounds)) || isnan(candidate.depth_info.x) ||
+       any(lessThan(bounds.xy,vec2(0.))) ||
+       any(greaterThan(bounds.zw,vec2(1.))) ||
+       any(lessThanEqual(bounds.zw,bounds.xy))) {
+        indirect.commands[index]=command;
+        return;
+    }
+    vec2 extent_px=(bounds.zw-bounds.xy)*
+                   vec2(params.viewport_width,params.viewport_height);
+    // Source mip 0 stores 2x2 of scene depth. Choose a level whose texel
+    // covers >= the longest candidate screen dimension. A rect can then
+    // cover at most two, exceptionally three, texels per dimension.
+    uint mip=uint(clamp(ceil(log2(max(max(extent_px.x,extent_px.y),2.)))-1.,
+                        0.,float(params.mip_count-1u)));
+    uvec2 active_size=uvec2(params.viewport_width,params.viewport_height);
+    for(uint level=0u;level<=mip;++level)
+        active_size=(active_size+uvec2(1u))/uvec2(2u);
+    active_size=max(active_size,uvec2(1u));
+    vec2 source_extent=vec2(params.viewport_width,params.viewport_height);
+    // Pixel-space inclusive bounds avoid accidentally ignoring an edge cell.
+    vec2 px0=floor(bounds.xy*source_extent);
+    vec2 px1=ceil(bounds.zw*source_extent)-vec2(1.);
+    float mip_texel_size=exp2(float(mip+1u));
+    ivec2 min_cell=clamp(ivec2(floor(px0/mip_texel_size)),
+                         ivec2(0),ivec2(active_size)-ivec2(1));
+    ivec2 max_cell=clamp(ivec2(floor(px1/mip_texel_size)),
+                         min_cell,ivec2(active_size)-ivec2(1));
+    ivec2 covered=max_cell-min_cell+ivec2(1);
+    // Skip when the projected footprint cannot be covered by our bounded
+    // read; never falsely occlude due to unexamined texels.
+    if(covered.x>3 || covered.y>3) {
+        indirect.commands[index]=command;
+        return;
+    }
+    float furthest_occluder=0.;
+    for(int y=0;y<3;++y) {
+        if(y>=covered.y)break;
+        for(int x=0;x<3;++x) {
+            if(x>=covered.x)break;
+            float z=texelFetch(hiz_depth,min_cell+ivec2(x,y),int(mip)).r;
+            if(isnan(z) || isinf(z) || z<0. || z>1.) {
+                indirect.commands[index]=command;
+                return;
+            }
+            furthest_occluder=max(furthest_occluder,z);
+        }
+    }
+    // Conservatively biased toward *visible*. Contact/near-plane and
+    // edge uncertainty remain direct draws.
+    bool hidden=candidate.depth_info.x>furthest_occluder+.004;
+    if(hidden)command.y=0u; // GPU suppresses vertex/fragment work.
+    indirect.commands[index]=command;
+}

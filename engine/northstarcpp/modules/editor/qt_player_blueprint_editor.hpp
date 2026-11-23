@@ -2,7 +2,7 @@
 // Edits a transactionally validated Scene copy; caller owns Undo/Redo and save.
 #pragma once
 #include <northstarcpp/player_blueprint.hpp>
-#include "editor_visual_prefab.hpp"
+#include "qt_character_model_picker.hpp"
 #include <northstarcpp/player_controller.hpp>
 #include <northstarcpp/collision_authoring.hpp>
 #include <QCheckBox>
@@ -241,62 +241,20 @@ inline std::optional<Scene> edit(QWidget* owner,Scene const& source,
     meshForm->addRow("Local Offset Z",offsetZ);
     meshForm->addRow(hide);
     addTab(meshPanel,"SkeletalMesh");
-    QObject::connect(browse,&QPushButton::clicked,&dialog,
-        [&dialog,asset,project_root] {
-            auto const file=QFileDialog::getOpenFileName(&dialog,
-                "Choose SkeletalMesh (Project Assets)",
-                QString::fromStdWString(project_root.wstring()),
-                "Models (*.ydd *.ydr *.obj *.gltf *.glb);;All Files (*)");
-            if(file.isEmpty())return;
-            if(project_root.empty()) {
-                QMessageBox::warning(&dialog,"Player Model",
-                    "Save a scene in the project before browsing resources.");
-                return;
-            }
-            auto const candidate=std::filesystem::path(file.toStdWString());
-            std::error_code error;
-            auto relative=std::filesystem::relative(candidate,project_root,error);
-            if(error||relative.empty()||relative.wstring().rfind(L"..",0)==0) {
-                QMessageBox::warning(&dialog,"Player Model",
-                    "The model must be inside the project. Move it to project assets first.");
-                return;
-            }
-            asset->setText(QString::fromStdString(relative.generic_string()));
-        });
-
-    QObject::connect(browsePrefab,&QPushButton::clicked,&dialog,
-        [&dialog,prefab,project_root] {
-            if(project_root.empty()) {
-                QMessageBox::warning(&dialog,"Visual Prefab",
-                    "Save the project before browsing prefab resources.");
-                return;
-            }
-            auto const file=QFileDialog::getOpenFileName(&dialog,
-                "Choose Visual Prefab (.nprefab)",
-                QString::fromStdWString(project_root.wstring()),
-                "NorthStar Prefabs (*.nprefab)");
-            if(file.isEmpty())return;
-            auto const absolute=std::filesystem::path(file.toStdWString());
-            std::vector<std::filesystem::path> bases{project_root,project_root/"assets"};
-            if(auto const shared=asset_paths::locate_shared_root(project_root);
-               !shared.empty())
-                bases.push_back(shared);
-            for(auto const& base:bases) {
-                std::error_code ec;
-                auto const relative=std::filesystem::relative(absolute,base,ec);
-                if(ec || relative.empty() || relative.is_absolute())continue;
-                auto const ref=relative.generic_string();
-                if(player_blueprint::safe_asset(ref) &&
-                   ref.size()>8 && ref.substr(ref.size()-8)==".nprefab") {
-                    try { (void)visual_prefab::locate(project_root,ref); }
-                    catch(std::exception const&){ continue; }
-                    prefab->setText(QString::fromStdString(ref));
-                    return;
-                }
-            }
-            QMessageBox::warning(&dialog,"Visual Prefab",
-                "Choose a prefab located in project, assets or sharedAssets.");
-        });
+    auto pick=[&](QLineEdit* field,QString const& filter) {
+        auto const selected=browse_model(&dialog,project_root,filter);
+        if(!selected)return;
+        if(selected->isEmpty())
+            QMessageBox::warning(&dialog,"Character Asset",
+                "Choose an asset inside the project or sharedAssets.");
+        else field->setText(*selected);
+    };
+    QObject::connect(browse,&QPushButton::clicked,&dialog,[&] {
+        pick(asset,"Models (*.ydd *.ydr *.obj)");
+    });
+    QObject::connect(browsePrefab,&QPushButton::clicked,&dialog,[&] {
+        pick(prefab,"NorthStar Prefabs (*.nprefab)");
+    });
     auto* animationPanel=new QWidget(details);
     auto* animForm=new QFormLayout(animationPanel);
     auto graph=player_blueprint::animation(candidate,layout->mesh);
@@ -355,15 +313,9 @@ inline std::optional<Scene> edit(QWidget* owner,Scene const& source,
                 throw std::invalid_argument("Capsule Height must be at least its diameter");
             if(minPitch->value()>maxPitch->value())
                 throw std::invalid_argument("Camera pitch limits inverted");
-            auto const meshRef=asset->text().trimmed().toStdString();
-            if(!player_blueprint::safe_asset(meshRef))
-                throw std::invalid_argument("Use a valid relative VFS model asset path");
-            auto const prefabRef=prefab->text().trimmed().toStdString();
-            if(!prefabRef.empty() && !project_root.empty()) {
-                // Validate before mutating a saved Scene. The prefab is
-                // authoritative for its native model while Pawn remains owner.
-                (void)visual_prefab::load(project_root,prefabRef);
-            }
+            auto const resolved=resolve_model(project_root,
+                asset->text().trimmed().toStdString(),
+                prefab->text().trimmed().toStdString());
             auto next=candidate;
             if(local->isChecked()!=wasLocal)
                 scene_pawn::set_startup_pawn(next,layout->pawn,local->isChecked());
@@ -399,23 +351,11 @@ inline std::optional<Scene> edit(QWidget* owner,Scene const& source,
             model.hide_in_first_person=hide->isChecked();
             model.skeleton=skeleton->text().trimmed().toStdString();
             model.material=material->text().trimmed().toStdString();
-            model.prefab=prefabRef;
+            model.prefab=resolved.prefab;
             player_blueprint::set_mesh(next,layout->mesh,model);
             auto meshIdx=gameplay::entity_index(next,layout->mesh).value();
-            auto resolvedModel=meshRef;
-            if(!prefabRef.empty() && !project_root.empty()) {
-                // Store the root drawable for native runtime rendering,
-                // in addition to the live prefab link used by editor preview.
-                auto templateScene=visual_prefab::load(project_root,prefabRef);
-                auto root=std::find_if(templateScene.objects.begin(),
-                    templateScene.objects.end(),
-                    [](SceneObject const& o){return o.node.parent==0;});
-                if(root==templateScene.objects.end() || root->node.asset.empty())
-                    throw std::invalid_argument("Visual prefab root has no model");
-                resolvedModel=root->node.asset;
-            }
-            next.objects[meshIdx].node.asset=resolvedModel;
-            next.objects[meshIdx].node.visible=!resolvedModel.empty();
+            next.objects[meshIdx].node.asset=resolved.asset;
+            next.objects[meshIdx].node.visible=true;
             next.objects[meshIdx].position={
                 next.objects[idx].position.x+model.offset.x,
                 next.objects[idx].position.y+model.offset.y,

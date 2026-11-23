@@ -59,7 +59,7 @@ def run(player):
     with tempfile.TemporaryDirectory(prefix="northstar-anim-qa-") as directory:
         base=Path(directory)
         project=base/"project"
-        shutil.copytree(ROOT/"Projects/AbbyPistolDemo",project)
+        shutil.copytree(ROOT.parent/"Projects/AbbyPistolDemo",project)
         script=project/"assets/scripts/main.js"
         script.write_text(script.read_text("utf8")+"\n"+QA_JS,encoding="utf8")
         appdata=base/"localapp"; appdata.mkdir()

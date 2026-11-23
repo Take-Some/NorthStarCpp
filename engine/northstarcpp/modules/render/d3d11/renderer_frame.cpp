@@ -100,7 +100,8 @@ void RendererState::draw(NorthStarRenderFrame const& frame){
                     vertices[v].surface=category;
             }
         }
-        if (mesh_triangles.size()>max_vertex_capacity-vertices.size())
+        if (vertices.size()>max_vertex_capacity ||
+             mesh_triangles.size()>max_vertex_capacity-vertices.size())
             throw std::runtime_error("Mesh geometry exceeds transient GPU budget");
         vertices.insert(vertices.end(),mesh_triangles.begin(),mesh_triangles.end());
         context->UpdateSubresource(camera.get(), 0, nullptr, &view_projection, 0, 0);

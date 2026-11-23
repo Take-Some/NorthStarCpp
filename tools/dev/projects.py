@@ -342,6 +342,21 @@ class ProjectManager:
         self._track(project)
         return self.get(project.directory)
 
+    def import_unreal(self, source: Path, destination: Path | None = None,
+                      *, refresh: bool = False) -> Project:
+        """Create/register a NorthStar staging project from a UE .uproject.
+
+        Performs a non-destructive audit and generates a native NEF8 scene.
+        Proprietary UE binary packages and Blueprints remain pending export
+        and semantic conversion; no opaque .uasset is loaded as NorthStar.
+        """
+        from tools.import_unreal_project import convert
+        src = Path(source).expanduser()
+        target = (Path(destination).expanduser() if destination is not None
+                  else self.root.parent / "Projects" / (src.name + "_NorthStar"))
+        convert(src, target, refresh=refresh)
+        return self.register(target)
+
     def scan(self, folder: Path, depth: int = 3, max_projects: int = 500) -> list[Project]:
         start = Path(folder).expanduser().resolve()
         if not start.is_dir():

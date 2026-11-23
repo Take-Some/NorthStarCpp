@@ -9,6 +9,7 @@
 #include <northstarcpp/material_ymat_authoring.hpp>
 #include <northstarcpp/texture_ytd_authoring.hpp>
 #include <QImageReader>
+#include <QUrl>
 #include <QColor>
 #include <northstarcpp/editor_asset_catalog.hpp>
 #include <QDir>
@@ -184,7 +185,7 @@ QStringList list_material_functions(fs::path const& root) {
         auto relative=string(it->path().lexically_relative(root));
         if(relative.endsWith(".material-function.json",Qt::CaseInsensitive) &&
            safe_virtual_path(bytes(relative)) &&
-           it->file_size(ec)<=32768)
+           it->file_size(ec)<=northstarcpp::material_graph_limits::max_source_bytes)
             records.push_back(relative);
     }
     records.sort(Qt::CaseInsensitive);
@@ -192,6 +193,70 @@ QStringList list_material_functions(fs::path const& root) {
 }
 QStringList list_textures(fs::path const& content_root) {
     return enumerate(content_root,false);
+}
+QString project_texture_from_clipboard(
+    fs::path const& root,QString const& pasted) {
+    QString ref=pasted.trimmed();
+    if(ref.size()>2 && ((ref.front()=='"' && ref.back()=='"') ||
+                        (ref.front()=='\'' && ref.back()=='\'')))
+        ref=ref.mid(1,ref.size()-2);
+    if(ref.startsWith("file:",Qt::CaseInsensitive)) {
+        auto const url=QUrl(ref);
+        if(!url.isLocalFile())
+            throw std::invalid_argument("Clipboard URL is not a local file");
+        ref=url.toLocalFile();
+    }
+    ref=QDir::fromNativeSeparators(ref);
+    if(QDir::isAbsolutePath(ref)) {
+        auto const base=string(root);
+        ref=QDir(base).relativeFilePath(ref);
+    }
+    ref=QDir::cleanPath(ref);
+    if(!is_texture(ref) || !safe_virtual_path(bytes(ref)))
+        throw std::invalid_argument(
+            "Clipboard must contain a project-local texture path");
+    // Native YTD entry references are resolved via their container.
+    auto const physical=ref.left(ref.indexOf('@')<0?ref.size():ref.indexOf('@'));
+    (void)resolve_existing(root,physical);
+    return ref;
+}
+QImage preview_texture_reference(
+    fs::path const& root,QString const& reference,int dimension) {
+    if(reference.isEmpty()||!is_texture(reference))return {};
+    dimension=std::clamp(dimension,32,512);
+    auto const separator=reference.indexOf('@');
+    auto const disk=separator<0?reference:reference.left(separator);
+    auto const physical=resolve_existing(root,disk);
+    std::error_code ec;
+    auto const bytes_on_disk=fs::file_size(physical,ec);
+    if(ec || bytes_on_disk>64u*1024u*1024u)return {};
+    if(disk.endsWith(".ytd",Qt::CaseInsensitive)) {
+        northstarcpp::AssetManager assets;
+        assets.mount_directory("",root,0);
+        auto all=northstarcpp::shared_assets::load_textures(assets,bytes(disk));
+        if(all.empty())return {};
+        auto const selected=separator<0?std::string{}:
+            bytes(reference.mid(separator+1));
+        auto const matching=std::find_if(all.begin(),all.end(),
+            [&](auto const& texture) {
+                return selected.empty()||texture.name==selected;
+            });
+        if(matching==all.end())return {};
+        auto const decoded=northstarcpp::editor_tools::preview_texture(
+            *matching,dimension,0);
+        if(!decoded.valid())return {};
+        QImage view(reinterpret_cast<uchar const*>(decoded.argb.data()),
+            decoded.width,decoded.height,decoded.width*4,
+            QImage::Format_ARGB32);
+        return view.copy();
+    }
+    QImageReader reader(string(physical));
+    reader.setAutoTransform(true);
+    auto const size=reader.size();
+    if(!size.isValid() || size.width()>16384 || size.height()>16384)
+        return {};
+    reader.setScaledSize(size.scaled(dimension,dimension,Qt::KeepAspectRatio));
+    return reader.read();
 }
 fs::path resolve_existing(fs::path const& content_root,QString const& reference) {
     auto const virtual_path=bytes(reference);
@@ -212,8 +277,8 @@ std::string material_function_source(
     if(!name.endsWith(".material-function.json",Qt::CaseInsensitive))
         throw std::invalid_argument("Material Function must use .material-function.json");
     auto path=resolve_existing(root,name);
-    if(fs::file_size(path)>32768)
-        throw std::invalid_argument("Material Function exceeds 32 KiB");
+    if(fs::file_size(path)>northstarcpp::material_graph_limits::max_source_bytes)
+        throw std::invalid_argument("Material Function exceeds CPU source byte budget");
     std::ifstream source(path,std::ios::binary);
     if(!source)throw std::runtime_error("Cannot read Material Function");
     return std::string(std::istreambuf_iterator<char>(source),{});

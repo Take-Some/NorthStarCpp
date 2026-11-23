@@ -74,7 +74,7 @@ inline std::string_view script_capability_group(
     }
     if(capability=="engine.audio") {
         if(method=="play" || method=="playNac")return "engine.audio.playback";
-        if(method=="setVoicePosition")return "engine.audio.spatial";
+        if(method=="setVoicePosition" || method=="setListener")return "engine.audio.spatial";
         return "engine.audio.voices";
     }
     return capability;
@@ -133,7 +133,7 @@ private:
 
 struct SceneScriptTag final {
     static constexpr std::string_view capability="engine.scene";
-    inline static constexpr std::array<std::string_view,15> names{{
+    inline static constexpr std::array<std::string_view,17> names{{
         "spawn",
         "destroy",
         "moveRuntime",
@@ -145,6 +145,8 @@ struct SceneScriptTag final {
         "rotateStatic",
         "setColor",
         "setAnimation",
+        "setAnimationGraph",
+        "setAnimationGraphParameter",
         "setVisualMode",
         "attachBone",
         "attachmentPoint",
@@ -238,12 +240,13 @@ using PlayerScriptBindings=TypedScriptCallbacks<PlayerScriptTag>;
 
 struct AudioScriptTag final {
     static constexpr std::string_view capability="engine.audio";
-    inline static constexpr std::array<std::string_view,6> names{{
+    inline static constexpr std::array<std::string_view,7> names{{
         "playNac",
         "supportsVoices",
         "stopVoice",
         "setVoiceGain",
         "setVoicePosition",
+        "setListener",
         "play"
     }};
 };

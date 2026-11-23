@@ -5,11 +5,13 @@
 // Updated: 2026
 
 #include <northstarcpp/physics.hpp>
+#include <northstarcpp/fps_weapon_effects.hpp>
 #include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/collision_mesh.hpp>
 #include <northstarcpp/collision_hulls.hpp>
 #include <northstarcpp/collision_wireframe.hpp>
 #include <northstarcpp/scene_world.hpp>
+#include <northstarcpp/player_character_motor.hpp>
 
 #include <cmath>
 #include <cstdlib>
@@ -42,6 +44,98 @@ int fail(char const* reason)
 
 int main(int argc,char** argv)
 {
+    if(argc==2 && std::string(argv[1])=="--wind-entities") {
+        Scene const debris=qa::make({
+            {"Airborne debris",{0.f,15.f,0.f},.4f,0xffffff,false,1.f},
+            {"Static trunk",{10.f,0.f,0.f},2.f,0xffffff,false,0.f}
+        });
+        PhysicsScene blown(debris),calm(debris);
+        blown.set_world_wind({0.,.18,90.,0.});
+        blown.set_wind_body_response(0,{1.0,1.2,1.0,12.0});
+        for(int i=0;i<45;++i) {
+            blown.step(1.f/60.f);
+            calm.step(1.f/60.f);
+        }
+        const auto drift=blown.scene().objects[0].position.x-
+                         calm.scene().objects[0].position.x;
+        if(drift<.35f)return fail("Dynamic debris did not respond to world wind");
+        if(blown.scene().objects[1].position.x!=10.f ||
+           debris.objects[0].position.x!=0.f)
+            return fail("Wind moved static geometry or authored source scene");
+        std::cout<<"PASS: debris wind drift="<<drift<<"m; static trunk fixed\n";
+        return 0;
+    }
+    if(argc==2 && std::string(argv[1])=="--rain-contacts") {
+        Scene const scene=qa::make({
+            {"Solid roof",{7.f,3.f,7.f},4.f,0x777777,false,0.f}
+        });
+        PhysicsScene physics(scene);
+        const auto roof=physics.sweep_sphere({7.f,9.f,7.f},
+            {7.f,5.f,7.f},.003f);
+        if(!roof || roof->normal.y<.7f)
+            return fail("Jolt roof collision was not available");
+        FpsWeaponEffects effects;
+        effects.set_vfx_listener({7.f,8.f,7.f});
+        auto& vfx=effects.world_vfx();
+        vfx.precipitation(vfx::WeatherSystem::Type::rain,1.f);
+        vfx.weather_surface_conditions({1.f,0.f,12.f,.5f,1.f,.5f});
+        std::array<WeatherSurfaceContact,5> contacts{};
+        contacts[0]={{7.f,7.f,7.f},{0.f,1.f,0.f},true};
+        vfx.weather_contacts(contacts);
+        vfx::Particle rain_drop{};
+        rain_drop.kind=vfx::ParticleKind::rain;
+        rain_drop.position={7.f,9.f,7.f};
+        rain_drop.velocity={0.f,-20.f,0.f};
+        rain_drop.size=.004f;
+        rain_drop.lifetime=2.f;
+        if(!vfx.pool().spawn(rain_drop))
+            return fail("Could not create rain droplet");
+        effects.advance(.12f,&physics);
+        if(vfx.pool().stats().collided<1)
+            return fail("Real Jolt roof failed to stop the rain");
+        bool splash=false,ripple=false;
+        for(auto const& visual:effects.visuals()) {
+            if(visual.kind==std::uint8_t(vfx::ParticleKind::splash))
+                splash=visual.motion.y>.8f;
+            if(visual.kind==std::uint8_t(vfx::ParticleKind::ripple))
+                ripple=true;
+        }
+        if(!splash||!ripple)
+            return fail("Jolt rain impact did not produce authored splash/ripple visuals");
+        std::cout<<"PASS: Jolt roof physically stops rain and emits splash/ripple\n";
+        return 0;
+    }
+    if(argc==2 && std::string(argv[1])=="--pickup-orientation") {
+        // Dedicated native acceptance for a dropped 0.65 kg pistol.
+        PhysicsScene world(qa::make({
+            {"Unrelated floor block", {0.f,0.f,0.f},2.f,0xffffff,false,0.f}
+        }));
+        SceneObject item;
+        item.name="Physical pickup";
+        item.node.id=90001;
+        item.node.collision=true;
+        item.position={8.f,0.9f,0.f};
+        item.size=0.30f;
+        item.mass=0.65f;
+        auto const slot=world.spawn_runtime(item);
+        world.rotate_runtime(slot,{90.f,0.f,0.f});
+        simulate(world,2);
+        auto const up=world.orientation(slot).transform_direction({0.f,1.f,0.f});
+        if(std::abs(up.z)<0.8f || world.scene().objects[slot].mass!=0.65f)
+            return fail("Physical pickup rotation/mass was not retained by Jolt");
+        simulate(world,90);
+        auto const y=world.scene().objects[slot].position.y;
+        if(y<-.04f || y>.07f)
+            return fail("Physical pickup did not settle on the ground");
+        auto const hit=world.sweep_sphere({8.f,1.2f,0.f},{8.f,-0.3f,0.f},.04f);
+        if(!hit || hit->object_index!=slot)
+            return fail("Physical pickup has no hittable Jolt collision");
+        world.destroy_runtime(slot);
+        if(world.runtime_alive(slot))
+            return fail("Physical pickup was not removed from Jolt");
+        std::cout<<"PASS: 0.65 kg pickup rotates, falls, settles, collides and despawns\n";
+        return 0;
+    }
     Scene const falling=qa::make({
         {"Floor block", {0.f, 0.f, 0.f}, 2.f, 0xffffff, false, 0.f},
         {"Stacked cube", {0.f, 5.f, 0.f}, 1.f, 0xffffff, false, 2.f},
@@ -53,6 +147,23 @@ int main(int argc,char** argv)
     std::string const version = provider == "Jolt" ? "5.6.0" : "3.25";
     if (gravity.provider_name() != provider || gravity.provider_version() != version)
         return fail("Unexpected physics provider or SDK version");
+    // Provider-owned clock, not a render-frame estimate. Jolt and Bullet
+    // both integrate at 120 Hz, and Pause/Single Step never fabricate ticks.
+    if(gravity.completed_fixed_ticks()!=0 ||
+       std::abs(gravity.fixed_step_seconds()-1.0/120.0)>1.e-9)
+        return fail("Physics clock extension missing or invalid");
+    gravity.step(0.f);
+    if(gravity.completed_fixed_ticks()!=0)
+        return fail("Paused physics advanced the fixed-tick clock");
+    gravity.step(1.f/120.f);
+    if(gravity.completed_fixed_ticks()!=1)
+        return fail("One physics tick must advance the clock exactly once");
+    gravity.step(0.f);
+    if(gravity.completed_fixed_ticks()!=1)
+        return fail("Paused physics changed the fixed-tick clock");
+    gravity.step(1.f/60.f);
+    if(gravity.completed_fixed_ticks()!=3)
+        return fail("Two physics substeps were not reflected in clock");
     simulate(gravity, 15);
     if (!(gravity.scene().objects[1].position.y < 4.8f))
         return fail("Gravity did not move the cube");
@@ -61,6 +172,18 @@ int main(int argc,char** argv)
     if (!near(bodies[1].position.y, 2.f) || !near(bodies[2].position.y, 0.f) ||
         bodies[0].position.y != 0.f || falling.objects[1].position.y != 5.f)
         return fail("Ground collision, stacking, or authored scene isolation failed");
+
+    // An origin snapshot changes the reported absolute position, not the
+    // underlying native rigid body. Rebase transactions require a fixed-tick gate.
+    const math::WorldOriginSnapshot epoch{{1000000000.0,0.0,-3000000000.0},27};
+    if(auto local_transform=gravity.body_transform(1)) {
+        const auto absolute=gravity.world_body_position(1,epoch);
+        if(!absolute || std::abs((absolute->x-epoch.position.x)-
+                                local_transform->elements[3][0])>0.001 ||
+           std::abs((absolute->z-epoch.position.z)-
+                    local_transform->elements[3][2])>0.001)
+            return fail("Physics world-position snapshot diverged from native body transform");
+    }
 
     // Continuously translating CityRoot decks carry a physically possessed
     // pawn in world coordinates; static terrain and teleports do not.
@@ -389,7 +512,9 @@ int main(int argc,char** argv)
     simulate(movement, 120, 1.f);
     if (!near(movement.scene().objects[0].position.x, 1.f) ||
         movement.scene().objects[1].position.x != 2.f)
-        return fail("Player did not stop against a static body");
+        { auto hit=movement.sweep_sphere({0.f,1.f,0.f},{3.f,1.f,0.f},.1f,0); auto ev=movement.poll_collision_events(1024);
+std::cerr << "Pawn wall diagnostic x=" << movement.scene().objects[0].position.x << " ray=" << (hit?std::to_string(hit->fraction):"miss") << " hit=" << (hit?std::to_string(hit->object_index):"none") << " events=" << ev.size() << '\n'; for(auto const& contact:ev) std::cerr << "contact " << contact.first_index << "," << contact.second_index << " phase=" << contact.phase << " response=" << contact.response << '\n';
+return fail("Player did not stop against a static body"); }
     PhysicsScene pushing(obstacle);
     simulate(pushing, 60, 0.f, 1.f);
     if (pushing.scene().objects[2].position.z < 2.4f)
@@ -412,9 +537,19 @@ int main(int argc,char** argv)
         one_twenty.step(1.f / 120.f, 1.f, 1.f);
     auto const actual = sixty.scene().objects[0].position;
     auto const expected = one_twenty.scene().objects[0].position;
-    if (!near(actual.x, std::sqrt(8.f)) || !near(actual.x, actual.z) ||
+    // Legacy QA fixture authors a versioned CharacterMotor (5 m/s, 18/s).
+    // Derive the expected fixed-step travel from its actual component instead
+    // of hardcoding the older 4 m/s default (sqrt(8) on one diagonal axis).
+    auto const motor=gameplay::motor_settings(initial,initial.objects[0].node.id);
+    float const alpha=std::clamp(motor.acceleration/120.f,0.f,1.f);
+    float motor_speed=0.f,expected_diagonal=0.f;
+    for(int tick=0;tick<120;++tick) {
+        motor_speed+=(motor.walk_speed-motor_speed)*alpha;
+        expected_diagonal+=motor_speed*(1.f/120.f)/std::sqrt(2.f);
+    }
+    if (!near(actual.x, expected_diagonal) || !near(actual.x, actual.z) ||
         !near(actual.x, expected.x) || !near(actual.y, expected.y))
-        return fail("Fixed timestep or diagonal movement failed");
+        return fail(("Fixed timestep or diagonal movement failed: sixty="+std::to_string(actual.x)+","+std::to_string(actual.z)+" expected="+std::to_string(expected.x)+","+std::to_string(expected.z)).c_str());
 
     sixty.step(std::numeric_limits<float>::quiet_NaN(), 1.f, 1.f);
     if (sixty.scene().objects[0].position.x != actual.x)
@@ -702,11 +837,13 @@ int main(int argc,char** argv)
     if (!spawned_hit || spawned_hit->object_index!=index)
         return fail("Runtime-spawned static entity has no real collision");
     SceneWorld runtime_streaming(authored);
-    runtime_streaming.update({10.f,0.f,0.f}, {}, {}, &runtime.authored_scene());
+    runtime_streaming.update({10.f,0.f,0.f}, {0.f,0.f,0.f}, {}, &runtime.authored_scene());
     (void)runtime.sync_scene_residency(runtime_streaming,{10.f,0.f,0.f});
     if (!cast_spawned())
         return fail("WorldPartition accidentally evicted persistent runtime body");
     runtime.move_static(index,{32.f,1.f,0.f});
+    // Kinematic relocation is applied at the next fixed simulation step.
+    runtime.step(1.f/60.f);
     if (cast_spawned() ||
         !runtime.sweep_sphere({32.f,5.f,0.f},{32.f,2.f,0.f},0.2f))
         return fail("Runtime transform did not update collision");
@@ -726,7 +863,13 @@ int main(int argc,char** argv)
     auto const dynamic_index=runtime.spawn_runtime(spawned);
     if (dynamic_index<=index || !runtime.runtime_alive(dynamic_index))
         return fail("Runtime body ID was reused");
-    simulate(runtime,30);
+    runtime.rotate_runtime(dynamic_index,{90.f,0.f,0.f});
+    simulate(runtime,2);
+    auto const up=runtime.orientation(dynamic_index).transform_direction({0.f,1.f,0.f});
+    if(std::abs(up.z)<0.8f ||
+       std::abs(runtime.scene().objects[dynamic_index].node.rotation.x-90.f)>0.01f)
+        return fail("Dynamic Jolt orientation was not applied to the physics body");
+    simulate(runtime,28);
     if (!(runtime.scene().objects[dynamic_index].position.y<4.5f))
         return fail("Runtime dynamic physics body did not fall");
     runtime.destroy_runtime(dynamic_index);

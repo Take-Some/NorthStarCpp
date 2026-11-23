@@ -1,32 +1,71 @@
 #include "window_app_internal.hpp"
 #include "window_script_bindings.hpp"
 #include "window_script_domain_contracts.hpp"
+#include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/render_shader_reload_api.h>
+#include <northstarcpp/engine_api_script_bridge.hpp>
 #include <cctype>
+#include <cstdlib>
 
-namespace {
-// Source is always a VFS-relative shader asset. GPU providers never receive
-// project file-system paths or arbitrary user-controlled source names.
-bool render_shader_path_valid(std::string const& path,bool compiled=false) {
-    if(path.size()<12 || path.size()>256 ||
-       path.rfind("shaders/",0)!=0 ||
-       path.find("..")!=std::string::npos ||
-       path.find("//")!=std::string::npos ||
-       path.find('\\')!=std::string::npos ||
-       path.find(':')!=std::string::npos)return false;
-    for(unsigned char c:path)
-        if(!(std::isalnum(c)||c=='_'||c=='.'||c=='-'||c=='/'))
-            return false;
-    auto const ext=std::filesystem::u8path(path).extension().string();
-    if(compiled)return ext==".spv"||ext==".dxil";
-    return ext==".hlsl"||ext==".glsl"||ext==".vert"||
-           ext==".frag"||ext==".comp"||ext==".geom"||
-           ext==".tesc"||ext==".tese";
-}
-}
 namespace northstarcpp::window_app_internal {
 
 void App::configure_script_bindings(ScriptRuntime& runtime) {
+    // Route real V8/ScriptRuntime calls through the public Engine API registry.
+    // Player scope publishes discovery only: editor-only interfaces are never
+    // bound into untrusted project scripts or surfaced through reflection.
+    if(!runtime_engine_api_registry)
+        runtime_engine_api_registry=std::make_shared<api::EngineApiRegistry>();
+    runtime_engine_api_lease=runtime_engine_api_registry->
+        publishOwned<api::RuntimeApiDiscoveryTag>(
+            {"engine.registry","northstar.runtime",1,0,api::ApiContext::runtime},
+            std::make_shared<api::RuntimeApiDiscoveryTag>());
+    if(!runtime_engine_api_lease)
+        throw std::runtime_error("Could not register engine.registry discovery");
+    api::ScriptBridgeScope bridge_scope;
+    auto const* trace=std::getenv("NORTHSTARCPP_SCRIPT_API_TRACE");
+    bridge_scope.trace_success=trace && std::string_view(trace)=="1";
+    bridge_scope.diagnostics=[this](api::ScriptBridgeEvent const& event) {
+        if(!script_logger)return;
+        // No argument values, response contents, file paths or exceptions.
+        auto const level=event.outcome=="ERROR"?LogLevel::warn:
+            event.outcome=="SLOW"?LogLevel::info:LogLevel::debug;
+        script_logger->write(level,"engine.script.bridge",
+            "namespace="+event.capability+
+            " method="+event.method+
+            " status="+event.outcome+
+            " elapsed_us="+std::to_string(event.elapsed_us)+
+            " args_bytes="+std::to_string(event.args_bytes)+
+            " result_bytes="+std::to_string(event.result_bytes)+
+            " result_kind="+event.result_kind+
+            " result_count="+std::to_string(event.result_count));
+    };
+    api::bind_engine_api_registry(
+        runtime,runtime_engine_api_registry,std::move(bridge_scope));
+    if(script_logger)
+        script_logger->info("engine.script.bridge",
+            "phase=bindings.register status=PASS scope=runtime "+
+            std::string("editor_granted=false discovery=engine.registry"));
+    // Public, read-only World Origin epoch. Never expose provider pointers or
+    // allow scripts to publish/rebase coordinates outside the fixed tick.
+    runtime.bind("engine.world","originSnapshot",
+        [this](std::string_view json) {
+            if(!script_args(json).empty())
+                throw std::invalid_argument("engine.world.originSnapshot()");
+            auto const* world=scene_streaming.world();
+            if(!world)return std::string("null");
+            auto const frame=world->origin_snapshot();
+            if(!math::finite(frame.position))
+                throw std::runtime_error("Invalid world-origin authority");
+            std::ostringstream number;
+            number.imbue(std::locale::classic());
+            number<<std::setprecision(17);
+            number<<"{\"position\":{\"x\":"<<frame.position.x
+                <<",\"y\":"<<frame.position.y
+                <<",\"z\":"<<frame.position.z
+                <<"},\"revision\":"
+                <<script_json_quote(std::to_string(frame.revision))<<"}";
+            return number.str();
+        });
     ScriptDomainBindings domains;
         auto const script_owner=++script_context_epoch;
         auto lease=std::make_shared<ScriptBindingLease>();
@@ -45,387 +84,14 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
                     // Script start failures must be observable even when the
                     // structured log sink writes to a separate file.
                     if (level==LogLevel::warn || level==LogLevel::error)
-                        std::fprintf(stderr,"[project.script][%s] %s\n",
+                        northstarcpp::diagnostics::console::logf("[project.script][%s] %s\n",
                             level==LogLevel::error?"error":"warn",args[0].c_str());
                     else if (script_logging_allowed)
-                        std::fprintf(stderr,"[project.script] %s\n",args[0].c_str());
+                        northstarcpp::diagnostics::console::logf("[project.script] %s\n",args[0].c_str());
                     return std::string("null");
                 });
         }
-        // Expose the actual build's CMake PROJECT_VERSION to game scripts.
-        // Do not hardcode the engine version in project-authored menus.
-        runtime.bind("engine.render.provider","engineVersion",
-            [](std::string_view json) {
-                if(!script_args(json).empty())
-                    throw std::invalid_argument(
-                        "engine.rendering.engineVersion() takes no arguments");
-                return script_json_quote(NORTHSTARCPP_RUNTIME_VERSION);
-            });
-        // Generic, engine-owned quality policy. Projects own the actual
-        // settings UI and persist the selected value through engine.save.
-        runtime.bind("engine.render.provider","setDetailLevel",
-            [this](std::string_view json) {
-                auto args=script_args(json);
-                if(args.size()!=1 || (args[0]!="balanced" && args[0]!="high" &&
-                    args[0]!="ultra" && args[0]!="cinematic"))
-                    throw std::invalid_argument(
-                        "engine.rendering.setDetailLevel: balanced/high/ultra/cinematic");
-                graphics_detail_level=args[0];
-                if(graphics) graphics->set_detail_level(graphics_detail_level);
-                return script_json_quote(graphics_detail_level);
-            });
-        runtime.bind("engine.render.provider","detailLevel",
-            [this](std::string_view json) {
-                auto args=script_args(json);
-                if(!args.empty())
-                    throw std::invalid_argument("engine.rendering.detailLevel()");
-                return script_json_quote(graphics_detail_level);
-            });
-        runtime.bind("engine.render.provider","name",[this](std::string_view json) {
-            if(!script_args(json).empty())
-                throw std::invalid_argument("engine.render.provider.name()");
-            return graphics?script_json_quote(graphics->renderer_provider_name()):
-                std::string("null");
-        });
-        runtime.bind("engine.render.provider","version",[this](std::string_view json) {
-            if(!script_args(json).empty())
-                throw std::invalid_argument("engine.render.provider.version()");
-            return graphics?script_json_quote(graphics->renderer_provider_version()):
-                std::string("null");
-        });
-        // Canonical root engine.render API: project and built-in shaders
-        // are read through the mounted AssetStore, not direct provider IO.
-        runtime.bind("engine.render.shaders","catalog",
-            [this](std::string_view json) {
-                if(!script_args(json).empty())
-                    throw std::invalid_argument("render.shaders.catalog()");
-                const std::array<std::pair<char const*,char const*>,4> builtins{{
-                    {"shaders/sky/atmosphere.hlsl","hlsl"},
-                    {"shaders/sky/atmosphere.glsl","glsl"},
-                    {"shaders/sky/sun_optics.hlsl","hlsl"},
-                    {"shaders/sky/sun_optics.glsl","glsl"}
-                }};
-                auto result=std::string("{\"provider\":")+
-                    (graphics?script_json_quote(graphics->renderer_provider_name()):
-                         "null")+
-                    ",\"hotReload\":"+
-                    (graphics&&graphics->supports_shader_hot_reload()?"true":"false")+
-                    ",\"builtin\":[";
-                for(auto const& [path,language]:builtins) {
-                    if(result.back()!='[')result+=',';
-                    result+="{\"path\":"+script_json_quote(path)+
-                            ",\"language\":"+script_json_quote(language)+
-                            ",\"system\":\"sky\"}";
-                }
-                return result+"]}";
-            });
-        runtime.bind("engine.render.shaders","source",
-            [this](std::string_view json) {
-                auto const args=script_args(json);
-                if(args.size()!=1 || !render_shader_path_valid(args[0]))
-                    throw std::invalid_argument(
-                        "render.shaders.source requires shaders/*.{hlsl,glsl,frag,vert,...}");
-                if(!script_assets)
-                    throw std::runtime_error("Shader VFS not mounted");
-                auto const size=script_assets->size(args[0]);
-                if(!size || size>256u*1024u)
-                    throw std::length_error("Shader source size must be 1..262144 bytes");
-                auto bytes=script_assets->read(args[0]);
-                if(bytes.size()!=size ||
-                   std::find(bytes.begin(),bytes.end(),0)!=bytes.end())
-                    throw std::invalid_argument("Shader source is truncated or binary");
-                return script_json_quote(std::string(bytes.begin(),bytes.end()));
-            });
-        runtime.bind("engine.render.shaders","queueCompiled",
-            [this](std::string_view json) {
-                auto const args=script_args(json);
-                if(args.size()!=2 ||
-                   !render_shader_path_valid(args[0]) ||
-                   !render_shader_path_valid(args[1],true))
-                    throw std::invalid_argument(
-                        "render.shaders.queueCompiled(source,compiledBinary)");
-                bool const hlsl=fs::u8path(args[0]).extension()==".hlsl";
-                if((hlsl && fs::u8path(args[1]).extension()!=".dxil") ||
-                   (!hlsl && fs::u8path(args[1]).extension()!=".spv"))
-                    throw std::invalid_argument("Shader binary language mismatch");
-                if(!graphics || !graphics->supports_shader_hot_reload() ||
-                   !script_assets || !config.archive_path.empty())
-                    throw std::runtime_error(
-                        "Compiled shader hot reload requires unpacked project and active provider");
-                auto const base=script_project_root(file_path)/"assets";
-                auto const source=base/fs::u8path(args[0]);
-                auto walk=base;
-                for(auto const& segment:fs::u8path(args[0])) {
-                    walk/=segment;
-                    if(fs::is_symlink(walk))
-                        throw std::invalid_argument("Linked shader sources prohibited");
-                }
-                if(!fs::is_regular_file(source))
-                    throw std::invalid_argument("Shader source is not a project asset");
-                auto const size=script_assets->size(args[1]);
-                if(size<24 || size>NORTHSTARCPP_SHADER_RELOAD_MAX_BINARY_BYTES)
-                    throw std::length_error("Compiled shader outside allowed binary size");
-                auto bytes=script_assets->read(args[1]);
-                if(bytes.size()!=size)
-                    throw std::runtime_error("Compiled shader binary was truncated");
-                auto const matched=graphics->queue_fragment_shader_reload(
-                    source,bytes);
-                if(!matched)
-                    throw std::invalid_argument(
-                        "No active material references this shader source");
-                return std::to_string(matched);
-            });
-        runtime.bind("engine.render.shaders","poll",
-            [this](std::string_view json) {
-                if(!script_args(json).empty())
-                    throw std::invalid_argument("render.shaders.poll()");
-                auto report=graphics?graphics->poll_shader_reload():
-                    Viewport::ShaderReloadProgress{};
-                auto output=std::string("{\"pending\":")+
-                    (report.pending?"true":"false")+",\"completed\":[";
-                for(auto const& event:report.completed) {
-                    if(output.back()!='[')output+=',';
-                    output+=script_json_quote(event);
-                }
-                return output+"]}";
-            });
-        // The nested shadow namespace exposes startup configuration. A
-        // render-provider runtime feature query is not yet part of the ABI:
-        // report requested settings, never mistake them for GPU validation.
-        auto shadow_startup_settings=[this]() {
-            auto provider=graphics?graphics->renderer_provider_name():std::string{};
-            auto lower=provider;
-            std::transform(lower.begin(),lower.end(),lower.begin(),
-                [](unsigned char c){return char(std::tolower(c));});
-            bool const d3d12=lower.find("d3d12")!=std::string::npos;
-            bool const vulkan=lower.find("vulkan")!=std::string::npos;
-            auto flag=[](char const* name,bool fallback) {
-                char value[8]{};
-                DWORD size=GetEnvironmentVariableA(name,value,sizeof(value));
-                if(size==0)return fallback;
-                return size==1 && value[0]=='1';
-            };
-            // Explicit 0 overrides defaults. Vulkan CSM requires deferred.
-            bool const requested=d3d12?
-                flag("NORTHSTARCPP_ENABLE_SHADOWS",true):
-                vulkan && flag("NORTHSTARCPP_ENABLE_VULKAN_DEFERRED",true) &&
-                    flag("NORTHSTARCPP_ENABLE_VULKAN_CSM",true);
-            bool const pcss=requested && d3d12 &&
-                flag("NORTHSTARCPP_ENABLE_PCSS",true);
-            auto out=std::string("{\"provider\":")+
-                (graphics?script_json_quote(provider):"null")+
-                ",\"requested\":"+(requested?"true":"false")+
-                ",\"filter\":"+script_json_quote(
-                    !requested?"off":pcss?"pcss":"pcf")+
-                ",\"cascades\":"+std::to_string(
-                    (requested && (d3d12||vulkan))?3:0)+
-                ",\"verifiedOnGpu\":false,\"requiresProviderRestart\":true}";
-            return out;
-        };
-        runtime.bind("engine.render.shadows","state",
-            [shadow_startup_settings](std::string_view json) {
-                if(!script_args(json).empty())
-                    throw std::invalid_argument("engine.render.shadows.state()");
-                return shadow_startup_settings();
-            });
-        runtime.bind("engine.render.shadows","capabilities",
-            [this](std::string_view json) {
-                if(!script_args(json).empty())
-                    throw std::invalid_argument("engine.render.shadows.capabilities()");
-                auto provider=graphics?graphics->renderer_provider_name():std::string{};
-                std::transform(provider.begin(),provider.end(),provider.begin(),
-                    [](unsigned char c){return char(std::tolower(c));});
-                bool const d3d12=provider.find("d3d12")!=std::string::npos;
-                bool const vulkan=provider.find("vulkan")!=std::string::npos;
-                return std::string("{\"csm\":")+
-                    ((d3d12||vulkan)?"true":"false")+
-                    ",\"pcf\":"+((d3d12||vulkan)?"true":"false")+
-                    ",\"pcss\":"+(d3d12?"true":"false")+
-                    ",\"runtimeToggle\":false}";
-            });
-        // Engine Sky is engine-owned, provider-neutral simulation state.
-        // Vulkan and D3D12 consume the same authored geometry/material.
-        runtime.bind("engine.render.sky","configure",[this](std::string_view json) {
-            if(json.size()>8192 || json.empty() || json.front()!='[')
-                throw std::invalid_argument("engine.sky.configure expects one object");
-            boost::property_tree::ptree arguments;
-            std::istringstream arguments_stream{std::string(json)};
-            boost::property_tree::read_json(arguments_stream,arguments);
-            if(arguments.size()!=1 || !arguments.front().first.empty())
-                throw std::invalid_argument("engine.sky.configure accepts one object");
-            boost::property_tree::ptree tree;
-            auto const& parameter=arguments.front().second;
-            if(!parameter.empty()) {
-                // Native engine.sky.configure({ ... }) is a direct root API.
-                tree=parameter;
-            } else if(parameter.get_value<std::string>().empty()) {
-                if(json.find('{')==std::string_view::npos)
-                    throw std::invalid_argument("Sky settings must be an object");
-            } else {
-                // Compatibility with the public Sky/ API.sky facade.
-                auto const serialized=parameter.get_value<std::string>();
-                if(serialized.size()>4096||serialized.empty()||serialized.front()!='{')
-                    throw std::invalid_argument("Sky settings must be a JSON object");
-                std::istringstream input(serialized);
-                boost::property_tree::read_json(input,tree);
-            }
-            SkySettings next=sky_environment_.settings();
-            auto number=[&](char const* name,double& field) {
-                if(auto value=tree.get_optional<double>(name))field=*value;
-            };
-            auto flag=[&](char const* name,bool& field) {
-                if(auto value=tree.get_optional<bool>(name))field=*value;
-            };
-            static constexpr std::array<char const*,20> allowed{
-                "enabled","paused","sun","moon","stars","clouds",
-                "timeOfDay","dayLengthSeconds","latitudeDegrees",
-                "dayOfYear","moonPhase","cloudCoverage","cloudSpeed",
-                "haze","fogDensity","sunIntensity","moonIntensity","preset","mode","drawable"};
-            for(auto const& [key,node]:tree) {
-                auto found=std::find_if(allowed.begin(),allowed.end(),
-                    [&](char const* name){return key==name;});
-                if(found==allowed.end() && key!="starDensity")
-                    throw std::invalid_argument("Unknown engine.sky property: "+key);
-                if(!node.empty())throw std::invalid_argument(
-                    "engine.sky configuration must contain scalar properties");
-            }
-            auto requested_mode=tree.get_optional<std::string>("mode");
-            auto requested_drawable=tree.get_optional<std::string>("drawable");
-            auto mode=requested_mode?*requested_mode:sky_mode_;
-            auto drawable=requested_drawable?*requested_drawable:
-                sky_drawable_reference_;
-            if(mode!="procedural" && mode!="drawable" &&
-               mode!="hybrid" && mode!="disabled")
-                throw std::invalid_argument("Unknown engine.sky mode");
-            if(sky_scene_disabled_)mode="disabled";
-            if(mode=="disabled" || mode=="procedural")drawable.clear();
-            if(mode=="drawable" && drawable.empty())
-                throw std::invalid_argument(
-                    "engine.sky drawable mode requires a YDD/YDR reference");
-            if(!drawable.empty())
-                project_sky::validate_drawable_reference(drawable);
-            flag("enabled",next.enabled);
-            flag("paused",next.paused);
-            flag("sun",next.sun);flag("moon",next.moon);
-            flag("stars",next.stars);flag("clouds",next.clouds);
-            number("timeOfDay",next.time_of_day);
-            number("dayLengthSeconds",next.day_length_seconds);
-            number("latitudeDegrees",next.latitude_degrees);
-            if(auto day=tree.get_optional<int>("dayOfYear"))
-                next.day_of_year=*day;
-            number("moonPhase",next.moon_phase);
-            number("cloudCoverage",next.cloud_coverage);
-            number("cloudSpeed",next.cloud_speed);
-            number("haze",next.haze);
-            number("fogDensity",next.fog_density);
-            number("sunIntensity",next.sun_intensity);
-            number("moonIntensity",next.moon_intensity);
-            number("starDensity",next.star_density);
-            if(auto preset=tree.get_optional<std::string>("preset"))
-                next.preset=*preset;
-            if(sky_scene_disabled_ || requested_mode || mode=="drawable") {
-                next.enabled=mode=="procedural" || mode=="hybrid";
-            } else if(mode=="disabled" && next.enabled) {
-                // Existing scripts that opt in through enabled alone request
-                // the default procedural presentation.
-                mode="procedural";
-            }
-            SkyEnvironment::validate(next);
-            if(graphics && drawable!=sky_drawable_reference_) {
-                try {
-                    graphics->set_sky_asset_reference(drawable);
-                } catch(std::exception const& error) {
-                    // Bad optional art never stops the simulation or editor.
-                    std::fprintf(stderr,
-                        "[WARN] [engine.sky] Drawable rejected: %s\n",
-                        error.what());
-                    graphics->set_sky_asset_reference({});
-                    drawable.clear();
-                    mode="procedural";
-                    next.enabled=true;
-                }
-            }
-            sky_mode_=std::move(mode);
-            sky_drawable_reference_=std::move(drawable);
-            sky_environment_.configure(next);
-            sky_visual_dirty_=true;
-            sky_visual_elapsed_=0;
-            std::fprintf(stderr,
-                "[INFO] [engine.sky] configured enabled=%u time=%.2f "
-                "day_length_s=%.1f clouds=%.2f sun=%u moon=%u stars=%u\n",
-                next.enabled?1u:0u,next.time_of_day,next.day_length_seconds,
-                next.cloud_coverage,next.sun?1u:0u,next.moon?1u:0u,
-                next.stars?1u:0u);
-            return std::string("true");
-        });
-        runtime.bind("engine.render.sky","setTimeOfDay",[this](std::string_view json) {
-            const auto args=script_args(json);
-            if(args.size()!=1)
-                throw std::invalid_argument("engine.sky.setTimeOfDay(hours)");
-            sky_environment_.set_time(script_number(args[0]));
-            sky_visual_dirty_=true;sky_visual_elapsed_=0;
-            return std::string("true");
-        });
-        runtime.bind("engine.render.sky","advance",[this](std::string_view json) {
-            const auto args=script_args(json);
-            if(args.size()!=1)
-                throw std::invalid_argument("engine.sky.advance(seconds)");
-            sky_environment_.advance(script_number(args[0]));
-            sky_visual_dirty_=true;sky_visual_elapsed_=0;
-            return std::string("true");
-        });
-        runtime.bind("engine.render.sky","reset",[this](std::string_view json) {
-            if(!script_args(json).empty())
-                throw std::invalid_argument("engine.sky.reset()");
-            sky_environment_.reset();
-            sky_mode_="disabled";
-            sky_drawable_reference_.clear();
-            if(graphics)graphics->set_sky_asset_reference({});
-            sky_visual_dirty_=true;sky_visual_elapsed_=0;
-            return std::string("true");
-        });
-        runtime.bind("engine.render.sky","state",[this](std::string_view json) {
-            if(!script_args(json).empty())
-                throw std::invalid_argument("engine.sky.state()");
-            auto const s=sky_environment_.snapshot();
-            auto const& cfg=s.settings;
-            auto boolean=[](bool v){return v?"true":"false";};
-            auto vector=[](SkyDirection v){
-                return std::string("{\"x\":")+std::to_string(v.x)+
-                    ",\"y\":"+std::to_string(v.y)+
-                    ",\"z\":"+std::to_string(v.z)+"}";
-            };
-            auto output=std::string("{\"enabled\":")+boolean(cfg.enabled)+
-                ",\"paused\":"+boolean(cfg.paused)+
-                ",\"sun\":"+boolean(cfg.sun)+
-                ",\"moon\":"+boolean(cfg.moon)+
-                ",\"stars\":"+boolean(cfg.stars)+
-                ",\"clouds\":"+boolean(cfg.clouds)+
-                ",\"timeOfDay\":"+std::to_string(cfg.time_of_day)+
-                ",\"dayLengthSeconds\":"+std::to_string(cfg.day_length_seconds)+
-                ",\"latitudeDegrees\":"+std::to_string(cfg.latitude_degrees)+
-                ",\"dayOfYear\":"+std::to_string(cfg.day_of_year)+
-                ",\"moonPhase\":"+std::to_string(cfg.moon_phase)+
-                ",\"cloudCoverage\":"+std::to_string(cfg.cloud_coverage)+
-                ",\"cloudSpeed\":"+std::to_string(cfg.cloud_speed)+
-                ",\"haze\":"+std::to_string(cfg.haze)+
-                ",\"fogDensity\":"+std::to_string(cfg.fog_density)+
-                ",\"sunIntensity\":"+std::to_string(cfg.sun_intensity)+
-                ",\"moonIntensity\":"+std::to_string(cfg.moon_intensity)+
-                ",\"starDensity\":"+std::to_string(cfg.star_density)+
-                ",\"preset\":\""+cfg.preset+"\""+
-                ",\"mode\":"+script_json_quote(sky_mode_)+
-                ",\"drawable\":"+script_json_quote(sky_drawable_reference_)+
-                ",\"sunDirection\":"+vector(s.sun_direction)+
-                ",\"moonDirection\":"+vector(s.moon_direction)+
-                ",\"sunElevationDegrees\":"+std::to_string(s.sun_elevation_degrees)+
-                ",\"moonElevationDegrees\":"+std::to_string(s.moon_elevation_degrees)+
-                ",\"moonIllumination\":"+std::to_string(s.moon_illumination)+
-                ",\"daylight\":"+std::to_string(s.daylight)+
-                ",\"cloudOffset\":"+std::to_string(s.cloud_offset)+
-                ",\"revision\":"+std::to_string(s.revision)+"}";
-            return output;
-        });
+    configure_render_script_bindings(runtime);
         // App exposes only the current project store capability to this
         // stateless ScriptRuntime registrar; save-as changes remain observable.
         bind_project_save_api(runtime, ScriptSaveBindingsContext{
@@ -459,6 +125,43 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
                         throw std::out_of_range("Script world is unavailable");
                 }
             });
+        #include "window_script_appearance_bindings.inc"
+        runtime.bind("engine.scene.animation","setLookDirection",
+            [this,script_owner,generation=script_scene_generation](std::string_view json) {
+                auto const args=script_args(json);
+                if((args.size()!=1 && args.size()!=5) || !preview ||
+                   generation!=script_scene_generation)
+                    throw std::invalid_argument("scene.setLookDirection(index[,x,y,z,weight])");
+                auto const index=runtime_script_contracts::script_index(args[0]);
+                auto const& objects=preview->scene().objects;
+                if(index>=objects.size() ||
+                   (index>=preview->authored_object_count() && !preview->runtime_alive(index)))
+                    throw std::out_of_range("Invalid look direction actor");
+                auto const& actor=objects[index];
+                if(index>=preview->authored_object_count()) {
+                    auto const owner=script_spawn_owners.find(actor.node.id);
+                    if(owner==script_spawn_owners.end() || owner->second!=script_owner)
+                        throw std::invalid_argument("Look direction requires a script-owned runtime actor");
+                }
+                auto const& asset=actor.node.asset;
+                if(!actor.node.id || asset.size()<4 || asset.compare(asset.size()-4,4,".ydd")!=0)
+                    throw std::invalid_argument("Look direction requires a scene YDD");
+                if(args.size()==1) {
+                    script_model_look_directions.erase(actor.node.id);
+                    return std::string("true");
+                }
+                double const x=script_number(args[1]),y=script_number(args[2]),
+                    z=script_number(args[3]),weight=script_number(args[4]);
+                const double length=std::hypot(x,y,z);
+                if(!std::isfinite(length) || length<.000001 || !std::isfinite(weight) ||
+                   weight<0. || weight>1.)
+                    throw std::invalid_argument("Invalid look direction or weight");
+                std::ostringstream payload;
+                payload.imbue(std::locale::classic());
+                payload << x/length << ' ' << y/length << ' ' << z/length << ' ' << weight;
+                script_model_look_directions.insert_or_assign(actor.node.id,payload.str());
+                return std::string("true");
+            });
         runtime.bind("engine.scene.prefabs","read",[this](std::string_view json) {
             auto args=script_args(json);
             if (args.size()!=1 || !script_assets)
@@ -487,7 +190,8 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
             // independent of Pawn/Player and any equipped weapon.
             std::unordered_map<std::uint64_t,std::string> default_clips;
             for(auto const& component:prefab.components) {
-                if(component.type!="northstar.animation.default" ||
+                if((component.type!="northstar.animation.default" &&
+                   component.type!="engine.model.animation") ||
                    component.version!=1 || component.payload.empty() ||
                    component.payload.size()>512)
                     throw std::invalid_argument(
@@ -500,7 +204,8 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
                    ref.find('\\')!=std::string::npos ||
                    ref.find(':')!=std::string::npos ||
                    ref.find('\0')!=std::string::npos ||
-                   !default_clips.emplace(component.entity_id,ref).second)
+                   (!default_clips.emplace(component.entity_id,ref).second &&
+                   default_clips.at(component.entity_id)!=ref))
                     throw std::invalid_argument("Invalid prefab animation reference");
                 auto const owner=std::find_if(prefab.objects.begin(),
                     prefab.objects.end(),[&](auto const& object){
@@ -567,89 +272,7 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
         collect_scene_count_script_binding(domains.scene, SceneCountStateView{
             [this] { return preview ? preview->scene().objects.size() : std::size_t{0}; }
         });
-        // Runtime VFX is independent of physics and shared across weapons.
-        // Scripted weapons specify the exact world muzzle transform; the
-        // physics shell uses a separate engine-side Prefab API.
-        runtime.bind("engine.weaponfx.effects","emitShot",
-            [this](std::string_view json) {
-                auto const args=script_args(json);
-                if(args.size()!=6 || !preview || !graphics)
-                    throw std::invalid_argument(
-                        "weaponfx.emitShot(mx,my,mz,dx,dy,dz)");
-                Vector3 const muzzle{
-                    static_cast<float>(script_number(args[0])),
-                    static_cast<float>(script_number(args[1])),
-                    static_cast<float>(script_number(args[2]))};
-                Vector3 const direction{
-                    static_cast<float>(script_number(args[3])),
-                    static_cast<float>(script_number(args[4])),
-                    static_cast<float>(script_number(args[5]))};
-                if(!muzzle.valid() || !direction.valid() ||
-                   direction.magnitude()<.5f || direction.magnitude()>2.f)
-                    throw std::invalid_argument("Invalid muzzle flash vectors");
-                if(!script_weapon_fx)
-                    script_weapon_fx=std::make_unique<FpsWeaponEffects>();
-                const bool emitted=script_weapon_fx->emit_at(muzzle,direction);
-                if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE"))
-                    std::fprintf(stderr,
-                        "[WEAPON FX TRACE] flash emitted=%d muzzle=(%.4f %.4f %.4f)"
-                        " barrel=(%.3f %.3f %.3f)\n",
-                        int(emitted),muzzle.x,muzzle.y,muzzle.z,
-                        direction.x,direction.y,direction.z);
-                return emitted?std::string("true"):std::string("false");
-            });
-        // Provider-neutral physics contact stream. The provider reports
-        // Begin/End with scene indices; UINT32_MAX represents native ground.
-        runtime.bind("engine.physics.contacts","pollContacts",
-            [this](std::string_view json) {
-                auto const args=script_args(json);
-                if(args.size()!=1 || !preview)
-                    throw std::invalid_argument("physics.pollContacts(max=256)");
-                const auto max=script_index(args[0]);
-                if(max>256)throw std::out_of_range("Physics event batch exceeds 256");
-                const auto contacts=preview->poll_collision_events(max);
-                std::string result="[";
-                bool first=true;
-                for(auto const& c:contacts) {
-                    if(!first)result+=',';
-                    first=false;
-                    const auto idx=[](std::uint32_t v) {
-                        return v==UINT32_MAX ? std::string("-1"):
-                            std::to_string(v);
-                    };
-                    result+="{\"first\":"+idx(c.first_index)+
-                        ",\"second\":"+idx(c.second_index)+
-                        ",\"phase\":"+std::to_string(c.phase)+
-                        ",\"response\":"+std::to_string(c.response)+"}";
-                }
-                return result+"]";
-            });
-        runtime.bind("engine.physics.bodies","setBodyMaterial",
-            [this](std::string_view json) {
-                const auto args=script_args(json);
-                if(args.size()!=3 || !preview)
-                    throw std::invalid_argument(
-                        "physics.setBodyMaterial(index,friction,restitution)");
-                const auto index=script_index(args[0]);
-                const auto friction=static_cast<float>(script_number(args[1]));
-                const auto restitution=static_cast<float>(script_number(args[2]));
-                return preview->set_body_material(index,friction,restitution)?
-                    std::string("true"):std::string("false");
-            });
-        runtime.bind("engine.physics.bodies","applyImpulse",
-            [this](std::string_view json) {
-                auto args=script_args(json);
-                if (args.size()!=4 || !preview)
-                    throw std::invalid_argument("applyImpulse(index,x,y,z)");
-                auto const index=script_index(args[0]);
-                if (index>=preview->scene().objects.size())
-                    throw std::out_of_range("Invalid scene object index");
-                preview->apply_impulse(index,{
-                    static_cast<float>(script_number(args[1])),
-                    static_cast<float>(script_number(args[2])),
-                    static_cast<float>(script_number(args[3]))});
-                return std::string("null");
-            });
+        configure_effects_physics_script_bindings(runtime);
         collect_input_script_bindings(domains.input, InputBindingStateView{
             &script_input_actions_,[this]{save_project_input_actions();},
             &script_paused,&fps_menu_visible,
@@ -785,6 +408,36 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
                    it->second.controller.has_goal()?
                    std::string("true"):std::string("false");
         });
+        runtime.bind("engine.physics.queries","raycast",[this](std::string_view json) {
+            auto const args=script_args(json);
+            if(args.size()!=7 || !preview)
+                throw std::invalid_argument("physics.raycast(x,y,z,toX,toY,toZ,ignore)");
+            const auto point=[&](std::size_t offset) {
+                const auto coordinate=[&](std::size_t i) {
+                    const auto value=script_number(args[i]);
+                    if(std::abs(value)>1000000.)
+                        throw std::out_of_range("Raycast coordinate outside world bounds");
+                    return static_cast<float>(value);
+                };
+                return Vector3{coordinate(offset),coordinate(offset+1),coordinate(offset+2)};
+            };
+            const auto from=point(0),to=point(3);
+            if(from.x==to.x && from.y==to.y && from.z==to.z)
+                return std::string("null");
+            const auto ignore=args[6]=="-1"?std::size_t(-1):script_index(args[6]);
+            constexpr auto pawn_channel=static_cast<std::uint32_t>(
+                collision_authoring::ObjectType::Pawn);
+            auto const hit=preview->supports_collision_response_matrix()
+                ? preview->raycast_channel(from,to,pawn_channel,false,ignore)
+                : preview->sweep_sphere(from,to,.01f,ignore);
+            if(!hit)return std::string("null");
+            const auto index=hit->object_index==UINT32_MAX? -1LL:
+                static_cast<long long>(hit->object_index);
+            return std::string("{\"index\":")+std::to_string(index)+
+                ",\"fraction\":"+std::to_string(hit->fraction)+
+                ",\"materialId\":"+std::to_string(hit->material_id)+
+                ",\"triangleIndex\":"+std::to_string(hit->triangle_index)+"}";
+        });
         runtime.bind("engine.physics.queries","sweepSphere",[this](std::string_view json) {
             auto args=script_args(json);
             if (args.size()!=8 || !preview)
@@ -805,7 +458,10 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
             return std::string("{\"index\":")+std::to_string(hit->object_index)+
                 ",\"fraction\":"+std::to_string(hit->fraction)+
                 ",\"materialId\":"+std::to_string(hit->material_id)+
-                ",\"triangleIndex\":"+std::to_string(hit->triangle_index)+"}";
+                ",\"triangleIndex\":"+std::to_string(hit->triangle_index)+
+                ",\"normal\":{\"x\":"+std::to_string(hit->normal.x)+
+                ",\"y\":"+std::to_string(hit->normal.y)+
+                ",\"z\":"+std::to_string(hit->normal.z)+"}}";
         });
         runtime.bind("engine.ui.viewport","setTitle",[this](std::string_view json) {
             auto args=script_args(json);
@@ -830,6 +486,36 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
             if(!script_args(json).empty())
                 throw std::invalid_argument("ui.hotReloadEnabled() takes no arguments");
             return config.packaged_game || !config.archive_path.empty()?"false":"true";
+        });
+        runtime.bind("engine.assets.animations","readManifest",[this](std::string_view json) {
+            auto const args=script_args(json);
+            if(args.size()!=1 || !script_assets)
+                throw std::invalid_argument("animations.readManifest(path)");
+            auto const& path=args.front();
+            const bool character=path.rfind("characters/",0)==0 &&
+                (path.find("/animations/")!=std::string::npos ||
+                 (path.find("/character.xml")!=std::string::npos &&
+                  path.find("/character.xml")==path.size()-14));
+            const bool common=path.rfind("animations/",0)==0;
+            if(path.size()<16 || path.size()>240 ||
+               path.compare(path.size()-4,4,".xml")!=0 ||
+               (!character && !common) ||
+               path.find("..")!=std::string::npos ||
+               path.find('\\')!=std::string::npos ||
+               path.find(':')!=std::string::npos ||
+               path.find("//")!=std::string::npos)
+                throw std::invalid_argument("Invalid animation manifest VFS path");
+            for(auto const& part:fs::u8path(path))
+                if(part.empty() || part=="." || part=="..")
+                    throw std::invalid_argument("Invalid animation manifest segment");
+            auto const size=script_assets->size(path);
+            if(size==0 || size>262144)
+                throw std::length_error("Animation manifest size must be 1..262144");
+            auto const bytes=script_assets->read(path);
+            if(bytes.size()!=size)
+                throw std::runtime_error("Animation manifest truncated");
+            return script_json_quote(std::string_view(
+                reinterpret_cast<char const*>(bytes.data()),bytes.size()));
         });
         runtime.bind("engine.ui.documents","readAsset",[this](std::string_view json) {
             auto args=script_args(json);
@@ -862,6 +548,39 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
                 throw std::invalid_argument(
                     "Malformed UI XML asset '"+path+"': "+error.what());
             }
+        });
+        // Raw HTML/CSS are source assets, not compiled NUI XML documents.
+        // Only read trusted VFS paths; never navigate Chromium to file:// or
+        // arbitrary remote URLs from game scripts.
+        runtime.bind("engine.ui.documents","readTextAsset",
+            [this](std::string_view json) {
+            auto const args=script_args(json);
+            if(args.size()!=1 || !script_assets)
+                throw std::invalid_argument("ui.readTextAsset(uiRelativePath)");
+            auto const& path=args.front();
+            bool const html=path.size()>=5 &&
+                (path.compare(path.size()-5,5,".html")==0 ||
+                 path.compare(path.size()-4,4,".htm")==0);
+            bool const css=path.size()>=4 &&
+                path.compare(path.size()-4,4,".css")==0;
+            if(path.size()<7 || path.size()>240 ||
+               path.compare(0,3,"ui/")!=0 || (!html&&!css) ||
+               path.find("..")!=std::string::npos ||
+               path.find('\\')!=std::string::npos ||
+               path.find(':')!=std::string::npos ||
+               path.find("//")!=std::string::npos)
+                throw std::invalid_argument("HTML/CSS must use safe ui/* VFS paths");
+            for(auto const& segment:fs::u8path(path))
+                if(segment.empty()||segment=="."||segment=="..")
+                    throw std::invalid_argument("Invalid HTML/CSS path segment");
+            auto const size=script_assets->size(path);
+            if(size==0 || size>(css?131072u:65536u))
+                throw std::length_error("HTML/CSS asset exceeds runtime size limit");
+            auto bytes=script_assets->read(path);
+            if(bytes.size()!=size)
+                throw std::runtime_error("HTML/CSS VFS file truncated");
+            return script_json_quote(std::string_view(
+                reinterpret_cast<char const*>(bytes.data()),bytes.size()));
         });
         runtime.bind("engine.ui.documents","apply",[this](std::string_view json) {
             // Script presents a complete, generic UI document.

@@ -1,5 +1,6 @@
 // engine.scripting: plugin negotiation, C++ SDK and genuine V8 execution smoke.
 #include <northstarcpp/scripting.hpp>
+#include <northstarcpp/engine_api_script_bridge.hpp>
 #include <northstarcpp/assets.hpp>
 #include <northstarcpp/scripting_plugin.h>
 #include <windows.h>
@@ -62,6 +63,32 @@ void mock_test(char const* asset_root) {
         return std::string("9");
     });
     check(a.evaluate("host") == "9", "Native host callback failed");
+    // A host callback must never re-enter the scripting provider. A native
+    // handler may accidentally call evaluate/reset/heap_statistics on its
+    // own runtime; these calls must fail before touching the provider context.
+    bool nested_eval_rejected = false;
+    bool nested_reset_rejected = false;
+    bool nested_heap_rejected = false;
+    a.bind("engine.mock","add",[&](std::string_view args) {
+        if (args != "[4,5]") throw std::runtime_error("Wrong bridge arguments");
+        auto rejected = [](auto&& call) {
+            try { call(); }
+            catch (std::logic_error const& e) {
+                return std::string(e.what()).find("Reentrant or concurrent") !=
+                    std::string::npos;
+            }
+            return false;
+        };
+        nested_eval_rejected = rejected([&] { (void)a.evaluate("counter++"); });
+        nested_reset_rejected = rejected([&] { a.reset(); });
+        nested_heap_rejected = rejected([&] { (void)a.heap_statistics(); });
+        return std::string("9");
+    });
+    check(a.evaluate("host") == "9" && nested_eval_rejected &&
+          nested_reset_rejected && nested_heap_rejected,
+          "Reentrant host callback reached the scripting provider");
+    check(a.evaluate("counter++") == "3",
+          "Runtime did not recover after rejected reentrant calls");
     a.unbind("engine.mock","add");
     a.reset();
     check(a.evaluate("counter++") == "1", "Reset did not clear context");
@@ -141,6 +168,22 @@ void v8_test(char const* asset_root) {
     options.timeout_ms = 200;
     northstarcpp::ScriptRuntime js(options);
     check(js.provider_name() == "V8", "Not a real V8 provider");
+    auto registry=std::make_shared<northstarcpp::api::EngineApiRegistry>();
+    auto registration=registry->publishOwned<northstarcpp::api::RuntimeApiDiscoveryTag>(
+        {"engine.registry","northstar.smoke",1,0,
+         northstarcpp::api::ApiContext::runtime},
+        std::make_shared<northstarcpp::api::RuntimeApiDiscoveryTag>());
+    northstarcpp::api::bind_engine_api_registry(js,registry);
+    check(js.evaluate("engine.registry.listServices().some(x=>x.name==='engine.registry')")
+          == "true", "Actual V8 registry bridge dispatch failed");
+    check(js.evaluate("typeof engine.api")=="\"function\"",
+          "V8 reserved engine.api capability resolver changed");
+    check(js.evaluate("engine.api('engine.registry').listServices().length") == "1",
+          "V8 direct namespace lookup for registry failed");
+    bool editor_denied=false;
+    try{js.evaluate("engine.editor.assets.project.count()");}
+    catch(std::runtime_error const&){editor_denied=true;}
+    check(editor_denied,"Player V8 gained an editor API binding");
     check(js.evaluate("1 + 2") == "3", "V8 arithmetic failed");
     northstarcpp::AssetManager asset_manager;
     asset_manager.mount_directory("", asset_root);
@@ -152,6 +195,19 @@ void v8_test(char const* asset_root) {
     });
     check(js.evaluate("engine.mock.add(4,5)") == "9",
           "V8 proxy-to-host binding failed");
+    // Function.prototype helpers must not dispatch bogus nested methods.
+    check(js.evaluate("engine.mock.add.call(engine.mock,4,5)")=="9",
+          "V8 .call() dispatched a nested engine capability");
+    // "apply" is also a legitimate nested engine.ui.documents method.
+    js.bind("engine.ui.documents","apply",[](std::string_view args) {
+        if(args!=R"([{"target":"screen"}])")
+            throw std::runtime_error("Wrong UI document apply arguments");
+        return std::string("13");
+    });
+    check(js.evaluate("engine.ui.documents.apply({target:'screen'})")=="13",
+          "V8 native engine.ui.documents.apply was intercepted");
+    check(js.evaluate("engine.mock.add.bind(engine.mock,4)(5)")=="9",
+          "V8 .bind() dispatched a nested engine capability");
     check(js.evaluate("engine.call('engine.mock','add',4,5)") == "9",
           "V8 direct host call failed");
     // The full dotted capability must survive the V8 proxy, not be treated
@@ -249,6 +305,30 @@ int main(int argc, char** argv) {
     if (argc < 2) return 2;
     try {
         std::string mode = argv[1];
+        if (mode == "proxy-invocation" && argc == 2) {
+            northstarcpp::ScriptRuntime js;
+            check(js.provider_name()=="V8", "Expected V8 sidecar");
+            js.bind("engine.mock","add",[](std::string_view args) {
+                if(args!="[4,5]")
+                    throw std::runtime_error("Proxy invocation changed argument encoding");
+                return std::string("9");
+            });
+            check(js.evaluate("engine.mock.add.call(engine.mock,4,5)")=="9",
+                  "Function.prototype.call was intercepted by namespace proxy");
+            js.bind("engine.ui.documents","apply",[](std::string_view args) {
+                if(args!=R"([{"target":"screen"}])")
+                    throw std::runtime_error("Invalid UI document apply args");
+                return std::string("13");
+            });
+            check(js.evaluate("engine.ui.documents.apply({target:'screen'})")=="13",
+                  "Native UI documents.apply collided with Function.apply");
+            check(js.evaluate("engine.mock.add.bind(engine.mock,4)(5)")=="9",
+                  "Function.prototype.bind was intercepted by namespace proxy");
+            check(js.evaluate("engine.mock.add(4,5)")=="9",
+                  "Normal native V8 invocation regressed");
+            std::cout<<"V8 Proxy Function helpers: PASS\n";
+            return 0;
+        }
         if (mode == "reject" && argc == 2) {
             try { northstarcpp::ScriptRuntime js; }
             catch (std::runtime_error const& e) {

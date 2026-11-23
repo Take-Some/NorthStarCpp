@@ -15,7 +15,7 @@
             "ecs.queryMany":()=>typeof engine.ecs?.entities?.queryMany==="function",
             "ecs.setPosition":()=>typeof engine.ecs?.entities?.setPosition==="function",
             "physics.contacts":()=>typeof engine.physics?.contacts?.pollContacts==="function",
-            "physics.raycast":()=>typeof engine.physics?.raycast==="function",
+            "physics.raycast":()=>typeof engine.physics?.queries?.raycast==="function",
             "audio.voices":()=>Audio.supportsVoices(),
             "audio.stopVoice":()=>typeof engine.audio?.voices?.stopVoice==="function",
             "audio.pauseVoice":()=>typeof engine.audio?.voices?.pauseVoice==="function",

@@ -33,8 +33,8 @@ namespace northstarcpp::editor {
 namespace {
 QJsonObject parse(QString const& text) {
     auto bytes=text.toUtf8();
-    if(bytes.size()<2||bytes.size()>32768)
-        throw std::invalid_argument("Material Function must be 2..32768 bytes");
+    if(bytes.size()<2||bytes.size()>qint64(northstarcpp::material_graph_limits::max_source_bytes))
+        throw std::invalid_argument("Material Function exceeds configured byte budget");
     QJsonParseError error{};
     auto doc=QJsonDocument::fromJson(bytes,&error);
     if(error.error!=QJsonParseError::NoError||!doc.isObject())
@@ -343,8 +343,8 @@ int openMaterialFunctionEditor(
                     if(!exists)break;
                     id="input_"+QString::number(index);
                 }
-                if(nodes.size()>=64) {
-                    setError("Function node budget exceeded (64 nodes).");return;
+                if(nodes.size()>=int(northstarcpp::material_graph_limits::max_nodes)) {
+                    setError("Material Function node budget exceeded.");return;
                 }
                 nodes.append(QJsonObject{{"id",id},{"op","function_input"},
                     {"name",name},{"x",-390},{"y",40+int(pins.size())*130}});

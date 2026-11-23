@@ -11,6 +11,7 @@ Requires: python tools/native_texturedict.py --character isaac
 from __future__ import annotations
 import argparse,collections,hashlib,json,os,struct,sys,zlib
 from pathlib import Path
+from shared_asset_locations import ISAAC_SOURCE
 from blake3 import blake3
 from native_texturedict import CHARACTERS
 from native_ytd import load_sources,unpad,encode_netd,encode_nef8,validate_ytd
@@ -46,11 +47,11 @@ def current_color_spaces(path:Path):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index",type=Path,
-        default=BASE/"source/streamed-texture-index.json")
+        default=ISAAC_SOURCE/"streamed-texture-index.json")
     parser.add_argument("--output",type=Path,
         default=BASE/"textures/isaac.ytd")
     parser.add_argument("--report",type=Path,
-        default=BASE/"source/fullres-texture-report.json")
+        default=ISAAC_SOURCE/"fullres-texture-report.json")
     parser.add_argument("--no-replace",action="store_true")
     args=parser.parse_args()
     manifest=json.loads(args.index.read_text("utf8"))
@@ -59,7 +60,7 @@ def main():
         manifest["matched_hashes"]!=EXPECTED or
         manifest["missing_hashes"] or len(mapping)!=EXPECTED):
         raise ValueError("Expected 157/157 original Isaac dictionary hashes")
-    original,duplicates=load_sources(BASE/"source/native_vram/vram.manifest.json")
+    original,duplicates=load_sources(ISAAC_SOURCE/"native_vram/vram.manifest.json")
     if len(original)!=EXPECTED:
         raise ValueError("Unexpected original Isaac PAK texture count")
     low={t["hash64"]:t for t in original}

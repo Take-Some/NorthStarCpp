@@ -9,13 +9,50 @@
 #include <QLineEdit>
 #include <QTimer>
 #include <QPushButton>
+#include <QTemporaryDir>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
     northstarcpp::Scene scene;scene.version=3;scene.name="Player Blueprint GUI QA";
-    auto ids=northstarcpp::player_blueprint::create(scene,"Hero",{0,0,0},true);
+    auto ids=northstarcpp::player_blueprint::create(scene,"Hero",{0,0,0},"models/hero.ydd");
+    QTemporaryDir directory;
+    if(!directory.isValid())throw std::runtime_error("Cannot create model fixture");
+    const auto project=std::filesystem::path(directory.path().toStdWString());
+    std::filesystem::create_directories(project/"models");
+    std::filesystem::create_directories(project/"prefabs");
+    std::ofstream(project/"models/npc_test.obj")
+        <<"v 0 0 0\nv 0 1 0\nv 1 0 0\nf 1 2 3\n";
+    northstarcpp::Scene prefabScene;
+    prefabScene.version=3;
+    prefabScene.name="NPC Test";
+    northstarcpp::SceneObject drawable;
+    drawable.name="Test Model";
+    drawable.node.id=1;
+    drawable.node.asset="models/npc_test.obj";
+    prefabScene.objects.push_back(drawable);
+    northstarcpp::save_scene(prefabScene,project/"prefabs/npc_test.nprefab");
+    namespace player_editor=northstarcpp::editor::player_editor;
+    bool required=false;
+    QTimer::singleShot(0,&app,[&] {
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if(!dialog || dialog->objectName()!="characterModelDialog")return;
+        auto* buttons=dialog->findChild<QDialogButtonBox*>();
+        auto* field=dialog->findChild<QLineEdit*>("characterModelReference");
+        auto* confirm=buttons?buttons->button(QDialogButtonBox::Ok):nullptr;
+        if(confirm && field) {
+            required=!confirm->isEnabled();
+            field->setText("models/missing.ydd");
+            confirm->click();
+            required=required && dialog->isVisible();
+        }
+        dialog->reject();
+    });
+    if(player_editor::choose_model(nullptr,project) || !required)
+        throw std::runtime_error("Character picker accepted an empty or missing model");
+
     auto const cameraIndex=northstarcpp::gameplay::entity_index(scene,ids.camera).value();
     scene.objects[cameraIndex].position={.625f,1.9f,-.5f};
     northstarcpp::player_blueprint::assign(scene,ids.controller,
@@ -54,14 +91,14 @@ int main(int argc,char** argv) {
             camera->setCurrentIndex(1);
             if(!spring->isEnabled()||!shoulder->isEnabled()||!lag->isEnabled())
                 throw std::runtime_error("Third Person camera controls did not activate");
-            model->setText("models/npc_test.ydd");
+            model->clear();
             prefab->setText("prefabs/npc_test.nprefab");
             anim->setText("animations/npc_walk.ycd");
             controls->button(QDialogButtonBox::Save)->click();
             break;
         }
     });
-    auto edited=northstarcpp::editor::player_editor::edit(nullptr,scene,ids.pawn,{},ids.camera);
+    auto edited=northstarcpp::editor::player_editor::edit(nullptr,scene,ids.pawn,project,ids.camera);
     if(!editor_seen||!edited)throw std::runtime_error("Player editor did not save");
     auto layout=northstarcpp::player_blueprint::layout(*edited,ids.pawn);
     if(!layout||layout->camera!=ids.camera||layout->mesh!=ids.mesh||
@@ -75,7 +112,7 @@ int main(int argc,char** argv) {
         northstarcpp::gameplay::motor_settings(*edited,ids.pawn).walk_speed!=4.75f||
        cam.mode!=northstarcpp::player_blueprint::ViewMode::ThirdPerson||
        !meshIndex||
-       edited->objects[*meshIndex].node.asset!="models/npc_test.ydd"||
+       edited->objects[*meshIndex].node.asset!="models/npc_test.obj"||
        northstarcpp::player_blueprint::mesh(*edited,ids.mesh).prefab!=
            "prefabs/npc_test.nprefab"||
        animation.walk!="animations/npc_walk.ycd")

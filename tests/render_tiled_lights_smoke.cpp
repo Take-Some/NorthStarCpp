@@ -1,6 +1,6 @@
-#include "../engine/northstarcpp/modules/render/shared/tiled_lights.hpp"
-#include "../engine/northstarcpp/modules/render/shared/tiled_light_cache.hpp"
-#include "../engine/northstarcpp/modules/render/shared/render_light_components.hpp"
+#include "../engine/northstarcpp/modules/render/shared/lighting/tiled_lights.hpp"
+#include "../engine/northstarcpp/modules/render/shared/lighting/tiled_light_cache.hpp"
+#include "../engine/northstarcpp/modules/render/shared/lighting/render_light_components.hpp"
 #include <cassert>
 #include <stdexcept>
 int main() {
@@ -37,6 +37,23 @@ int main() {
     auto overflow=build_tile_lights(32,32,inv,{0,0,0},many,80);
     assert(overflow.fallback_tiles==1);
     assert(overflow.indices[0]==overflow_light_tile);
+    // Regression: there is no source-count cap at the former ABI value 256.
+    // All 1500 intersecting lights must remain represented: overflow tiles
+    // intentionally evaluate the full dynamic GPU light list.
+    std::vector<NorthStarRenderLight> thousands(1500);
+    for(auto& light:thousands) {
+        light.position_range[2]=5.f;
+        light.position_range[3]=10.f;
+        light.color_intensity[0]=1.f;
+        light.color_intensity[3]=1.f;
+        light.direction_cone[3]=NORTHSTARCPP_LIGHT_POINT_TAG;
+    }
+    auto crowded=build_tile_lights(96,96,inv,{0,0,0},
+                                  thousands.data(),static_cast<std::uint32_t>(thousands.size()));
+    assert(crowded.columns==3 && crowded.rows==3);
+    assert(crowded.fallback_tiles==9);
+    assert(std::all_of(crowded.indices.begin(),crowded.indices.end(),
+        [](auto index){return index==0 || index==overflow_light_tile;}));
     bool invalid=false;
     try {(void)build_tile_lights(32,32,inv,{0,0,0},nullptr,2);}
     catch(std::invalid_argument const&) {invalid=true;}
@@ -77,6 +94,11 @@ int main() {
     assert(scene_lights[0].position_range[1]==4.f);
     assert(scene_lights[0].position_range[2]==4.f);
     assert(scene_lights[0].direction_cone[3]==0.8f);
+    for(int i=0;i<512;++i)
+        scene.components.push_back({77,"engine.render.light",1,
+            "0 0 0 8 1 0.5 0.25 2 0 -1 0 0.8"});
+    assert(scene_render_lights(scene).size()==513);
+    scene.components.resize(1);
     scene.components[0].payload="0 0 0 -1 1 1 1 1 0 0 0 -1";
     invalid=false;
     try{(void)scene_render_lights(scene);}

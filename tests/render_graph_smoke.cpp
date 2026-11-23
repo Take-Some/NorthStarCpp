@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/render_graph.hpp"
+#include "../engine/northstarcpp/modules/render/shared/graph/render_graph.hpp"
 #include <stdexcept>
 #include <string>
 #define REQUIRE(condition) do { if(!(condition)) \
@@ -95,5 +95,43 @@ int main() {
     for(std::size_t i=0;i<large.passes.size();++i)
         REQUIRE(large.passes[i].id==same.passes[i].id &&
                 large.passes[i].barriers==same.passes[i].barriers);
+    // Weather GPU VFX: opaque depth -> storage SSBO simulation ->
+    // depth collision -> alpha render. Same-state UAV WAW needs a barrier.
+    RenderGraph weather;
+    auto surface_depth=weather.add_resource("weather opaque depth",true,
+        ResourceAccess::DepthWrite);
+    auto particles=weather.add_resource("persistent particle SSBO",true,
+        ResourceAccess::StorageRead,ResourceKind::Buffer);
+    auto stage0=weather.add_pass({"opaque",{}, {surface_depth},{},
+        {{surface_depth,ResourceAccess::DepthWrite}}});
+    auto stage1=weather.add_pass({"integrate",{particles},{particles},{stage0},
+        {{particles,ResourceAccess::StorageWrite}}});
+    auto stage2=weather.add_pass({"particle depth collision",
+        {surface_depth,particles},{particles},{stage1},
+        {{surface_depth,ResourceAccess::ShaderRead},
+         {particles,ResourceAccess::StorageWrite}}});
+    auto stage3=weather.add_pass({"weather alpha",{particles},{},{stage2},
+        {{particles,ResourceAccess::StorageRead}}});
+    auto weather_plan=weather.compile();
+    REQUIRE(weather_plan.passes.size()==4);
+    REQUIRE(weather_plan.passes[1].id==stage1);
+    REQUIRE(weather_plan.passes[2].id==stage2);
+    REQUIRE(weather_plan.passes[3].id==stage3);
+    REQUIRE(weather_plan.passes[2].transitions.size()==2);
+    bool waw=false;
+    for(auto const& t:weather_plan.passes[2].transitions)
+        if(t.resource==particles && t.before==ResourceAccess::StorageWrite &&
+           t.after==ResourceAccess::StorageWrite)waw=true;
+    REQUIRE(waw);
+    REQUIRE(weather_plan.passes[3].transitions[0].after==ResourceAccess::StorageRead);
+    rejected=false;
+    try {
+        RenderGraph invalid_buffer;
+        auto buffer=invalid_buffer.add_resource("SSBO",false,
+            ResourceAccess::Undefined,ResourceKind::Buffer);
+        invalid_buffer.add_pass({"illegal",{}, {buffer},{},
+            {{buffer,ResourceAccess::ColorAttachment}}});
+    }catch(std::invalid_argument const&){rejected=true;}
+    REQUIRE(rejected);
     return 0;
 }

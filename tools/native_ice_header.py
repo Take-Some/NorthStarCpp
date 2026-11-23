@@ -45,7 +45,7 @@ def parse_header(blob: bytes) -> dict:
             "duration_seconds": None,
             "payload_decoded": False,
         }
-    if version not in {1, 2, 6, 7} or len(blob) < 144 or frame_count < 1 or frame_count > 12000:
+    if version not in {1, 2, 5, 6, 7} or len(blob) < 144 or frame_count < 1 or frame_count > 12000:
         raise IceFormatError("Unsupported ICE version/frame count or truncated payload")
     if not math.isfinite(frames_float) or abs(frames_float - (frame_count - 1)) > 1.1:
         raise IceFormatError("ICE duration does not agree with frame count")

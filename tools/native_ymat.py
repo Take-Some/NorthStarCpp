@@ -8,6 +8,7 @@ binding names, with additional well-defined PBR semantic aliases.
 from __future__ import annotations
 import argparse, hashlib, json, math, re, struct, sys, xml.etree.ElementTree as ET
 from pathlib import Path
+from shared_asset_locations import ELLIE_SOURCE
 import zlib
 from blake3 import blake3
 from native_pak import NaughtyDogPak, PakError
@@ -198,10 +199,10 @@ def validate(packed,count,expected_textures):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--source",type=Path,default=BASE/"source/actor97")
-    p.add_argument("--textures",type=Path,default=BASE/"source/native-ellie-textures-report.json")
+    p.add_argument("--source",type=Path,default=ELLIE_SOURCE/"actor97")
+    p.add_argument("--textures",type=Path,default=ELLIE_SOURCE/"native-ellie-textures-report.json")
     p.add_argument("--output",type=Path,default=BASE/"materials/ellie.ymat")
-    p.add_argument("--report",type=Path,default=BASE/"source/native-ellie-materials-report.json")
+    p.add_argument("--report",type=Path,default=ELLIE_SOURCE/"native-ellie-materials-report.json")
     p.add_argument("--force",action="store_true")
     a=p.parse_args()
     try:

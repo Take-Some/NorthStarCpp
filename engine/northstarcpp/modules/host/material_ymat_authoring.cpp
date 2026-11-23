@@ -154,6 +154,22 @@ std::vector<std::uint8_t> encode_editor_ymat(
     push_param("base_color","color",color,4);
     push_param("metallic","float",{metallic,0,0,0},1);
     push_param("roughness","float",{roughness,0,0,0},1);
+    if(auto wind=descriptor.get_child_optional("foliage_wind")) {
+        if(wind->size()!=4 || !wind->data().empty())
+            throw std::invalid_argument("foliage_wind must be a four-element array");
+        std::array<float,4> values{};
+        unsigned index=0;
+        for(auto const& [key,node]:*wind) {
+            if(!key.empty() || !node.empty())
+                throw std::invalid_argument("foliage_wind must be a numeric array");
+            const float value=node.get_value<float>();
+            const float limit=index==2?2.f:1.f;
+            if(!std::isfinite(value) || value<0.f || value>limit)
+                throw std::invalid_argument("foliage_wind value out of range");
+            values[index++]=value;
+        }
+        push_param("foliage_wind","float4",values,4);
+    }
     material.add_child("Params",params);
     Tree textures;
     for(auto const* slot:{"base_color","normal","roughness","metallic","emissive"}) {
@@ -190,7 +206,7 @@ std::vector<std::uint8_t> encode_editor_ymat(
     doc.add_child("YmatMaterialLibrary",library);
     std::ostringstream xml;
     boost::property_tree::write_xml(xml,doc,
-        boost::property_tree::xml_writer_make_settings<char>(' ',2));
+        boost::property_tree::xml_writer_make_settings<std::string>(' ',2));
     auto encoded=encode_xml_ymat(xml.str(),1);
     auto const list=detail::parse_list_file(encoded);
     (void)detail::parse_materials(list,"Materials/Editor.ymat");
@@ -230,7 +246,9 @@ std::string decode_editor_ymat(std::vector<std::uint8_t> const& bytes) {
         };
         std::string base="#ffffff";
         float roughness=.5f,metallic=0.f;
+        MaterialParameter const* wind=nullptr;
         for(auto const& param:material.parameters) {
+            if(param.name=="foliage_wind" && param.values.size()==4)wind=&param;
             if(param.name=="roughness"&&!param.values.empty())
                 roughness=param.values.front();
             if(param.name=="metallic"&&!param.values.empty())
@@ -254,6 +272,9 @@ std::string decode_editor_ymat(std::vector<std::uint8_t> const& bytes) {
             <<",\"base_color\":"<<quote(base)
             <<",\"metallic\":"<<metallic
             <<",\"roughness\":"<<roughness;
+        if(wind)
+            json<<",\"foliage_wind\":["<<wind->values[0]<<','<<wind->values[1]<<','
+                <<wind->values[2]<<','<<wind->values[3]<<']';
         json<<",\"parameters\":[";
         bool first=true;
         for(auto const& param:material.parameters) {

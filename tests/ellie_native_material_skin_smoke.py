@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
+from shared_asset_locations import ELLIE_SOURCE
 from import_ellie_shared_assets import check_nef8
 from native_ytd import validate_ytd
 
@@ -17,7 +18,7 @@ ytd=BASE/"textures/ellie.ytd"
 tex_validation=validate_ytd(check_nef8(ytd,1),397)
 assert tex_validation["textures"]==397 and tex_validation["mip_levels"]==4047
 tex_names={"tex_"+tex["hash64"] for tex in json.loads(
-    (BASE/"source/native-ellie-textures-report.json").read_text("utf8"))["texture_manifest"]}
+    (ELLIE_SOURCE/"native-ellie-textures-report.json").read_text("utf8"))["texture_manifest"]}
 
 ymat=check_nef8(BASE/"materials/ellie.ymat",4)
 unpacked=zlib.decompress(ymat[128:128+struct.unpack_from("<Q",ymat,24)[0]],-15)
@@ -85,10 +86,10 @@ character=json.loads((BASE/"ellie.character.json").read_text("utf8"))
 assert character["model"]=="characters/ellie/models/ellie.ydd"
 assert (BASE/"models/ellie.ydd").is_file()
 
-ice=json.loads((BASE/"source/native_animations/manifest.json").read_text("utf8"))
+ice=json.loads((ELLIE_SOURCE/"native_animations/manifest.json").read_text("utf8"))
 assert ice["count"]==72 and ice["total_bytes"]==3783440
 for item in ice["clips"]:
-    file=BASE/"source/native_animations"/item["filename"]
+    file=ELLIE_SOURCE/"native_animations"/item["filename"]
     raw=file.read_bytes()
     assert raw[:8]==bytes.fromhex("020143414c1bbe5a")
     assert len(raw)==item["bytes"]

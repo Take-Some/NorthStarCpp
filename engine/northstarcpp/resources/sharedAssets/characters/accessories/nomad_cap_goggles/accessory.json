@@ -1,0 +1,42 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "nomad_cap_goggles",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/nomad_cap_goggles/models/nomad_cap_goggles.ydd",
+  "sourceMeshes": [
+    "h1_002_pwa_hat__headcap",
+    "i1_020_pwa_neck__goggles"
+  ],
+  "materialLibrary": "characters/accessories/nomad_cap_goggles/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/nomad_cap_goggles/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "cap_player",
+    "goggles_nomad"
+  ],
+  "vertices": 3461,
+  "triangles": 4358,
+  "sections": 2,
+  "source_materials": {
+    "cap_player": {
+      "setup": "ml_h1_002_ma_hat__headcap",
+      "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+      "normal": "base\\characters\\garment\\corp_trauma\\unique_trauma\\head\\h1_002_hat__headcap\\textures\\h1_002_ma_hat__headcap_n01.xbm"
+    },
+    "goggles_nomad": {
+      "setup": "ml_i1_020_wa_neck__goggles",
+      "original_template": "base\\surfaces\\materials\\plastic\\rubber_bumper\\rubber_bumper_damaged_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_nomad\\item\\i1_020_neck__goggles\\textures\\i1_020_wa_neck__goggles_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/nomad_cap_goggles/models/nomad_cap_goggles.ydd": "0ddab3b298103e36801f32d47c8e048a36469517894e7d57fae2ccd6b5e6438d",
+    "characters/accessories/nomad_cap_goggles/materials/appearance.ymat.xml": "c640113f46e2a677c9032b469fb937777d0368382e5e4856f1c5c0817ef5d09a",
+    "characters/accessories/nomad_cap_goggles/materials/appearance.ymat": "522fb2cf35f567dc492bd758f92472281147e98aa9725786abb3f03cf1bc0ae6",
+    "characters/accessories/nomad_cap_goggles/textures/appearance.ytd": "5262cfcfdd56de1cd301d72c26fc33b78c6c0a134fb4618eed3d0b28d2339a99",
+    "characters/accessories/nomad_cap_goggles/models/nomad_cap_goggles.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

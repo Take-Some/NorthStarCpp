@@ -1,74 +1,8 @@
 // Frame subsystem: independent D3D12 implementation.
 #include "renderer_private.hpp"
 #include "renderer_pass_graph.hpp"
+#include <northstarcpp/core/render_matrix_bridge.hpp>
 namespace northstarcpp::render::d3d12::detail {
-void RendererState::draw_translucent_materials(
-    const northstarcpp::math::float3& focus,
-    const northstarcpp::math::float3& forward) {
-    if(material_draws.empty())return;
-    // Preserve depth-test and depth-write-disabled alpha state while globally
-    // sorting all translucent triangles by view distance (far -> near).
-    // Material submission order alone is not a physically valid alpha order.
-    translucent_draw_scratch.clear();
-    for(UINT batch=0;batch<material_draws.size();++batch) {
-        auto const& draw=material_draws[batch];
-        if(draw.blend_mode!=2u ||
-           (!draw.variant_pipeline&&!hot_pipeline(batch)))continue;
-        if(std::size_t(draw.first)+draw.count>material_cpu_vertices.size())
-            throw std::logic_error("D3D12 translucent source vertex bounds");
-        for(UINT first=draw.first;first+2u<draw.first+draw.count;first+=3u) {
-            auto const& a=material_cpu_vertices[first];
-            auto const& b=material_cpu_vertices[first+1u];
-            auto const& c=material_cpu_vertices[first+2u];
-            const float x=(a.x+b.x+c.x)/3.f-focus.x;
-            const float y=(a.y+b.y+c.y)/3.f-focus.y;
-            const float z=(a.z+b.z+c.z)/3.f-focus.z;
-            const float depth=x*forward.x+y*forward.y+z*forward.z;
-            translucent_draw_scratch.push_back({depth,batch,first});
-        }
-    }
-    if(translucent_draw_scratch.empty())return;
-    std::stable_sort(translucent_draw_scratch.begin(),
-        translucent_draw_scratch.end(),[](auto const& a,auto const& b) {
-            return a.distance>b.distance;
-        });
-    ID3D12DescriptorHeap* heaps[]{material_srv_heap.Get()};
-    commands->SetDescriptorHeaps(1,heaps);
-    commands->SetGraphicsRootSignature(material_signature.Get());
-    commands->SetGraphicsRootConstantBufferView(
-        0,material_camera_gpu->GetGPUVirtualAddress());
-    commands->IASetVertexBuffers(0,1,&material_vertex_view);
-    commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    auto base=material_srv_heap->GetGPUDescriptorHandleForHeapStart();
-    constexpr UINT invalid_batch=~0u;
-    UINT current=invalid_batch,first=0u,count=0u;
-    auto flush=[&]() {
-        if(count)commands->DrawInstanced(count,1,first,0);
-    };
-    for(auto const& triangle:translucent_draw_scratch) {
-        if(current==triangle.batch && triangle.first==first+count) {
-            count+=3u;
-            continue;
-        }
-        flush();
-        if(current!=triangle.batch) {
-            current=triangle.batch;
-            auto const& draw=material_draws[current];
-            auto handle=base;
-            handle.ptr+=UINT64(current*5u)*material_descriptor_increment;
-            commands->SetPipelineState(
-                hot_pipeline(current)?hot_pipeline(current):
-                                      draw.variant_pipeline.Get());
-            commands->SetGraphicsRootConstantBufferView(1,
-                material_constant_gpu->GetGPUVirtualAddress()+
-                    UINT64(current)*256u);
-            commands->SetGraphicsRootDescriptorTable(2,handle);
-        }
-        first=triangle.first;
-        count=3u;
-    }
-    flush();
-}
 void RendererState::draw(const NorthStarRenderFrame& frame){
         if(frame.count>northstarcpp::max_scene_objects||(frame.count&&!frame.cubes))
             throw std::invalid_argument("Invalid render frame");
@@ -126,16 +60,38 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
             exposure_history_valid=false;
             exposure_frame_clock_valid=false;
         }
+        // Build the sun's cascade fitting basis from engine.sky rather
+        // than a static noon vector. This is also passed to deferred HLSL.
+        northstarcpp::render::ShadowVec3 scene_sun{.453,.824,.302};
+        float scene_daylight=1.f;
+        if(gpu_sky_uniforms.flags[0]>.5f) {
+            auto const& sky=gpu_sky_uniforms;
+            northstarcpp::render::ShadowVec3 candidate{
+                sky.sun_direction[0],sky.sun_direction[1],sky.sun_direction[2]};
+            double const length2=
+                northstarcpp::render::dot_shadow(candidate,candidate);
+            scene_daylight=sky.flags[1]>.5f && candidate.y>.005 &&
+                length2>1.e-8?
+                    std::clamp(sky.atmosphere[0]*sky.atmosphere[2],0.f,4.f):0.f;
+            if(length2>1.e-8 && candidate.y>.005)
+                scene_sun=northstarcpp::render::unit_shadow(candidate);
+        }
+        sun_light_direction[0]=float(scene_sun.x);
+        sun_light_direction[1]=float(scene_sun.y);
+        sun_light_direction[2]=float(scene_sun.z);
+        sun_light_direction[3]=
+            (preview_enabled & NORTHSTARCPP_PREVIEW_DIRECTIONAL)?
+            scene_daylight:0.f;
         if(shadows_enabled) {
-            std::array<float,16> vp{};
-            std::memcpy(vp.data(),&matrix,sizeof(vp));
+            auto const vp=northstarcpp::math::row_major_bytes(matrix);
+            // Matrix transport is shared with Vulkan GLSL column-major semantics.
             auto inverse=northstarcpp::render::inverse_view_projection(vp.data());
             csm=northstarcpp::render::build_shadow_cascades(
                 vp,inverse,{camera_eye.x,camera_eye.y,camera_eye.z},
                 {camera_forward.x,camera_forward.y,camera_forward.z},
                 frame.camera_override?frame.camera_near_clip:.1f,
                 frame.camera_override?frame.camera_far_clip:250.f,
-                sun_shadow_resolution);
+                sun_shadow_resolution,0.70f,scene_sun);
         }
         pick_cubes.clear();
         std::vector<Vertex> vertices;
@@ -214,22 +170,25 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         vertices.insert(vertices.end(),hud_line.begin(),hud_line.end());
         bool const has_deferred_geometry =
             hud_tri_start>grid || !material_draws.empty() ||
-            !rigid_draws.empty();
+            !rigid_draws.empty() || !layered_draws.empty();
         if(has_deferred_geometry) {
             ensure_gbuffer();
             ensure_light_buffers();
+            ensure_hiz_resources();
         }
         // A deliberately conservative single frame in flight, safe for resizing
         // and transient CPU-side uploads; optimize once profiling is available.
         wait();
+        poll_hiz_qa(); // prior GPU frame finished; no readback stall
+        poll_hiz_cull_qa();
         // Mapped, 256-byte aligned sky CBV: update after the old frame fence
         // and before the new GPU submission, without texture uploads.
-        // HLSL SkyTint retains the original 5-vec4 layout. The extended
-        // provider struct's camera_world tail is consumed only by Vulkan.
+        // Pack the original SkyTint prefix, then the provider camera and sky layers.
         constexpr std::size_t sky_parameters_bytes=5u*4u*sizeof(float);
         std::memcpy(sky_tint_data+16,&gpu_sky_uniforms,sky_parameters_bytes);
         const float sky_camera_world[4]{
-            camera_eye.x,camera_eye.y,camera_eye.z,1.f};
+            camera_eye.x,camera_eye.y,camera_eye.z,
+            gpu_sky_uniforms.camera_world[3]};
         std::memcpy(sky_tint_data+16+sky_parameters_bytes,
                     sky_camera_world,sizeof(sky_camera_world));
         // The fullscreen Sky PS reconstructs view rays from the actual
@@ -241,7 +200,16 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         std::memcpy(sky_tint_data+16+sky_parameters_bytes+
                         sizeof(sky_camera_world),sky_camera_view,
                     sizeof(sky_camera_view));
+        // ABI v2 wind tail follows the camera view in the HLSL SkyTint CBV.
+        // Keep the 256-byte upload allocation and cloud layer layout aligned.
+        static_assert(sizeof(NorthStarGpuCloudLayers)==96);
+        static_assert(240+sizeof(NorthStarGpuCelestialUniforms)==256);
+        std::memcpy(sky_tint_data+128,gpu_sky_uniforms.wind_world,
+                    sizeof(gpu_sky_uniforms.wind_world));
+        std::memcpy(sky_tint_data+144,&gpu_cloud_layers,sizeof(gpu_cloud_layers));
+        std::memcpy(sky_tint_data+240,&gpu_sky_celestial,sizeof(gpu_sky_celestial));
         pump_hot_shaders();
+        prepare_hiz_cull_candidates(matrix,vertices,has_deferred_geometry);
         if(!vertices.empty())
             std::memcpy(vertex_data,vertices.data(),vertices.size()*sizeof(Vertex));
         std::memcpy(camera_data,&matrix,sizeof(matrix));
@@ -290,6 +258,9 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         D3D12_RECT scissors{0,0,LONG(width),LONG(height)};
         commands->RSSetViewports(1,&viewport);
         commands->RSSetScissorRects(1,&scissors);
+        material_timing_count=0;
+        material_timing_truncated=0;
+        material_timing_pending=false;
         if(timestamp_heap)commands->EndQuery(timestamp_heap.Get(),
             D3D12_QUERY_TYPE_TIMESTAMP,0);
         FramePassContext context{frame,matrix,focus,camera_forward,csm,

@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='utf-8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="bark" shader="standard_lit">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="textures/foliage/tree_animate.ytd@bark_diffuse" />
+      <Texture slot="normal" ref="textures/foliage/tree_animate.ytd@bark_normal" />
+      <Texture slot="roughness" ref="textures/foliage/tree_animate.ytd@bark_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+      <Param name="foliage_wind" type="float4" value="0.35,0.78,0.28,0.04" />
+    </Params>
+  </Material>
+  <Material name="leaf" shader="standard_lit">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.40685838280649994" />
+    <Textures>
+      <Texture slot="base_color" ref="textures/foliage/tree_animate.ytd@leaf_diffuse" />
+      <Texture slot="normal" ref="textures/foliage/tree_animate.ytd@leaf_normal" />
+      <Texture slot="roughness" ref="textures/foliage/tree_animate.ytd@leaf_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+      <Param name="foliage_wind" type="float4" value="0.95,0.10,1.90,0.08" />
+    </Params>
+  </Material>
+  <Material name="branch" shader="standard_lit">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.5" />
+    <Textures>
+      <Texture slot="base_color" ref="textures/foliage/tree_animate.ytd@branch_diffuse" />
+      <Texture slot="normal" ref="textures/foliage/tree_animate.ytd@branch_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="0.650668649656837" />
+      <Param name="foliage_wind" type="float4" value="0.85,0.24,1.65,0.10" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

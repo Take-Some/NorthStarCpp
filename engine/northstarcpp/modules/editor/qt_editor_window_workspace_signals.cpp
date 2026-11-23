@@ -1,9 +1,10 @@
 #include "qt_editor_window.hpp"
 #include "qt_editor_theme.hpp"
 #include "editor_visual_prefab.hpp"
+#include "editor_vfs_session_manager.hpp"
 #include "qt_place_actors_panel.hpp"
 #include <northstarcpp/scene_camera_actor.hpp>
-#include "../render/shared/render_light_components.hpp"
+#include "../render/shared/lighting/render_light_components.hpp"
 #include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/player_character_components.hpp>
 #include <northstarcpp/player_blueprint.hpp>
@@ -36,7 +37,7 @@
 #include "qt_prefab_preview.hpp"
 #include "editor_prefab.hpp"
 #include "qt_material_authoring.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include "qt_material_instances.hpp"
 #include "qt_material_graph_editor.hpp"
 #include "qt_material_gpu_preview.hpp"
@@ -150,8 +151,11 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
             chooseObject(index,selected);
             int const count=int(std::max(std::size_t(1),
                                         selectedActorIds_.size()));
-            menu.addAction(count>1?"Focus Primary Actor":"Focus Actor",viewport_,
+            menu.addAction(count>1?"Focus Selection":"Focus Actor",viewport_,
                            &QtEditorViewport::frameSelected);
+            if(!scene_.objects[std::size_t(index)].node.asset.empty())
+                if(auto* reveal=findChild<QAction*>("findSelectedActorAssetAction"))
+                    menu.addAction(reveal);
             auto* rename=menu.addAction("Rename",this,
                                        &QtEditorWindow::renameSelected);
             rename->setEnabled(count==1);
@@ -220,6 +224,38 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                    std::size_t(selection_)<scene_.objects.size())
                     targets.insert(scene_.objects[std::size_t(selection_)].node.id);
                 if(targets.empty())return;
+                if(scene_.version==3) {
+                    EditorCommandBatch batch;
+                    batch.expected_revision=scene_api_revision_;
+                    for(auto const& o:scene_.objects) {
+                        if(!targets.count(o.node.id))continue;
+                        for(int field=0;field<3;++field) {
+                            auto const& old=field==0?o.position:
+                                field==1?o.node.rotation:o.node.scale;
+                            std::array<float,3> const previous{
+                                old.x,old.y,old.z};
+                            if(previous==values[field])continue;
+                            EditorCommand cmd;
+                            cmd.kind=field==0?EditorCommandKind::set_position:
+                                field==1?EditorCommandKind::set_rotation:
+                                         EditorCommandKind::set_scale;
+                            cmd.entity_id=o.node.id;
+                            cmd.value=values[field];
+                            batch.operations.push_back(std::move(cmd));
+                        }
+                    }
+                    if(batch.operations.empty())return;
+                    if(batch.operations.size()>128) {
+                        statusBar()->showMessage(
+                            "Paste exceeds 128 atomic scene commands",5000);
+                        return;
+                    }
+                    try {applyCommandsViaApi(batch);}
+                    catch(std::exception const& e) {
+                        log("Transform paste rejected: "+from8(e.what()));
+                    }
+                    return;
+                }
                 editScene([targets,values](Scene& scene) {
                     for(auto& o:scene.objects) {
                         if(!targets.count(o.node.id))continue;
@@ -260,12 +296,57 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                 if(selected.empty() && selection_>=0)
                     selected.insert(scene_.objects[std::size_t(selection_)].node.id);
                 if(selected.empty())return;
+                if(scene_.version==3) {
+                    EditorCommandBatch batch;
+                    batch.expected_revision=scene_api_revision_;
+                    for(auto const& actor:scene_.objects) {
+                        auto const visible=selected.count(actor.node.id)!=0;
+                        if(actor.node.visible==visible)continue;
+                        EditorCommand cmd;
+                        cmd.kind=EditorCommandKind::set_visibility;
+                        cmd.entity_id=actor.node.id;
+                        cmd.flag=visible;
+                        batch.operations.push_back(std::move(cmd));
+                    }
+                    if(batch.operations.empty())return;
+                    if(batch.operations.size()>128) {
+                        log("Visibility change exceeds atomic command limit");
+                        return;
+                    }
+                    try {applyCommandsViaApi(batch);}
+                    catch(std::exception const& e) {
+                        log("Visibility command rejected: "+from8(e.what()));
+                    }
+                    return;
+                }
                 editScene([selected](Scene& scene) {
                     for(auto& actor:scene.objects)
                         actor.node.visible=selected.count(actor.node.id)!=0;
                 });
             });
             visibilityMenu->addAction("Show All",this,[this] {
+                if(scene_.version==3) {
+                    EditorCommandBatch batch;
+                    batch.expected_revision=scene_api_revision_;
+                    for(auto const& actor:scene_.objects) {
+                        if(actor.node.visible)continue;
+                        EditorCommand cmd;
+                        cmd.kind=EditorCommandKind::set_visibility;
+                        cmd.entity_id=actor.node.id;
+                        cmd.flag=true;
+                        batch.operations.push_back(std::move(cmd));
+                    }
+                    if(batch.operations.empty())return;
+                    if(batch.operations.size()>128) {
+                        log("Show All exceeds atomic command limit");
+                        return;
+                    }
+                    try {applyCommandsViaApi(batch);}
+                    catch(std::exception const& e) {
+                        log("Show All rejected: "+from8(e.what()));
+                    }
+                    return;
+                }
                 editScene([](Scene& scene) {
                     for(auto& actor:scene.objects)actor.node.visible=true;
                 });
@@ -289,6 +370,28 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                     [&targets](SceneObject const& actor) {
                         return actor.node.parent && targets.count(actor.node.id);
                     }))return;
+                if(scene_.version==3) {
+                    EditorCommandBatch batch;
+                    batch.expected_revision=scene_api_revision_;
+                    for(auto const& actor:scene_.objects) {
+                        if(!targets.count(actor.node.id) || !actor.node.parent)continue;
+                        EditorCommand cmd;
+                        cmd.kind=EditorCommandKind::set_parent;
+                        cmd.entity_id=actor.node.id;
+                        cmd.related_entity_id=0;
+                        batch.operations.push_back(std::move(cmd));
+                    }
+                    if(batch.operations.empty())return;
+                    if(batch.operations.size()>128) {
+                        log("Detach exceeds atomic command limit");
+                        return;
+                    }
+                    try {applyCommandsViaApi(batch);}
+                    catch(std::exception const& e) {
+                        log("Detach rejected: "+from8(e.what()));
+                    }
+                    return;
+                }
                 editScene([targets](Scene& scene) {
                     for(auto& actor:scene.objects)
                         if(targets.count(actor.node.id))actor.node.parent=0;
@@ -334,6 +437,37 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                         return targets.count(actor.node.id) &&
                             (actor.node.parent!=target || actor.node.layer!=layer);
                     }))return;
+                if(scene_.version==3) {
+                    EditorCommandBatch batch;
+                    batch.expected_revision=scene_api_revision_;
+                    for(auto const& actor:scene_.objects) {
+                        if(!targets.count(actor.node.id))continue;
+                        if(actor.node.parent!=target) {
+                            EditorCommand cmd;
+                            cmd.kind=EditorCommandKind::set_parent;
+                            cmd.entity_id=actor.node.id;
+                            cmd.related_entity_id=target;
+                            batch.operations.push_back(std::move(cmd));
+                        }
+                        if(actor.node.layer!=layer) {
+                            EditorCommand cmd;
+                            cmd.kind=EditorCommandKind::set_layer;
+                            cmd.entity_id=actor.node.id;
+                            cmd.text=layer;
+                            batch.operations.push_back(std::move(cmd));
+                        }
+                    }
+                    if(batch.operations.empty())return;
+                    if(batch.operations.size()>128) {
+                        log("Attach exceeds atomic command limit");
+                        return;
+                    }
+                    try {applyCommandsViaApi(batch);}
+                    catch(std::exception const& e) {
+                        log("Attach rejected: "+from8(e.what()));
+                    }
+                    return;
+                }
                 editScene([targets,target,layer](Scene& scene) {
                     for(auto& actor:scene.objects) {
                         if(!targets.count(actor.node.id))continue;
@@ -397,14 +531,22 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                 return;
             }
             if(from8(scene_.objects[std::size_t(index)].name)==name)return;
-            editScene([index,id,name](Scene& scene) {
-                if(scene.objects[std::size_t(index)].node.id==id)
-                    scene.objects[std::size_t(index)].name=utf8(name);
-            },index);
+            try {
+                auto service=engine_api_registry_->resolve<IEditorSceneApi>(
+                    "engine.editor.scene",api::ApiContext::editor);
+                if(!service)throw std::runtime_error("Editor Scene API unavailable");
+                service->renameObject(id,utf8(name));
+            }catch(std::exception const& e) {
+                log("Rename rejected: "+from8(e.what()));
+                outlinerContentValid_=false;
+                updateOutliner();
+            }
         });
     });
     connect(viewport_,&QtEditorViewport::selectionChanged,this,
-            [this](int index) { chooseObject(index, false); });
+            [this](int index) {
+        chooseObject(index,false,outlinerFollowViewport_->isChecked());
+    });
     connect(viewport_,&QtEditorViewport::assetDropped,this,
             &QtEditorWindow::handleAssetDrop);
     connect(viewport_,&QtEditorViewport::placeableDropped,this,
@@ -432,7 +574,10 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
             auto const options=gizmoOptions_;
             float const step=mode==0?options.translation_step:
                 mode==1?options.rotation_step:options.scale_step;
-            float const target=options.snap?
+            const bool snapped=options.snap || (options.use_per_mode_snaps &&
+                (mode==0?options.translation_snap:
+                 mode==1?options.rotation_snap:options.scale_snap));
+            float const target=snapped?
                 std::round(gizmoRawTotal_/step)*step:gizmoRawTotal_;
             float const delta=target-gizmoAppliedTotal_;
             if(std::abs(delta)<1.e-6f)return;
@@ -448,6 +593,7 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
             gizmoAppliedTotal_=target;
             gizmoChanged_=true;
             viewport_->setScene(&scene_);
+            syncLandscapeViewport();
             // The Details tree can be costly for a complex ECS scene.
             // Keep GPU/proxy visuals at pointer rate and update widgets at
             // ~30 FPS; the final drag release always synchronizes details.
@@ -467,16 +613,45 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
     });
     connect(viewport_,&QtEditorViewport::gizmoDragFinished,this,[this] {
         if(gizmoBefore_ && gizmoChanged_) {
+            auto before=std::move(*gizmoBefore_);
+            bool restored=false;
             try {
-                // Full ECS/scene validation once on release, not on every
-                // mouse pixel; preserve atomic rollback and a single Undo.
-                validate_scene(scene_);
-                history_.record(std::move(*gizmoBefore_),
-                                selection_<0?0:std::size_t(selection_));
-                dirty_=true;
+                // Live preview stays high-frequency; final commit belongs to
+                // Editor Commands, with a single atomic Undo checkpoint.
+                if(selection_<0 || std::size_t(selection_)>=before.objects.size() ||
+                   std::size_t(selection_)>=scene_.objects.size())
+                    throw std::runtime_error("Gizmo actor no longer exists");
+                auto const& old=before.objects[std::size_t(selection_)];
+                auto const& now=scene_.objects[std::size_t(selection_)];
+                if(!old.node.id || old.node.id!=now.node.id)
+                    throw std::runtime_error("Gizmo actor ID changed");
+                EditorCommandBatch batch;
+                batch.expected_revision=scene_api_revision_;
+                auto add=[&](EditorCommandKind kind,Vector3 const& prior,
+                             Vector3 const& current) {
+                    if(prior.x==current.x && prior.y==current.y &&
+                       prior.z==current.z)return;
+                    EditorCommand change;
+                    change.kind=kind;
+                    change.entity_id=old.node.id;
+                    change.value={current.x,current.y,current.z};
+                    batch.operations.push_back(std::move(change));
+                };
+                add(EditorCommandKind::set_position,old.position,now.position);
+                add(EditorCommandKind::set_rotation,old.node.rotation,now.node.rotation);
+                add(EditorCommandKind::set_scale,old.node.scale,now.node.scale);
+                scene_=std::move(before);
+                restored=true;
+                gizmoBefore_.reset(); // release the preview lock before API call
+                if(!batch.operations.empty()) {
+                    auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                        "engine.editor.commands",api::ApiContext::editor);
+                    if(!service)throw std::runtime_error("Editor Commands unavailable");
+                    service->execute(batch);
+                }
             }catch(std::exception const& e) {
-                scene_=std::move(*gizmoBefore_);
-                log("Gizmo transform reverted: "+from8(e.what()));
+                if(!restored)scene_=std::move(before);
+                log("Gizmo transaction rejected: "+from8(e.what()));
             }
         }
         gizmoBefore_.reset();
@@ -598,7 +773,7 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                 }
             }
         }
-        editScene([&](Scene& scene) {
+        auto mutateInspector=[&](Scene& scene) {
             for(auto& object:scene.objects) {
                 if(!targets.count(object.node.id))continue;
                 if(!multi) {
@@ -627,7 +802,77 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                 if(!multi && colliderAltered)
                     collision_authoring::assign(scene,object.node.id,nextCollider);
             }
-        });
+        };
+        if(scene_.version==3) {
+            try {
+                Scene candidate=scene_;
+                mutateInspector(candidate);
+                if(!multi) {
+                    EditorCommand cmd;
+                    cmd.kind=EditorCommandKind::apply_collider_document;
+                    cmd.entity_id=current.node.id;
+                    cmd.authored_document=
+                        std::make_shared<Scene>(std::move(candidate));
+                    applyCommandsViaApi({{std::move(cmd)},scene_api_revision_});
+                }else {
+                    EditorCommandBatch batch;
+                    batch.expected_revision=scene_api_revision_;
+                    for(std::size_t i=0;i<scene_.objects.size();++i) {
+                        auto const& before=scene_.objects[i];
+                        auto const& after=candidate.objects[i];
+                        if(!targets.count(before.node.id))continue;
+                        auto addVector=[&](EditorCommandKind kind,
+                                           Vector3 const& a,Vector3 const& b) {
+                            if(a.x==b.x && a.y==b.y && a.z==b.z)return;
+                            EditorCommand cmd;
+                            cmd.kind=kind;
+                            cmd.entity_id=before.node.id;
+                            cmd.value={b.x,b.y,b.z};
+                            batch.operations.push_back(std::move(cmd));
+                        };
+                        addVector(EditorCommandKind::set_position,
+                                  before.position,after.position);
+                        addVector(EditorCommandKind::set_rotation,
+                                  before.node.rotation,after.node.rotation);
+                        addVector(EditorCommandKind::set_scale,
+                                  before.node.scale,after.node.scale);
+                        auto addNumber=[&](EditorCommandKind kind,float a,float b) {
+                            if(a==b)return;
+                            EditorCommand cmd;
+                            cmd.kind=kind;
+                            cmd.entity_id=before.node.id;
+                            cmd.value[0]=b;
+                            batch.operations.push_back(std::move(cmd));
+                        };
+                        addNumber(EditorCommandKind::set_size,
+                                  before.size,after.size);
+                        addNumber(EditorCommandKind::set_mass,
+                                  before.mass,after.mass);
+                        auto addFlag=[&](EditorCommandKind kind,bool a,bool b) {
+                            if(a==b)return;
+                            EditorCommand cmd;
+                            cmd.kind=kind;
+                            cmd.entity_id=before.node.id;
+                            cmd.flag=b;
+                            batch.operations.push_back(std::move(cmd));
+                        };
+                        addFlag(EditorCommandKind::set_visibility,
+                                before.node.visible,after.node.visible);
+                        addFlag(EditorCommandKind::set_collision,
+                                before.node.collision,after.node.collision);
+                    }
+                    if(batch.operations.empty())return;
+                    if(batch.operations.size()>128)
+                        throw std::length_error("Inspector selection exceeds command limit");
+                    applyCommandsViaApi(batch);
+                }
+            }catch(std::exception const& error) {
+                log("Inspector commit rejected: "+from8(error.what()));
+                updateInspector();
+            }
+        }else {
+            editScene(mutateInspector);
+        }
     };
     connect(colliderGenerate_,&QPushButton::clicked,this,[this] {
         if(selection_<0 || std::size_t(selection_)>=scene_.objects.size() ||
@@ -651,9 +896,9 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
             return;
         }
         try {
-            AssetStore assets;
-            assets.mount_project_assets(file_.parent_path(),sharedMaterialRoot());
-            auto baked=collision_mesh::bake(assets,actor.node.asset);
+            auto assets=EditorVfsSessionManager::instance().acquire_project(
+                file_.parent_path(),sharedMaterialRoot());
+            auto baked=collision_mesh::bake(*assets,actor.node.asset);
             auto const entity=actor.node.id;
             auto const splits=std::uint32_t(colliderSplits_->value());
             auto const object_type=static_cast<collision_authoring::ObjectType>(
@@ -663,10 +908,11 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                 auto it=std::find_if(scene_.objects.begin(),scene_.objects.end(),
                     [entity](SceneObject const& o){return o.node.id==entity;});
                 if(it==scene_.objects.end()||it->node.asset!=source)return;
-                editScene([&](Scene& scene) {
+                auto writeCollision=[&](Scene& scene) {
                     auto object=std::find_if(scene.objects.begin(),scene.objects.end(),
                         [entity](SceneObject const& o){return o.node.id==entity;});
-                    if(object==scene.objects.end()||object->node.asset!=source)return;
+                    if(object==scene.objects.end()||object->node.asset!=source)
+                        throw std::runtime_error("Collision target changed during cook");
                     collision_mesh::assign(scene,entity,baked);
                     if(hulls)collision_hulls::assign(scene,entity,*hulls);
                     auto c=collision_authoring::for_object(scene,*object);
@@ -674,7 +920,24 @@ void QtEditorWindow::wireWorkspaceSignals(QPushButton* apply) {
                     c.splits_num=splits;
                     c.object_type=object_type;
                     collision_authoring::assign(scene,entity,c);
-                });
+                };
+                if(scene_.version==3) {
+                    try {
+                        Scene candidate=scene_;
+                        writeCollision(candidate);
+                        EditorCommand command;
+                        command.kind=EditorCommandKind::apply_collider_document;
+                        command.entity_id=entity;
+                        command.authored_document=
+                            std::make_shared<Scene>(std::move(candidate));
+                        applyCommandsViaApi({{std::move(command)},scene_api_revision_});
+                    }catch(std::exception const& error) {
+                        log("Collision commit rejected: "+from8(error.what()));
+                        return;
+                    }
+                }else {
+                    editScene(writeCollision);
+                }
                 log(QString("Generated %1 collision for %2")
                     .arg(shape==4u?"Auto Convex":"Complex Mesh")
                     .arg(QString::fromStdString(source)));

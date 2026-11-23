@@ -5,7 +5,7 @@ def modify(path,old,new):
  assert s.count(old)==1,(path,old[:75],s.count(old))
  p.write_text(s.replace(old,new,1),"utf-8")
  print("patched",path,old[:45])
-modify(Path("shared/material_hlsl.hpp"),
+modify(Path("shared/materials/material_hlsl.hpp"),
 """    p.world=world.xyz;p.normal=normal;
 #else
     p.clip=mul(float4(v.pos,1),view_projection);""",

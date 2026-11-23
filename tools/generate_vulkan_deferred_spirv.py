@@ -7,8 +7,12 @@ import struct
 import subprocess
 import tempfile
 ROOT=Path(__file__).resolve().parents[1]
+from builtin_shaders import shader_path
 SRC=ROOT/"engine/northstarcpp/modules/render/vulkan"
+SHADOW_INCLUDE=shader_path("shadow_pcss_filter.glsl").parent
 SOURCES=[
+    ("hiz_reduce.comp","hiz_reduce_compute"),
+    ("hiz_cull.comp","hiz_cull_compute"),
     ("deferred_primitive.vert","deferred_primitive_vertex"),
     ("deferred_gbuffer.frag","deferred_gbuffer_fragment"),
     ("deferred_gbuffer.frag","deferred_gbuffer_fragment_v2"),
@@ -57,8 +61,10 @@ def main():
                 flags.append("-DNS_CSM=1")
             if "_hdr" in name and filename=="deferred_resolve.frag":
                 flags.append("-DNS_HDR_LINEAR=1")
+            source=shader_path(filename)
             subprocess.run([glslc,"-O","--target-env=vulkan1.3",*flags,
-                str(SRC/filename),"-o",str(output)],check=True)
+                "-I",str(SHADOW_INCLUDE),
+                str(source),"-o",str(output)],check=True)
             data=output.read_bytes()
             if len(data)<20 or len(data)%4:raise RuntimeError("Invalid SPIR-V: "+filename)
             words=struct.unpack("<"+"I"*(len(data)//4),data)

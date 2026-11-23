@@ -5,6 +5,7 @@
 #pragma once
 #include <northstarcpp/ecs_api.h>
 #include <northstarcpp/scene.hpp>
+#include <northstarcpp/core/world_origin.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,12 +31,21 @@ public:
     void erase(NsEntity entity);
     bool alive(NsEntity entity) const;
     SceneObject object(NsEntity entity) const;
+    // Query the scene-independent authored/runtime position using a shared origin epoch.
+    std::optional<math::WorldPosition> world_position(
+        NsEntity entity,math::WorldOriginSnapshot frame) const {
+        auto const live=object(entity);
+        return math::world_from_local(live.position,frame.position);
+    }
     std::size_t size() const;
     NsEntity at(std::size_t index) const;
     std::vector<NsEntity> entities() const;
     Scene snapshot() const;
     void load(Scene const& scene);
     void sync_positions(Scene const& scene);
+    // Physics owns transient bodies that are not Flecs entities. Synchronize
+    // exactly the authored ECS prefix without allocating a temporary Scene.
+    void sync_positions(Scene const& scene,std::size_t authored_count);
     // Reconcile actual Flecs/provider entities to decoded World Partition
     // residency using stable authored scene IDs. Dynamic entities stay alive;
     // streamed static handles are re-created on return to the same cell.

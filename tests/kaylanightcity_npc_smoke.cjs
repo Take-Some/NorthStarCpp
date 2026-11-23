@@ -6,7 +6,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const assert=require("node:assert/strict");
-const file=path.resolve(__dirname,"../Projects/KaylaNightCity/assets/scripts/main.js");
+const file=path.resolve(__dirname,"../../Projects/KaylaNightCity/assets/scripts/main.js");
 const code=fs.readFileSync(file,"utf8");
 for(const required of ["#npcs.start()","#npcs.update(dt)","#npcs.stop()",
     'Collision } from "@northstar/engine"']) {

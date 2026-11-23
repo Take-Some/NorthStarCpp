@@ -1,0 +1,59 @@
+{
+  "schema": "northstar.character.garment.v1",
+  "id": "formal_vest",
+  "slot": "UpperBody",
+  "runtimeModel": "characters/garments/formal_vest/models/formal_vest.ydd",
+  "source": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\citizen_formal\\torso\\t1_102_shirt__vest\\t1_102_wa_shirt__vest.glb",
+  "source_sha256": "30dcedd4594c510b7d53613fe0ecef182b54f1cb793049d2d1e0eedf36a7c4c8",
+  "source_original_mesh": "t1_102_wa_shirt__vest",
+  "original_mlsetup": "ml_t1_102_ma_shirt__vest",
+  "original_template": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30.mltemplate",
+  "original_normal": "base\\characters\\garment\\citizen_formal\\torso\\t1_102_shirt__vest\\textures\\t1_102_ma_shirt__vest_n01.xbm",
+  "original_uv_repeat": 10,
+  "original_colorScale": "078fe3_null",
+  "native_joint_count": 71,
+  "vertices": 15515,
+  "triangles": 26590,
+  "sections": 6,
+  "material_refs": 6,
+  "source_decal_materials": {
+    "shirt_formal_vest_2": {
+      "albedo": "shirt_formal_vest_2_albedo",
+      "normal": "shirt_formal_vest_2_normal",
+      "source_material": "garment_stitches_vest"
+    }
+  },
+  "PBR_first_original_layer": true,
+  "red4_all_layers": false,
+  "authentic_inner_business_shirt": true,
+  "fitProfile": {
+    "schema": "northstar.character.coverage-mask.v1",
+    "garment": "formal_vest",
+    "exposedSkinRules": [],
+    "coveredSkinRegions": [
+      "chest",
+      "forearms",
+      "hips",
+      "shoulders",
+      "stomach"
+    ],
+    "exposedSkinTriangles": {},
+    "innerSource": "business_shirt",
+    "visibleInnerTriangles": {
+      "upper_underlayer_business_0_skinned": 3725
+    },
+    "originalUVWeightsRetained": true,
+    "experimental": true,
+    "gpuVisualVerified": false
+  },
+  "sourceOriginalBodyHqlSha256": "e4a8799408e41a349d8e57ae968a2a8684711b0484a19ff198e0c5be73a20285",
+  "sourceOriginalBodyHqlMesh": "t0_000_wa_base__full_hql.mesh",
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/garments/formal_vest/models/formal_vest.ydd": "c73b14cf7ee05399410b48af12f98f29454759f155a36295ca2ca2b94a258a45",
+    "characters/garments/formal_vest/models/formal_vest.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91",
+    "characters/garments/formal_vest/materials/appearance.ymat.xml": "d757b04dabf90160717de87bd4f40d845f965eb780cca6bd2eb4dfe7eb689970",
+    "characters/garments/formal_vest/materials/appearance.ymat": "a4028dd8525deeeb25e3bcea18989486434b66a10f490a588ed5edeb9d16f581",
+    "characters/garments/formal_vest/textures/appearance.ytd": "76dd23c47698f5d9f5fa934f9f180c205c8cd23c584c140538e01add9a78f4e9"
+  }
+}

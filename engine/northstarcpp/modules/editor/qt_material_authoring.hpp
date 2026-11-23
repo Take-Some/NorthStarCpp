@@ -16,6 +16,14 @@ QStringList list_material_functions(std::filesystem::path const& content_root);
 std::string material_function_source(
     std::filesystem::path const& content_root,std::string const& reference);
 QStringList list_textures(std::filesystem::path const& content_root);
+// Normalize a copied texture path (relative VFS or project-local absolute)
+// and reject traversal, external paths or invalid/unknown texture assets.
+QString project_texture_from_clipboard(
+    std::filesystem::path const& root,QString const& pasted);
+// Decode the selected project's Base Color texture, including native YTD,
+// for a real thumbnail. Empty QImage means unsupported/corrupt resource.
+QImage preview_texture_reference(
+    std::filesystem::path const& root,QString const& reference,int dimension=192);
 // Throws on traversal, missing project file, symlink/reparse-point references.
 std::filesystem::path resolve_existing(
     std::filesystem::path const& content_root, QString const& reference);

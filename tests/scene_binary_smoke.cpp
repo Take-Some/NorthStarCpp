@@ -116,5 +116,31 @@ int main(int argc,char** argv) {
     if(!throws([&] {parse_scene_binary(extra);}))return 11;
     auto const migrated_text=serialize_scene_binary(legacy);
     if(serialize_scene_binary(parse_scene_binary(migrated_text))!=migrated_text)return 12;
+    // V3 regression: 70k authored entities must survive binary and text
+    // round trips. This deliberately exceeds the old 16,384 and 65,536
+    // ceilings without a synthetic "maximum supported objects" contract.
+    Scene large;
+    large.version=3;
+    large.name="Unbounded Scene Regression";
+    large.streaming={150.f,225.f,2.f,4,6};
+    large.objects.reserve(70000);
+    for(std::uint64_t i=0;i<70000;++i) {
+        SceneObject e;
+        e.name="Imported Mesh";
+        e.node.id=i+1;
+        e.position={float(i%100),0.f,float(i/100)};
+        large.objects.push_back(std::move(e));
+    }
+    validate_scene(large);
+    auto const large_bytes=serialize_scene_binary(large);
+    auto const reloaded_large=parse_scene_binary(large_bytes);
+    if(reloaded_large.objects.size()!=large.objects.size() ||
+       reloaded_large.objects.back().node.id!=70000u)
+        return 17;
+    auto const large_text=serialize_scene_v3(large);
+    auto const parsed_text=parse_scene_data(large_text);
+    if(parsed_text.objects.size()!=large.objects.size() ||
+       parsed_text.objects.back().node.id!=70000u)
+        return 18;
     return 0;
 }

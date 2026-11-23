@@ -5,7 +5,7 @@ exe=Path(sys.argv[1])
 env=os.environ.copy()
 env["NORTHSTARCPP_PHYSICS_PROVIDER"]="jolt"
 env["NORTHSTARCPP_RENDER_PROVIDER"]="d3d12"
-cmd=[str(exe),"--warp","--fps","--scene",str(root/"Projects/NorthStarFirstPersonPlatform/main.nscn")]
+cmd=[str(exe),"--warp","--fps","--scene",str(root.parent/"Projects/NorthStarFirstPersonPlatform/main.nscn")]
 with tempfile.TemporaryDirectory(prefix="northstar-fp-debug-",ignore_cleanup_errors=True) as tmp:
     env["NORTHSTARCPP_LOG_DIRECTORY"]=str(Path(tmp)/"logs")
     (Path(tmp)/"logs").mkdir()

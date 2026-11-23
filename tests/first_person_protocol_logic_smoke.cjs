@@ -3,7 +3,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const assert=require("node:assert/strict");
-const source=fs.readFileSync(path.join(__dirname,"..","Projects",
+const source=fs.readFileSync(path.join(__dirname,"..","..","Projects",
     "NorthStarFirstPersonPlatform","scripts","main.js"),"utf8")
     .replace(/^import \{[^\n]*\} from "@northstar\/engine";\s*/m,"")
     .replace("new PistolWeapon().install();","");

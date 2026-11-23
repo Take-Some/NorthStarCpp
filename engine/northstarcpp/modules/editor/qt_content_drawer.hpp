@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -13,7 +14,8 @@
 namespace northstarcpp::editor {
 class QtContentDrawer final : public QFrame {
 public:
-    explicit QtContentDrawer(QWidget* editor):QFrame(editor) {
+    explicit QtContentDrawer(QWidget* editor,
+        std::shared_ptr<api::EngineApiRegistry> registry={}):QFrame(editor) {
         setObjectName("contentDrawerOverlay");
         setFrameShape(QFrame::StyledPanel);
         setAttribute(Qt::WA_StyledBackground,true);
@@ -29,7 +31,7 @@ public:
         connect(close,&QPushButton::clicked,this,&QtContentDrawer::hide);
         bar->addWidget(close);
         root->addLayout(bar);
-        browser_=new QtContentBrowser(this);
+        browser_=new QtContentBrowser(this,std::move(registry),false);
         browser_->setObjectName("contentDrawerBrowser");
         browser_->setEditorDockMode(true);
         root->addWidget(browser_,1);
@@ -42,6 +44,7 @@ public:
         if(parentWidget())parentWidget()->removeEventFilter(this);
     }
     QtContentBrowser* contentBrowser() const {return browser_;}
+    void setToggleButton(QWidget* button) {toggleButton_=button;}
     void setRoots(QString const& project,QString const& shared) {
         if(browser_->sharedContentRoot()!=shared)
             browser_->setSharedContentRoot(shared);
@@ -69,7 +72,7 @@ protected:
         if(event->type()==QEvent::MouseButtonPress) {
             auto* target=qobject_cast<QWidget*>(source);
             if(target && target->window()==window() &&
-               target!=this && !isAncestorOf(target))
+               target!=toggleButton_.data() && target!=this && !isAncestorOf(target))
                 hide();
         }
         return QFrame::eventFilter(source,event);
@@ -83,5 +86,6 @@ private:
         setGeometry(12,std::max(38,host->height()-h-32),w,h);
     }
     QtContentBrowser* browser_{};
+    QPointer<QWidget> toggleButton_;
 };
 }

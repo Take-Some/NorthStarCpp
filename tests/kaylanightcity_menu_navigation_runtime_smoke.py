@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tests"))
 from ui_interaction_runtime_smoke import viewport, click, read_marker
 
-SOURCE=ROOT/"Projects/KaylaNightCity"
+SOURCE=ROOT.parent/"Projects/KaylaNightCity"
 PLAYER=ROOT/"out/build/northstarcpp_player.exe"
 assert PLAYER.is_file(),PLAYER
 

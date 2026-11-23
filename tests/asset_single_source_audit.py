@@ -71,16 +71,35 @@ def main() -> int:
     for label in ["viewport", "options"]:
         if "asset_paths::locate_shared_root(" not in locations.get(paths[label], ""):
             errors.append(f"{label} does not use common engine asset paths")
-    for label in ["thumbnail", "material", "preview"]:
-        body = locations.get(paths[label], "")
-        if label == "preview":
-            required = "mount_content_assets("
-        else:
-            required = "mount_content_assets("
-        if required not in body and label != "preview":
-            errors.append(f"{label} does not use common editor VFS")
-        if label == "preview" and "mount_content_assets(" not in body:
-            errors.append("Prefab preview does not use common VFS")
+    # The editor now acquires shared, cached VFS leases from one session
+    # manager. Requiring each consumer to mount its own AssetStore would
+    # reintroduce the very duplication this audit is meant to reject.
+    leases={
+        "thumbnail": "EditorVfsSessionManager::instance().acquire_content(",
+        "material": "EditorVfsSessionManager::instance().acquire_content(",
+        "preview": ".acquire_content(",
+    }
+    for label, required in leases.items():
+        if required not in locations.get(paths[label], ""):
+            errors.append(f"{label} does not use common Editor VFS session")
+    preview = locations.get(paths["preview"], "")
+    for required in (
+        "assets->load_texture(reference)",
+        "assets->load_drawable(reference)",
+        "prefab_preview::load_composition(",
+    ):
+        if required not in preview:
+            errors.append("Preview does not resolve through AssetStore: "+required)
+    for bypass in (
+        "std::ifstream input(physical",
+        "shared_assets::load_textures_from_bytes(bytes,relative)",
+        "shared_assets::load_drawables_from_bytes(bytes,relative)",
+    ):
+        if bypass in preview:
+            errors.append("Preview bypasses cached AssetStore via "+bypass)
+    prefab = locations.get(paths["prefab"], "")
+    if "AssetStore const& assets" not in prefab or "shared_assets::load_drawables(assets," not in prefab:
+        errors.append("Prefab composition does not consume a shared AssetStore")
     for label in ["thumbnail", "material"]:
         body = locations.get(paths[label], "")
         for bypass in ["std::ifstream", "std::filebuf", "load_materials_from_bytes(",

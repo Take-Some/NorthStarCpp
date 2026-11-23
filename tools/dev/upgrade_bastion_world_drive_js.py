@@ -10,7 +10,7 @@ import shutil
 
 ROOT=Path(__file__).resolve().parents[2]
 TARGET=ROOT/"tools/templates/moving_cities/main.js"
-GAME=ROOT/"Projects/MovingCitiesPrototype/assets/scripts/main.js"
+GAME=ROOT.parent/"Projects/MovingCitiesPrototype/assets/scripts/main.js"
 source=TARGET.read_text("utf8")
 if source!=GAME.read_text("utf8"):
     raise RuntimeError("Game script diverged from source template; refusing overwrite")

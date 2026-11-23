@@ -10,6 +10,11 @@
 #include <stdexcept>
 #include <vector>
 #include "sky_blue_noise64.hpp"
+#include "sky_timecycle.hpp"
+#include "sky_environment_volumes.hpp"
+#include "sky_weather.hpp"
+#include "sky_wind.hpp"
+#include "sky_cloud_profile.hpp"
 
 namespace northstarcpp {
 struct SkyDirection {float x=0.f,y=0.f,z=1.f;};
@@ -27,6 +32,8 @@ struct SkySettings {
     double moon_phase=.5;           // 0=new moon, .5=full moon
     double cloud_coverage=.3;       // 0..1
     double cloud_speed=.015;        // texture UV units per real simulation second
+    double wind_heading_degrees=45.; // 0=+Z, 90=+X
+    double wind_gustiness=.35;       // 0..1, bounded temporal/spatial gusts
     double haze=.2;                 // 0..1
     double fog_density=0.;          // 0..0.25, scene units^-1; 0 disables aerial fog
     double sun_intensity=1.0;       // 0..8
@@ -34,16 +41,32 @@ struct SkySettings {
     double star_density=.55;        // 0..1
     std::string preset="sky-act2-watchtower-overcast";
 };
+struct SkyLightningStrike {
+    std::uint64_t id=0;
+    SkyWorldPoint position{};
+    double time_seconds=0.;
+};
 struct SkySnapshot {
     SkySettings settings{};
     SkyDirection sun_direction{},moon_direction{};
     double sun_elevation_degrees=0;
     double moon_elevation_degrees=0;
     double moon_illumination=0;
+    double sidereal_angle=0; // right ascension on the local meridian, radians
     double daylight=0;
     double cloud_offset=0;
-    double flow_phase=0;
+    double flow_phase=0; // continuous wind advection
+    SkyWindSample wind{}; // world-space wind at the observer, metres/second
+    double wind_offset_x_m=0.,wind_offset_z_m=0.; // continuous displacement
+    double rain_intensity=0, snow_intensity=0;
+    double lightning_flash=0, convective_clouds=0;
+    SkyLightningStrike lightning_strike{};
+    bool cloud_profile_active=false;
+    std::array<SkyCloudLayer,SkyCloudProfile::max_layers> cloud_layers{};
     std::uint64_t revision=0;
+    std::uint32_t active_volume_count=0;
+    int top_volume_priority=0;
+    double top_volume_weight=0.;
 };
 
 struct SkyLayerImage {
@@ -66,12 +89,82 @@ public:
     SkyEnvironment()=default;
     explicit SkyEnvironment(SkySettings settings){configure(settings);}
     SkySettings const& settings() const noexcept{return settings_;}
+    SkyTimeCycle const& timecycle() const noexcept{return timecycle_;}
+    SkyWeatherDirector const& weather() const noexcept{return weather_;}
+    SkyCloudProfile const& cloud_profile() const noexcept{return cloud_profile_;}
+    void configure_cloud_profile(SkyCloudProfile profile) {
+        if(!profile.configured())throw std::invalid_argument("Empty cloud profile");
+        cloud_profile_=std::move(profile);++revision_;
+    }
+    void clear_cloud_profile() noexcept {cloud_profile_.clear();++revision_;}
+    void configure_weather_profiles(std::vector<std::pair<std::string,SkyWeatherValues>> profiles) {
+        weather_.configure_authored_profiles(std::move(profiles));++revision_;
+    }
+    void set_weather_preset(std::string_view name,double fade=0.) {
+        weather_.set(name,fade);++revision_;
+    }
+    void clear_weather_preset(double fade=0.) {
+        weather_.clear(fade);++revision_;
+    }
+    SkyEnvironmentVolumes const& volumes() const noexcept{return volumes_;}
+    void configure_volumes(std::vector<SkyEnvironmentVolume> volumes) {
+        volumes_.configure(std::move(volumes)); ++revision_;
+    }
+    void clear_volumes() noexcept {volumes_.clear();++revision_;}
+    void set_observer(SkyWorldPoint location) {
+        if(!std::isfinite(location.x)||!std::isfinite(location.y)||
+           !std::isfinite(location.z))throw std::invalid_argument("Invalid sky observer");
+        if(observer_.x!=location.x||observer_.y!=location.y||observer_.z!=location.z) {
+            observer_=location;++revision_;
+        }
+    }
+    SkyWorldPoint observer() const noexcept{return observer_;}
+    SkyLightningStrike lightning_strike() const noexcept{return lightning_strike_;}
+    void register_lightning_strike(SkyWorldPoint hit) {
+        if(!std::isfinite(hit.x)||!std::isfinite(hit.y)||!std::isfinite(hit.z)||
+           std::max({std::abs(hit.x),std::abs(hit.y),std::abs(hit.z)})>1.e6)
+            throw std::invalid_argument("Invalid lightning strike position");
+        lightning_strike_={++next_lightning_id_,hit,elapsed_seconds_};
+        ++revision_;
+    }
+    SkyWindFrame wind_frame() const noexcept {
+        return wind_frame(wind_speed(weather_.current()));
+    }
+    SkyWindSample wind_at(SkyWorldPoint location) const noexcept {
+        return wind_frame().at(location.x,location.y,location.z);
+    }
+    // Sources are gameplay events or placed weather volumes, not renderer assets.
+    // Snapshot ownership prevents use-after-free when a simulation frame is copied.
+    void configure_wind_sources(std::vector<SkyWindSource> sources) {
+        if(sources.size()>4096)
+            throw std::invalid_argument("Too many active wind emitters");
+        for(auto const& source:sources)
+            if(!valid_wind_source(source))
+                throw std::invalid_argument("Invalid local wind emitter");
+        wind_sources_=std::make_shared<std::vector<SkyWindSource> const>(
+            std::move(sources));
+        ++revision_;
+    }
+    void clear_wind_sources() noexcept {wind_sources_.reset();++revision_;}
+    std::size_t wind_source_count() const noexcept {
+        return wind_sources_?wind_sources_->size():0u;
+    }
+    void configure_timecycle(std::vector<SkyTimeCycleKey> keys) {
+        timecycle_.configure(std::move(keys)); ++revision_;
+    }
+    void clear_timecycle() noexcept {timecycle_.clear();++revision_;}
+    void set_timecycle_modifier(SkyTimeCycleValues values,double fade_seconds=0.) {
+        timecycle_.set_modifier(values,fade_seconds);++revision_;
+    }
+    void clear_timecycle_modifier(double fade_seconds=0.) {
+        timecycle_.clear_modifier(fade_seconds);++revision_;
+    }
     void configure(SkySettings next) {
         validate(next);
         settings_=next;
         ++revision_;
     }
-    void reset() noexcept {settings_=SkySettings{};elapsed_days_=0;elapsed_seconds_=0;revision_++;}
+    void reset() noexcept {settings_=SkySettings{};elapsed_days_=0;elapsed_seconds_=0;wind_distance_=0;wind_offset_x_m_=wind_offset_z_m_=0;weather_.reset();timecycle_.clear();volumes_.clear();cloud_profile_.clear();wind_sources_.reset();observer_={};lightning_strike_={};next_lightning_id_=0;last_auto_lightning_seconds_=-1000.;++revision_;}
     void set_time(double hour) {
         if(!std::isfinite(hour)||hour<0||hour>=24)
             throw std::invalid_argument("Sky time must be [0,24) hours");
@@ -82,17 +175,125 @@ public:
             throw std::invalid_argument("Sky delta must be [0,1] seconds");
         if(settings_.paused||!settings_.enabled||delta_seconds==0)return;
         const auto days=delta_seconds/settings_.day_length_seconds;
-        settings_.time_of_day=std::fmod(settings_.time_of_day+24.*days,24.);
+        const auto hours=settings_.time_of_day+24.*days;
+        const auto whole_days=static_cast<int>(std::floor(hours/24.));
+        settings_.time_of_day=hours-24.*whole_days;
+        // Advance the astronomical season when the simulated date rolls over.
+        if(whole_days>0)
+            settings_.day_of_year=1+(settings_.day_of_year-1+whole_days)%365;
         elapsed_days_+=days;
+        const double previous_seconds=elapsed_seconds_;
         elapsed_seconds_+=delta_seconds;
+        timecycle_.advance(delta_seconds);
+        const auto previous_weather=weather_.current();
+        weather_.advance(delta_seconds);
+        // One world-space strike event per rising atmospheric lightning pulse.
+        // Subsequent thunder uses this source ID, position and world timestamp.
+        const auto latest_flash=weather_.current().lightning;
+        if(previous_weather.lightning<.035 && latest_flash>=.035 &&
+           elapsed_seconds_-last_auto_lightning_seconds_>.75) {
+            const auto id=++next_lightning_id_;
+            const double angle=std::fmod(double(id)*2.399963229728653,6.283185307179586);
+            const double radius=450.+2700.*std::abs(std::sin(double(id)*1.61803398875));
+            lightning_strike_={id,{observer_.x+radius*std::cos(angle),
+                0.,observer_.z+radius*std::sin(angle)},elapsed_seconds_};
+            last_auto_lightning_seconds_=elapsed_seconds_;
+        }
+        // Wind integration is continuous across preset and intensity changes.
+        auto const w=weather_.current();
+        const double effective_speed=wind_speed(w);
+        const double previous_speed=wind_speed(previous_weather);
+        // Trapezoidal integration keeps gust/cloud displacement stable
+        // across 30/60/120 Hz simulation rates during a weather fade.
+        wind_distance_+=.5*delta_seconds*(previous_speed+effective_speed);
+        const auto before=SkyWindField::sample(previous_seconds,previous_speed,
+            settings_.wind_heading_degrees,settings_.wind_gustiness);
+        const auto after=SkyWindField::sample(elapsed_seconds_,effective_speed,
+            settings_.wind_heading_degrees,settings_.wind_gustiness);
+        wind_offset_x_m_+=.5*delta_seconds*(before.x_mps+after.x_mps);
+        wind_offset_z_m_+=.5*delta_seconds*(before.z_mps+after.z_mps);
     }
     SkySnapshot snapshot() const noexcept {
         SkySnapshot s{};s.settings=settings_;
+        s.lightning_strike=lightning_strike_;
+        if(timecycle_.configured()||timecycle_.has_modifier()) {
+            const auto values=timecycle_.evaluate(settings_.time_of_day,
+                {settings_.sun_intensity,settings_.moon_intensity,
+                 settings_.cloud_coverage,settings_.fog_density,
+                 settings_.haze,settings_.star_density});
+            s.settings.sun_intensity=values.sun_intensity;
+            s.settings.moon_intensity=values.moon_intensity;
+            s.settings.cloud_coverage=values.cloud_coverage;
+            s.settings.fog_density=values.fog_density;
+            s.settings.haze=values.haze;
+            s.settings.star_density=values.star_density;
+        }
+        // Global weather after TimeCycle, but before spatial overrides.
+        const auto weather=weather_.current();
+        if(weather.weight>0.) {
+            const auto k=weather.weight;
+            auto mix=[k](double a,double b){return a+(b-a)*k;};
+            s.settings.cloud_coverage=mix(s.settings.cloud_coverage,
+                                         weather.values.cloud_coverage);
+            s.settings.cloud_speed=mix(s.settings.cloud_speed,
+                                      weather.values.wind_speed);
+            s.settings.fog_density=mix(s.settings.fog_density,
+                                      weather.values.fog_density);
+            s.settings.haze=mix(s.settings.haze,weather.values.haze);
+            s.settings.sun_intensity*=mix(1.,weather.values.sunlight_multiplier);
+            s.rain_intensity=weather.values.rain*k;
+            s.snow_intensity=weather.values.snow*k;
+            s.convective_clouds=weather.values.convective_clouds*k;
+            s.lightning_flash=weather.lightning;
+        }
+        if(volumes_.size()) {
+            const auto local=volumes_.precipitation_at(observer_);
+            s.rain_intensity=std::max(s.rain_intensity,local.rain);
+            s.snow_intensity=std::max(s.snow_intensity,local.snow);
+            auto const effective=volumes_.sample(observer_,
+                {s.settings.sun_intensity,s.settings.moon_intensity,
+                 s.settings.cloud_coverage,s.settings.fog_density,
+                 s.settings.haze,s.settings.star_density});
+            s.settings.sun_intensity=effective.values.sun_intensity;
+            s.settings.moon_intensity=effective.values.moon_intensity;
+            s.settings.cloud_coverage=effective.values.cloud_coverage;
+            s.settings.fog_density=effective.values.fog_density;
+            s.settings.haze=effective.values.haze;
+            s.settings.star_density=effective.values.star_density;
+            s.active_volume_count=effective.active_count;
+            s.top_volume_priority=effective.top_priority;
+            s.top_volume_weight=effective.top_weight;
+        }
+        if(cloud_profile_.configured()) {
+            s.cloud_profile_active=true;
+            s.cloud_layers=cloud_profile_.layers();
+            // Coverage is also used by renderers without the cloud-layer extension.
+            const double combined=cloud_profile_.aggregate_coverage();
+            s.settings.cloud_coverage=std::clamp(combined*
+                (.35+.65*s.settings.cloud_coverage),0.,1.);
+            auto const& anvil=s.cloud_layers[2];
+            if(anvil.enabled)
+                s.convective_clouds=std::max(s.convective_clouds,
+                    std::clamp(anvil.coverage*anvil.density,0.,1.));
+        }
         constexpr double pi=3.14159265358979323846;
-        const double lat=settings_.latitude_degrees*pi/180;
-        const double decl=23.44*pi/180.*
-            std::sin(2.*pi*(settings_.day_of_year-81.)/365.);
-        const double hour=(settings_.time_of_day-12.)*pi/12.;
+        const double lat=s.settings.latitude_degrees*pi/180;
+        constexpr double obliquity=23.44*pi/180.;
+        // Include the fraction of the calendar day for continuity at midnight.
+        const double seasonal_day=s.settings.day_of_year+
+            (s.settings.time_of_day-12.)/24.;
+        const double solar_longitude=2.*pi*(seasonal_day-81.)/365.;
+        const double lunar_longitude=solar_longitude+2.*pi*s.settings.moon_phase;
+        const double hour=(s.settings.time_of_day-12.)*pi/12.;
+        // Approximate the lunar orbit in the ecliptic plane. The same solar
+        // elongation controls the rise/set times and the visible terminator.
+        const auto right_ascension=[=](double longitude) {
+            return std::atan2(std::cos(obliquity)*std::sin(longitude),
+                              std::cos(longitude));
+        };
+        const auto declination=[=](double longitude) {
+            return std::asin(std::sin(obliquity)*std::sin(longitude));
+        };
         auto vector=[&](double angle,double tilt)->SkyDirection {
             const double x=-std::cos(tilt)*std::sin(angle);
             const double y=std::sin(lat)*std::sin(tilt)+
@@ -102,18 +303,27 @@ public:
             return {static_cast<float>(x),static_cast<float>(y),
                 static_cast<float>(z)};
         };
-        s.sun_direction=vector(hour,decl);
-        s.moon_direction=vector(hour+settings_.moon_phase*2.*pi,-decl);
+        const double solar_ra=right_ascension(solar_longitude);
+        s.sidereal_angle=std::remainder(hour+solar_ra,2.*pi);
+        s.sun_direction=vector(hour,declination(solar_longitude));
+        s.moon_direction=vector(hour+solar_ra-
+                                right_ascension(lunar_longitude),
+                                declination(lunar_longitude));
         s.sun_elevation_degrees=std::asin(std::clamp(
             double(s.sun_direction.y),-1.,1.))*180./pi;
         s.moon_elevation_degrees=std::asin(std::clamp(
             double(s.moon_direction.y),-1.,1.))*180./pi;
         s.moon_illumination=(1.-std::cos(
-            2.*pi*settings_.moon_phase))*.5;
+            2.*pi*s.settings.moon_phase))*.5;
         s.daylight=std::clamp((double(s.sun_direction.y)+.10)/.27,0.,1.);
         s.daylight=s.daylight*s.daylight*(3.-2.*s.daylight);
-        s.cloud_offset=std::fmod(elapsed_seconds_*settings_.cloud_speed,1.);
-        s.flow_phase=s.cloud_offset;
+        s.cloud_offset=std::fmod(wind_distance_,1.);
+        // Keep the legacy 0..1 texture phase, but never reset the
+        // world-space cloud wind at each wrap (visible whole-sky popping).
+        s.flow_phase=wind_distance_;
+        s.wind=wind_frame(s.settings.cloud_speed).at(observer_.x,observer_.y,observer_.z);
+        s.wind_offset_x_m=wind_offset_x_m_;
+        s.wind_offset_z_m=wind_offset_z_m_;
         s.revision=revision_;
         return s;
     }
@@ -130,6 +340,8 @@ public:
         range(s.moon_phase,0,1,"Sky moonPhase");
         range(s.cloud_coverage,0,1,"Sky cloudCoverage");
         range(s.cloud_speed,0,1,"Sky cloudSpeed");
+        range(s.wind_heading_degrees,-360.,360.,"Sky windHeadingDegrees");
+        range(s.wind_gustiness,0,1,"Sky windGustiness");
         range(s.haze,0,1,"Sky haze");
         range(s.fog_density,0,.25,"Sky fogDensity");
         range(s.sun_intensity,0,8,"Sky sunIntensity");
@@ -193,12 +405,18 @@ public:
         for(std::uint32_t y=0;y<height;++y)for(std::uint32_t x=0;x<width;++x) {
             const double u=(double(x)+.5)/width;
             const double v=(double(y)+.5)/height;
-            const double n0=.56*tile_noise(u,v,9,7)+
-                .31*tile_noise(u,v,21,13)+
-                .13*tile_noise(u,v,47,31);
-            const double n1=.50*tile_noise(u+.17,v,17,12)+
-                .34*tile_noise(u+.43,v,37,24)+
-                .16*tile_noise(u+.07,v,67,39);
+            // Domain warp is cooked once into the cloud atlas rather than
+            // sampled at every GPU volumetric ray-march step. Both offsets
+            // repeat in longitude; the sky seam stays periodic.
+            const double wu=u+(tile_noise(u+.23,v,5,4)-.5)*.16;
+            const double wv=std::clamp(
+                v+(tile_noise(u+.47,v,7,5)-.5)*.11,0.,1.);
+            const double n0=.56*tile_noise(wu,wv,9,7)+
+                .31*tile_noise(wu,wv,21,13)+
+                .13*tile_noise(wu,wv,47,31);
+            const double n1=.50*tile_noise(wu+.17,wv,17,12)+
+                .34*tile_noise(wu+.43,wv,37,24)+
+                .16*tile_noise(wu+.07,wv,67,39);
             const double projection=authored?
                 .76*sample(layers->cloud_projection,u*2.,v*1.15,0)+.24*n0:n0;
             const double breakup=authored?
@@ -274,6 +492,9 @@ public:
         auto dot=[](SkyDirection a,SkyDirection b) {
             return double(a.x)*b.x+double(a.y)*b.y+double(a.z)*b.z;
         };
+        const auto latitude=sky.settings.latitude_degrees*pi/180.;
+        const auto latitude_sine=std::sin(latitude);
+        const auto latitude_cosine=std::cos(latitude);
         for(std::uint32_t y=0;y<height;++y)for(std::uint32_t x=0;x<width;++x) {
             const auto u=(double(x)+.5)/width;
             const auto v=(double(y)+.5)/height;
@@ -298,7 +519,7 @@ public:
             };
             const double sunset=(1.-day)*twilight*horizon*.58;
             rgb[0]+=sunset;rgb[1]+=sunset*.29;rgb[2]+=sunset*.08;
-            const double haze=settings_.haze*horizon*(.35+.65*day);
+            const double haze=sky.settings.haze*horizon*(.35+.65*day);
             rgb[0]=rgb[0]*(1.-haze*.42)+.59*haze*.42;
             rgb[1]=rgb[1]*(1.-haze*.42)+.62*haze*.42;
             rgb[2]=rgb[2]*(1.-haze*.42)+.67*haze*.42;
@@ -314,53 +535,97 @@ public:
             }
             const double sun_dot=dot(direction,sky.sun_direction);
             const double moon_dot=dot(direction,sky.moon_direction);
-            const double sunglow=settings_.sun?std::exp(-45.*(1.-sun_dot))*day*
-                settings_.sun_intensity:0.;
+            const double sunglow=sky.settings.sun?std::exp(-45.*(1.-sun_dot))*day*
+                sky.settings.sun_intensity:0.;
             rgb[0]+=sunglow*.34;rgb[1]+=sunglow*.22;rgb[2]+=sunglow*.07;
-            if(settings_.sun&&sun_dot>std::cos(.012)&&sky.sun_direction.y>0.) {
+            if(sky.settings.sun&&sun_dot>std::cos(.00465)&&sky.sun_direction.y>0.) {
                 rgb[0]=1.;rgb[1]=.91;rgb[2]=.70;
             }
-            if(settings_.moon&&sky.moon_illumination>.02 &&
-               moon_dot>std::cos(.016)&&sky.moon_direction.y>0.) {
-                const auto moon=settings_.moon_intensity*
-                    sky.moon_illumination;
-                rgb[0]+=.55*moon;rgb[1]+=.60*moon;rgb[2]+=.73*moon;
+            // Mirror the GPU lunar terminator in the CPU sky fallback.
+            // The visible portion of the moon is lit by the actual sun
+            // direction: crescent/quarter/full, not a dimmed full disc.
+            if(sky.settings.moon&&sky.moon_illumination>.0001 &&
+               moon_dot>.999975 && sky.moon_direction.y>0.) {
+                auto cross=[](SkyDirection a,SkyDirection b)->SkyDirection {
+                    return {a.y*b.z-a.z*b.y,
+                            a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+                };
+                auto normalize=[](SkyDirection p)->SkyDirection {
+                    const auto len=std::sqrt(
+                        double(p.x)*p.x+double(p.y)*p.y+double(p.z)*p.z);
+                    return {float(p.x/len),float(p.y/len),float(p.z/len)};
+                };
+                const auto moon=sky.moon_direction;
+                const auto reference=std::abs(moon.y)>.97f?
+                    SkyDirection{0.f,0.f,1.f}:SkyDirection{0.f,1.f,0.f};
+                const auto right=normalize(cross(reference,moon));
+                const auto up=normalize(cross(moon,right));
+                const double ux=dot(direction,right)/.00465;
+                const double uy=dot(direction,up)/.00465;
+                const double radius2=ux*ux+uy*uy;
+                if(radius2<1.04) {
+                    const double near_side=std::sqrt(std::max(0.,1.-radius2));
+                    const auto face=normalize(SkyDirection{
+                        float(right.x*ux+up.x*uy-moon.x*near_side),
+                        float(right.y*ux+up.y*uy-moon.y*near_side),
+                        float(right.z*ux+up.z*uy-moon.z*near_side)});
+                    const double lit=smooth(-.045,.075,dot(face,sky.sun_direction));
+                    const double edge=1.-smooth(.87,1.04,radius2);
+                    const double brightness=sky.settings.moon_intensity*lit*edge;
+                    rgb[0]+=.46*brightness;
+                    rgb[1]+=.51*brightness;
+                    rgb[2]+=.63*brightness;
+                }
             }
-            if(settings_.stars&&sky.daylight<.20&&direction.y>.01f) {
-                // Sidereal rotation: the starfield moves with world time.
-                const int sx=int(std::floor(fract(u+
-                    sky.settings.time_of_day/24.)*1024));
-                const int sy=int(std::floor(v*512));
+            if(sky.settings.stars&&sky.sun_direction.y<-.10f&&direction.y>.01f) {
+                const double meridian=direction.y*latitude_cosine+
+                    direction.z*latitude_sine;
+                const double pole=direction.y*latitude_sine-
+                    direction.z*latitude_cosine;
+                const double right_ascension=sky.sidereal_angle+
+                    std::atan2(direction.x,meridian);
+                const int sx=int(std::floor(fract(right_ascension/(2.*pi))*1024));
+                const int sy=int(std::floor(std::acos(std::clamp(pole,-1.,1.))/pi*512));
                 const auto candidate=hash(sx,sy);
-                if(candidate>1.-settings_.star_density*.011) {
-                    const auto strength=(1.-sky.daylight*5.)*
-                        (candidate-(1.-settings_.star_density*.011))/
-                        std::max(.0001,settings_.star_density*.011);
-                    for(int c=0;c<3;++c)rgb[c]+=.75*strength;
+                const auto threshold=1.-sky.settings.star_density*.011;
+                if(candidate>threshold) {
+                    const auto strength=(candidate-threshold)/
+                        std::max(.0001,1.-threshold);
+                    const auto visibility=(1.-smooth(-.28,-.10,sky.sun_direction.y))*
+                        smooth(.01,.16,direction.y);
+                    for(int c=0;c<3;++c)rgb[c]+=.75*strength*visibility;
                 }
             }
             const double cloud_visibility=smooth(.015,.16,direction.y);
-            if(settings_.clouds&&settings_.cloud_coverage>0.001 &&
+            if(sky.settings.clouds&&sky.settings.cloud_coverage>0.001 &&
                cloud_visibility>0.) {
-                const auto cx=u*18.+sky.cloud_offset*18.;
-                const auto cy=v*10.;
-                auto density=.64*noise(cx,cy)+
-                    .25*noise(cx*2.2,cy*2.2)+
-                    .11*noise(cx*4.5,cy*4.5);
+                // CPU fallback uses the same continuously integrated world
+                // wind as the GPU cloud volumes, including its X/Z heading.
+                const auto wind_u=sky.wind_offset_x_m*.00025;
+                const auto wind_v=sky.wind_offset_z_m*.00025;
+                const auto cx=(u+wind_u)*18.;
+                const auto cy=(v+wind_v)*10.;
+                // Layered CPU sky fallback: broad weather fronts rather than
+                // three aligned bands. The main D3D12/Vulkan path ray-marches.
+                const auto warp=(noise(cx*.34,cy*.32)-.5)*1.6;
+                const auto warped_y=cy+warp*.42;
+                auto density=.58*noise(cx+warp,warped_y)+
+                    .29*noise(cx*2.2+warp*.65,warped_y*2.2)+
+                    .13*noise(cx*4.5,warped_y*4.5);
                 if(has_layers) {
                     // Two independent moving cloud layers. The original
                     // g_tNdFetchFlowPhase01Map modulates the UV displacement;
                     // projection and breakup are sampled from authored maps.
                     auto const flow=sample(layers->flow_phase,
-                        u*2.4+sky.flow_phase*.16,v*2.4);
+                        (u+wind_u)*2.4,(v+wind_v)*2.4);
                     const double du=(flow[0]-.5)*.22;
                     const double dv=(flow[1]-.5)*.14;
                     auto const projected=sample(layers->cloud_projection,
-                        u*2.0+sky.flow_phase*.21+du,
-                        v*1.1+dv);
+                        (u+wind_u)*2.0+du,
+                        (v+wind_v)*1.1+dv);
                     auto const breakup=sample(layers->cloud_breakup,
-                        u*4.5-sky.flow_phase*.13-du*.4,
-                        v*2.7-dv*.5);
+                        (u+wind_u)*4.5-du*.4,
+                        (v+wind_v)*2.7-dv*.5);
                     density=std::clamp(projected[0]*.68+
                         breakup[0]*.22+noise(cx*.8,cy*.8)*.10,0.,1.);
                 }
@@ -370,11 +635,11 @@ public:
                         native_ytd[idx+1]+native_ytd[idx+2])/765.;
                     density=.8*density+.2*source;
                 }
-                const auto threshold=.77-.60*settings_.cloud_coverage;
+                const auto threshold=.77-.60*sky.settings.cloud_coverage;
                 const auto coverage=smooth(threshold-.04,threshold+.24,density)*
                     cloud_visibility;
                 const auto shading=(.12+.78*day)*
-                    std::max(.1,settings_.sun_intensity);
+                    std::max(.1,sky.settings.sun_intensity);
                 for(int c=0;c<3;++c)
                     rgb[c]=rgb[c]*(1.-coverage*.68)+
                         shading*coverage*.68;
@@ -383,7 +648,7 @@ public:
             // horizon haze used by the native atmospheric providers.
             const auto sky_visibility=smooth(-.015,.105,direction.y);
             const auto lower=1.-smooth(-.38,-.06,direction.y);
-            const auto twilight_glow=settings_.sun?
+            const auto twilight_glow=sky.settings.sun?
                 twilight*std::pow(std::max(0.,sun_dot),6.)*
                 (1.-smooth(.04,.32,std::abs(direction.y))):0.;
             constexpr double night_haze[]{.055,.075,.11};
@@ -403,9 +668,29 @@ public:
         return image;
     }
 private:
+    double wind_speed(SkyWeatherBlend const& weather) const noexcept {
+        return settings_.cloud_speed+
+            (weather.values.wind_speed-settings_.cloud_speed)*weather.weight;
+    }
+    SkyWindFrame wind_frame(double speed) const noexcept {
+        return {elapsed_seconds_,settings_.enabled?speed:0.,
+            settings_.wind_heading_degrees,settings_.wind_gustiness,
+            settings_.enabled?wind_sources_:nullptr};
+    }
     SkySettings settings_{};
+    SkyWeatherDirector weather_{};
     double elapsed_days_=0;
     double elapsed_seconds_=0;
+    double wind_distance_=0;
+    double wind_offset_x_m_=0,wind_offset_z_m_=0;
+    SkyTimeCycle timecycle_{};
+    SkyEnvironmentVolumes volumes_{};
+    SkyCloudProfile cloud_profile_{};
+    std::shared_ptr<std::vector<SkyWindSource> const> wind_sources_;
+    SkyWorldPoint observer_{};
+    SkyLightningStrike lightning_strike_{};
+    std::uint64_t next_lightning_id_=0;
+    double last_auto_lightning_seconds_=-1000.;
     std::uint64_t revision_=0;
 };
 } // namespace northstarcpp

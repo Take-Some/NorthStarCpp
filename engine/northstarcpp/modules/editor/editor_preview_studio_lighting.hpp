@@ -2,7 +2,7 @@
 // Isolated asset/prefab studio lighting. No changes to authored Scene V3
 // or production environment settings. The GPU light types are shared by
 // Vulkan and D3D12; global lights are not culled by local radius/tile size.
-#include "../render/shared/render_light_components.hpp"
+#include "../render/shared/lighting/render_light_components.hpp"
 #include <northstarcpp/scene.hpp>
 #include <algorithm>
 #include <array>

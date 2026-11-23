@@ -1,0 +1,42 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "corporate_gold_cap",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/corporate_gold_cap/models/corporate_gold_cap.ydd",
+  "sourceMeshes": [
+    "i1_090_wa_full__jewlery_necklace_02",
+    "h1_002_pwa_hat__headcap"
+  ],
+  "materialLibrary": "characters/accessories/corporate_gold_cap/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/corporate_gold_cap/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "necklace_valentino",
+    "cap_player"
+  ],
+  "vertices": 2302,
+  "triangles": 2664,
+  "sections": 2,
+  "source_materials": {
+    "necklace_valentino": {
+      "setup": "ml_i1_090_wa_full__jewlery",
+      "original_template": "base\\surfaces\\materials\\metal\\gold\\gold_bare_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_valentino\\item\\i1_090_full__jewlery\\textures\\i1_090_wa_full__jewlery_n01.xbm"
+    },
+    "cap_player": {
+      "setup": "ml_h1_002_ma_hat__headcap",
+      "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+      "normal": "base\\characters\\garment\\corp_trauma\\unique_trauma\\head\\h1_002_hat__headcap\\textures\\h1_002_ma_hat__headcap_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/corporate_gold_cap/models/corporate_gold_cap.ydd": "9fbb0f9ae70d6f4e04c11c83f582cc04434c23fa808709dde8405b60d6db56d0",
+    "characters/accessories/corporate_gold_cap/materials/appearance.ymat.xml": "44f4df0c267eee800a2b8411756a817940e14d22c8445364ac96d985ccba490c",
+    "characters/accessories/corporate_gold_cap/materials/appearance.ymat": "24184802036e5bfde0c26cd1b15e8867150f7f62ace350d07ea36e20d6a0f496",
+    "characters/accessories/corporate_gold_cap/textures/appearance.ytd": "b458c506b92af4ae7eefe43f1d1811c3adbefa19a56103e0329b06da2b0b6d9e",
+    "characters/accessories/corporate_gold_cap/models/corporate_gold_cap.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

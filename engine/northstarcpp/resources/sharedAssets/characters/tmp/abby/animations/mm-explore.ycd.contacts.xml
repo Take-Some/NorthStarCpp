@@ -1,0 +1,307 @@
+<?xml version='1.0' encoding='utf-8'?>
+<FootContacts version="1">
+  <Clip name="abby-mm-explore-idle-turn-45l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="left" phase="lift" />
+    <Event frame="37" chain="left" phase="plant" />
+    <Event frame="42" chain="right" phase="lift" />
+    <Event frame="70" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-45r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="37" chain="right" phase="plant" />
+    <Event frame="42" chain="left" phase="lift" />
+    <Event frame="70" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-90l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="left" phase="lift" />
+    <Event frame="37" chain="left" phase="plant" />
+    <Event frame="42" chain="right" phase="lift" />
+    <Event frame="70" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-90r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="34" chain="right" phase="plant" />
+    <Event frame="40" chain="left" phase="lift" />
+    <Event frame="65" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-135l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="8" chain="left" phase="lift" />
+    <Event frame="44" chain="left" phase="plant" />
+    <Event frame="50" chain="right" phase="lift" />
+    <Event frame="83" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-135r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="32" chain="right" phase="plant" />
+    <Event frame="37" chain="left" phase="lift" />
+    <Event frame="61" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-180l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="left" phase="lift" />
+    <Event frame="37" chain="left" phase="plant" />
+    <Event frame="42" chain="right" phase="lift" />
+    <Event frame="70" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle-turn-180r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="37" chain="right" phase="plant" />
+    <Event frame="42" chain="left" phase="lift" />
+    <Event frame="70" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle^turn-90l^walk-90l-r-foot">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="4" chain="left" phase="lift" />
+    <Event frame="23" chain="left" phase="plant" />
+    <Event frame="27" chain="right" phase="lift" />
+    <Event frame="44" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle^turn-90r^walk-90r-r-foot">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="5" chain="right" phase="lift" />
+    <Event frame="27" chain="right" phase="plant" />
+    <Event frame="31" chain="left" phase="lift" />
+    <Event frame="50" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle^turn-90l^run-strafe-fw-l-foot">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="3" chain="left" phase="lift" />
+    <Event frame="20" chain="left" phase="plant" />
+    <Event frame="23" chain="right" phase="lift" />
+    <Event frame="37" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle^turn-90r^run-strafe-fw-r-foot">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="4" chain="right" phase="lift" />
+    <Event frame="25" chain="right" phase="plant" />
+    <Event frame="29" chain="left" phase="lift" />
+    <Event frame="47" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle^turn-180l^run-strafe-fw-l-foot">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="4" chain="left" phase="lift" />
+    <Event frame="23" chain="left" phase="plant" />
+    <Event frame="27" chain="right" phase="lift" />
+    <Event frame="44" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-idle^turn-180r^run-strafe-fw-r-foot">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="4" chain="right" phase="lift" />
+    <Event frame="22" chain="right" phase="plant" />
+    <Event frame="25" chain="left" phase="lift" />
+    <Event frame="42" chain="left" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-walk-loop-fw">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="8" chain="left" phase="plant" />
+    <Event frame="10" chain="right" phase="lift" />
+    <Event frame="26" chain="left" phase="lift" />
+    <Event frame="26" chain="right" phase="plant" />
+    <Event frame="44" chain="left" phase="plant" />
+    <Event frame="46" chain="right" phase="lift" />
+    <Event frame="60" chain="left" phase="lift" />
+    <Event frame="61" chain="right" phase="plant" />
+    <Event frame="78" chain="left" phase="plant" />
+    <Event frame="78" chain="right" phase="lift" />
+    <Event frame="94" chain="left" phase="lift" />
+    <Event frame="96" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-run-loop-fw">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="10" chain="left" phase="plant" />
+    <Event frame="17" chain="left" phase="lift" />
+    <Event frame="20" chain="right" phase="plant" />
+    <Event frame="28" chain="right" phase="lift" />
+    <Event frame="32" chain="left" phase="plant" />
+    <Event frame="37" chain="left" phase="lift" />
+    <Event frame="42" chain="right" phase="plant" />
+    <Event frame="48" chain="right" phase="lift" />
+    <Event frame="53" chain="left" phase="plant" />
+    <Event frame="59" chain="left" phase="lift" />
+    <Event frame="64" chain="right" phase="plant" />
+    <Event frame="70" chain="right" phase="lift" />
+  </Clip>
+  <Clip name="abby-mm-explore-sprint-loop-fw">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="right" phase="lift" />
+    <Event frame="3" chain="left" phase="lift" />
+    <Event frame="39" chain="left" phase="plant" />
+    <Event frame="43" chain="left" phase="lift" />
+    <Event frame="50" chain="right" phase="plant" />
+    <Event frame="53" chain="right" phase="lift" />
+    <Event frame="71" chain="right" phase="plant" />
+    <Event frame="76" chain="right" phase="lift" />
+    <Event frame="81" chain="left" phase="plant" />
+    <Event frame="87" chain="left" phase="lift" />
+    <Event frame="102" chain="left" phase="plant" />
+    <Event frame="108" chain="left" phase="lift" />
+  </Clip>
+  <Clip name="abby-mm-explore-walk-loop-bkwd-180">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="12" chain="right" phase="lift" />
+    <Event frame="13" chain="left" phase="plant" />
+    <Event frame="29" chain="left" phase="lift" />
+    <Event frame="30" chain="right" phase="plant" />
+    <Event frame="46" chain="right" phase="lift" />
+    <Event frame="47" chain="left" phase="plant" />
+    <Event frame="64" chain="left" phase="lift" />
+    <Event frame="64" chain="right" phase="plant" />
+    <Event frame="81" chain="left" phase="plant" />
+    <Event frame="81" chain="right" phase="lift" />
+    <Event frame="99" chain="left" phase="lift" />
+    <Event frame="99" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-walk-loop-fw-45r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="8" chain="left" phase="plant" />
+    <Event frame="10" chain="right" phase="lift" />
+    <Event frame="26" chain="left" phase="lift" />
+    <Event frame="26" chain="right" phase="plant" />
+    <Event frame="44" chain="left" phase="plant" />
+    <Event frame="46" chain="right" phase="lift" />
+    <Event frame="60" chain="left" phase="lift" />
+    <Event frame="61" chain="right" phase="plant" />
+    <Event frame="78" chain="left" phase="plant" />
+    <Event frame="78" chain="right" phase="lift" />
+    <Event frame="94" chain="left" phase="lift" />
+    <Event frame="96" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-walk-loop-fw-45l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="8" chain="left" phase="plant" />
+    <Event frame="10" chain="right" phase="lift" />
+    <Event frame="26" chain="left" phase="lift" />
+    <Event frame="26" chain="right" phase="plant" />
+    <Event frame="44" chain="left" phase="plant" />
+    <Event frame="46" chain="right" phase="lift" />
+    <Event frame="60" chain="left" phase="lift" />
+    <Event frame="61" chain="right" phase="plant" />
+    <Event frame="78" chain="left" phase="plant" />
+    <Event frame="78" chain="right" phase="lift" />
+    <Event frame="94" chain="left" phase="lift" />
+    <Event frame="96" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-run-loop-fw-45r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="10" chain="left" phase="plant" />
+    <Event frame="17" chain="left" phase="lift" />
+    <Event frame="20" chain="right" phase="plant" />
+    <Event frame="28" chain="right" phase="lift" />
+    <Event frame="32" chain="left" phase="plant" />
+    <Event frame="37" chain="left" phase="lift" />
+    <Event frame="42" chain="right" phase="plant" />
+    <Event frame="48" chain="right" phase="lift" />
+    <Event frame="53" chain="left" phase="plant" />
+    <Event frame="59" chain="left" phase="lift" />
+    <Event frame="64" chain="right" phase="plant" />
+    <Event frame="70" chain="right" phase="lift" />
+  </Clip>
+  <Clip name="abby-mm-explore-run-loop-fw-45l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="6" chain="right" phase="lift" />
+    <Event frame="10" chain="left" phase="plant" />
+    <Event frame="17" chain="left" phase="lift" />
+    <Event frame="20" chain="right" phase="plant" />
+    <Event frame="28" chain="right" phase="lift" />
+    <Event frame="32" chain="left" phase="plant" />
+    <Event frame="37" chain="left" phase="lift" />
+    <Event frame="42" chain="right" phase="plant" />
+    <Event frame="48" chain="right" phase="lift" />
+    <Event frame="53" chain="left" phase="plant" />
+    <Event frame="59" chain="left" phase="lift" />
+    <Event frame="64" chain="right" phase="plant" />
+    <Event frame="70" chain="right" phase="lift" />
+  </Clip>
+  <Clip name="abby-mm-explore-walk-loop-fw-90r">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="8" chain="right" phase="lift" />
+    <Event frame="10" chain="left" phase="plant" />
+    <Event frame="26" chain="left" phase="lift" />
+    <Event frame="26" chain="right" phase="plant" />
+    <Event frame="44" chain="right" phase="lift" />
+    <Event frame="45" chain="left" phase="plant" />
+    <Event frame="60" chain="left" phase="lift" />
+    <Event frame="62" chain="right" phase="plant" />
+    <Event frame="78" chain="right" phase="lift" />
+    <Event frame="80" chain="left" phase="plant" />
+    <Event frame="94" chain="left" phase="lift" />
+    <Event frame="96" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-walk-loop-fw-90l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="12" chain="right" phase="lift" />
+    <Event frame="13" chain="left" phase="plant" />
+    <Event frame="28" chain="left" phase="lift" />
+    <Event frame="29" chain="right" phase="plant" />
+    <Event frame="46" chain="right" phase="lift" />
+    <Event frame="47" chain="left" phase="plant" />
+    <Event frame="62" chain="left" phase="lift" />
+    <Event frame="64" chain="right" phase="plant" />
+    <Event frame="81" chain="left" phase="plant" />
+    <Event frame="81" chain="right" phase="lift" />
+    <Event frame="98" chain="left" phase="lift" />
+    <Event frame="99" chain="right" phase="plant" />
+  </Clip>
+  <Clip name="abby-mm-explore-run-loop-fw-90l">
+    <Event frame="0" chain="left" phase="plant" />
+    <Event frame="0" chain="right" phase="plant" />
+    <Event frame="1" chain="left" phase="lift" />
+    <Event frame="7" chain="right" phase="lift" />
+    <Event frame="11" chain="left" phase="plant" />
+    <Event frame="17" chain="left" phase="lift" />
+    <Event frame="20" chain="right" phase="plant" />
+    <Event frame="27" chain="right" phase="lift" />
+    <Event frame="32" chain="left" phase="plant" />
+    <Event frame="37" chain="left" phase="lift" />
+    <Event frame="42" chain="right" phase="plant" />
+    <Event frame="48" chain="right" phase="lift" />
+    <Event frame="53" chain="left" phase="plant" />
+    <Event frame="59" chain="left" phase="lift" />
+    <Event frame="62" chain="right" phase="plant" />
+    <Event frame="69" chain="right" phase="lift" />
+    <Event frame="74" chain="left" phase="plant" />
+    <Event frame="80" chain="left" phase="lift" />
+  </Clip>
+</FootContacts>

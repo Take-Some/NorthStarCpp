@@ -1,0 +1,205 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="neck" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hands" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="skin_body" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="face_street_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@face_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@face_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt_workwear_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_2" blend="mix" mask="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_mask" mask_channel="r" opacity="1" scale_u="8" scale_v="8" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.046259999,0.05342,0.080899999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="shirt_workwear_1" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_2" blend="mix" mask="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_mask" mask_channel="r" opacity="1" scale_u="8" scale_v="8" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.046259999,0.05342,0.080899999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@workwear_shirt_layer_2_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="jacket_street_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_9" blend="mix" mask="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_layer_9_mask" mask_channel="r" opacity="1" scale_u="80.800003" scale_v="80.800003" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.55800003,0.42660001,0.33289999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_layer_9_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_layer_9_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_jacket_layer_9_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="jacket_street_1" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@jacket_street_1_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@jacket_street_1_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="pants_street_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_1" blend="mix" mask="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_layer_1_mask" mask_channel="r" opacity="0.34999999" scale_u="20" scale_v="20" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.1193,0.1193,0.1193,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_layer_1_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_layer_1_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_pants_layer_1_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="shoes_boots_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_1" blend="mix" mask="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_layer_1_mask" mask_channel="r" opacity="1" scale_u="16" scale_v="16" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.035969999,0.032869998,0.033629999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_layer_1_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_layer_1_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@street_boots_layer_1_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="shoes_boots_1" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@shoes_boots_1_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@shoes_boots_1_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="hair" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_streetworn_01/textures/distinct_appearance.ytd@hair_albedo" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

@@ -3,6 +3,8 @@
 // Updated: 2026
 
 #include <northstarcpp/ecs.hpp>
+#include <northstarcpp/scene_world.hpp>
+#include <northstarcpp/scene_pawn.hpp>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -64,6 +66,14 @@ int main()
     if (world.object(created).name != obj.name ||
         world.object(created).position.y != 1.f)
         return 9;
+
+    // ECS reports world-space coordinates through the same immutable origin
+    // snapshot that the scene host publishes to the physics/render boundaries.
+    math::WorldOriginSnapshot const frame{{1000000000.0,2000000000.0,-3000000000.0},17};
+    const auto world_point=world.world_position(created,frame);
+    if(!world_point || world_point->x!=1000000006.0 ||
+       world_point->y!=2000000001.0 || world_point->z!=-2999999993.0)
+        return 115;
 
     auto unchanged = world.snapshot();
     auto invalid = unchanged;
@@ -167,11 +177,12 @@ int main()
     if (parse_scene_data(serialize_scene_v3(updated)).objects[1].node.id != 11)
         return 19;
 
-    // V3 worlds must not inherit the old 1024-entity editor-only provider cap.
+    // V3 ECS must support scenes above both legacy 16,384 and 65,536 caps.
+    // The membership index keeps create/set/query from becoming quadratic.
     Scene crowd;
     crowd.version=3;
     crowd.name="Scripted World Partition Crowd";
-    for (std::uint64_t i=1;i<=1100;++i) {
+    for (std::uint64_t i=1;i<=70000;++i) {
         SceneObject actor;
         actor.name="Actor"+std::to_string(i);
         actor.node.id=i;
@@ -179,7 +190,51 @@ int main()
         crowd.objects.push_back(std::move(actor));
     }
     world.load(crowd);
-    if (world.size()!=1100 || world.query({NS_COMPONENT_SCRIPT}).size()!=1)
+    if (world.size()!=70000 || world.query({NS_COMPONENT_SCRIPT}).size()!=1 ||
+        !world.alive(world.at(69999)))
         return 24;
+
+    // Large streaming scenes must resolve Pawn residency once per pass
+    // without losing offscreen Pawns or their controller state.
+    Scene streaming;
+    streaming.version=3;
+    streaming.name="ECS Dense Residency QA";
+    streaming.cells={
+        {"Near",{-40.f,-10.f,-40.f},{40.f,15.f,40.f},false},
+        {"Far",{4000.f,-10.f,-40.f},{4080.f,15.f,40.f},false}};
+    streaming.objects.reserve(3000);
+    streaming.components.reserve(3001);
+    for(std::uint64_t i=1;i<=3000;++i) {
+        SceneObject actor;
+        actor.node.id=i;
+        actor.name="SectorActor"+std::to_string(i);
+        actor.node.cell=i<=1500?"Near":"Far";
+        actor.position={i<=1500?float(i%25):4020.f,0.f,float(i%22)};
+        streaming.objects.push_back(std::move(actor));
+        streaming.components.push_back({
+            i,"com.northstar.qa.unhandled",1,"retain"});
+    }
+    std::string localPayload;
+    player_character::detail::push32(localPayload,1u);
+    player_character::detail::push32(localPayload,1u);
+    player_character::detail::push32(localPayload,1u);
+    streaming.components.push_back({
+        3000,player_character::pawn_type,1,localPayload});
+    world.load(streaming);
+    SceneWorld residency(streaming);
+    residency.update({0.f,0.f,0.f});
+    if(!residency.object_resident(0) || residency.object_resident(2499) ||
+       !residency.object_resident(2999))
+        return 25;
+    const auto pawnHandle=world.at(2999);
+    const auto remoteHandle=world.at(2499);
+    const auto evicted=world.reconcile_scene_residency(streaming,residency);
+    if(evicted==0 || !world.alive(pawnHandle) ||
+       world.alive(remoteHandle))
+        return 26;
+    NsController controller{};
+    world.get_component(pawnHandle,NS_COMPONENT_CONTROLLER,
+                        &controller,sizeof(controller));
+    if(controller.enabled!=1)return 27;
     return 0;
 }

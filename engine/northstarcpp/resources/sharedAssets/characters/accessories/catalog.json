@@ -1,0 +1,59 @@
+{
+  "schema": "northstar.character.accessory.catalog.v1",
+  "description": "Source-backed skinned accessories for shared 71-joint NorthStar humanoids",
+  "sets": {
+    "necklace_gold": {
+      "model": "characters/accessories/necklace_gold/models/necklace_gold.ydd",
+      "components": [
+        "necklace_valentino"
+      ]
+    },
+    "scarf_denim": {
+      "model": "characters/accessories/scarf_denim/models/scarf_denim.ydd",
+      "components": [
+        "scarf_rogue"
+      ]
+    },
+    "goggles_nomad": {
+      "model": "characters/accessories/goggles_nomad/models/goggles_nomad.ydd",
+      "components": [
+        "goggles_nomad"
+      ]
+    },
+    "cap_urban": {
+      "model": "characters/accessories/cap_urban/models/cap_urban.ydd",
+      "components": [
+        "cap_player"
+      ]
+    },
+    "corporate_gold_cap": {
+      "model": "characters/accessories/corporate_gold_cap/models/corporate_gold_cap.ydd",
+      "components": [
+        "necklace_valentino",
+        "cap_player"
+      ]
+    },
+    "street_scarf_goggles": {
+      "model": "characters/accessories/street_scarf_goggles/models/street_scarf_goggles.ydd",
+      "components": [
+        "scarf_rogue",
+        "goggles_nomad"
+      ]
+    },
+    "nomad_cap_goggles": {
+      "model": "characters/accessories/nomad_cap_goggles/models/nomad_cap_goggles.ydd",
+      "components": [
+        "cap_player",
+        "goggles_nomad"
+      ]
+    },
+    "punk_gold_goggles": {
+      "model": "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.ydd",
+      "components": [
+        "necklace_valentino",
+        "goggles_nomad"
+      ]
+    }
+  },
+  "source_install_untouched": true
+}

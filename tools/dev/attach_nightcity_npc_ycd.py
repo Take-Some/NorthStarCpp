@@ -7,7 +7,7 @@ import argparse,os
 from pathlib import Path
 from tools.dev.install_nightcity_npcs import SCENE,ROOT,name_of,encode_component,version_map
 from tools.dev.scene_binary import read_nef8_scene_records,pack_listfile,validate_nef8_scene
-ASSETS=ROOT/"Projects/KaylaNightCity/assets/animations/npcs"
+ASSETS=ROOT.parent/"Projects/KaylaNightCity/assets/animations/npcs"
 BACKUP=SCENE.with_suffix(".nscn.before-npc-ycd-20261118.bak")
 CLIPS={"NPC Ellie":"animations/npcs/ellie_locomotion.ycd@npc-idle",
        "NPC Isaac":"animations/npcs/isaac_locomotion.ycd@npc-idle"}

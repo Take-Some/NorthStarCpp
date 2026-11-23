@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -32,6 +33,9 @@ struct Type { ecs_id_t id; size_t size; size_t alignment; };
 struct World {
     flecs::world flecs_world;
     std::vector<NsEntity> ordered;
+    // O(1) stable handle membership. Large worlds must not perform a
+    // linear scan for every C API component update (formerly O(N^2)).
+    std::unordered_set<NsEntity> owned_entities;
     std::unordered_map<std::string, Type> types;
 
     template<class T>
@@ -70,7 +74,7 @@ struct World {
 
     void require_alive(NsEntity e) {
         if (!e || !ecs_is_alive(raw(), e) ||
-            std::find(ordered.begin(), ordered.end(), e) == ordered.end())
+            owned_entities.find(e)==owned_entities.end())
             throw std::runtime_error("Unknown or stale entity handle");
     }
 };
@@ -136,12 +140,17 @@ NsEntity create_entity(void* ctx) {
     NsEntity result = 0;
     if (!guarded([&] {
         auto& w = require_world(ctx);
-        if (w.ordered.size() >= 16384)
-            throw std::runtime_error("World has reached the scene V3 entity limit");
         result = ecs_new(w.raw());
         if (!result)
             throw std::runtime_error("Flecs could not create an entity");
-        w.ordered.push_back(result);
+        try {
+            w.owned_entities.insert(result);
+            w.ordered.push_back(result);
+        } catch (...) {
+            w.owned_entities.erase(result);
+            ecs_delete(w.raw(),result);
+            throw;
+        }
     })) return 0;
     return result;
 }
@@ -152,13 +161,14 @@ int destroy_entity(void* ctx, NsEntity entity) {
         ecs_delete(w.raw(), entity);
         auto it = std::find(w.ordered.begin(), w.ordered.end(), entity);
         w.ordered.erase(it);
+        w.owned_entities.erase(entity);
     });
 }
 int is_alive(void* ctx, NsEntity entity) {
     if (!ctx || !entity) return 0;
     auto& w = *static_cast<World*>(ctx);
     return ecs_is_alive(w.raw(),entity) &&
-        std::find(w.ordered.begin(),w.ordered.end(),entity) != w.ordered.end();
+        w.owned_entities.find(entity)!=w.owned_entities.end();
 }
 size_t count(void* ctx) {
     return ctx ? static_cast<World*>(ctx)->ordered.size() : SIZE_MAX;

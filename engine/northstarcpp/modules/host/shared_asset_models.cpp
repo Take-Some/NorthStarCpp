@@ -137,6 +137,74 @@ std::vector<Material> detail::parse_materials(ListFile const& file, std::string 
                 material.parameters.push_back(std::move(param));
             }
         }
+        // Authored multilayer material stack with explicit masks and UVs.
+        if(auto layers=tree.get_child_optional("Layers")) {
+            std::set<std::string> ids;
+            auto unit=[](float f) {
+                require(std::isfinite(f) && f>=0.f && f<=1.f,
+                        "Invalid multilayer unit parameter");
+                return f;
+            };
+            for(auto const& node:*layers) {
+                require(node.first=="Layer","Unexpected multilayer XML element");
+                auto const& e=node.second;
+                MaterialLayer layer;
+                layer.id=e.get<std::string>("<xmlattr>.id");
+                validate_name(layer.id);
+                require(ids.insert(layer.id).second,"Duplicate layer ID");
+                layer.blend=e.get<std::string>("<xmlattr>.blend","mix");
+                require(layer.blend=="mix"||layer.blend=="add"||
+                        layer.blend=="multiply","Unknown layer blend mode");
+                layer.mask_channel=e.get<std::string>("<xmlattr>.mask_channel","r");
+                require(layer.mask_channel=="r"||layer.mask_channel=="g"||
+                        layer.mask_channel=="b"||layer.mask_channel=="a",
+                        "Invalid layer mask channel");
+                layer.mask_reference=e.get<std::string>("<xmlattr>.mask","");
+                if(!layer.mask_reference.empty()) {
+                    validate_reference(layer.mask_reference);
+                    require(extension(layer.mask_reference.substr(0,
+                        layer.mask_reference.find('@')))==".ytd" ||
+                        (extension(layer.mask_reference.substr(0,
+                            layer.mask_reference.find('@')))==".masklist" &&
+                         layer.mask_reference.find(".masklist@")!=std::string::npos),
+                        "Layer mask must be a native YTD or RED4-exported .masklist");
+                }
+                layer.opacity=unit(e.get<float>("<xmlattr>.opacity",1.f));
+                layer.roughness=unit(e.get<float>("<xmlattr>.roughness",.65f));
+                layer.metallic=unit(e.get<float>("<xmlattr>.metallic",0.f));
+                layer.uv_scale_u=e.get<float>("<xmlattr>.scale_u",1.f);
+                layer.uv_scale_v=e.get<float>("<xmlattr>.scale_v",1.f);
+                layer.uv_offset_u=e.get<float>("<xmlattr>.offset_u",0.f);
+                layer.uv_offset_v=e.get<float>("<xmlattr>.offset_v",0.f);
+                for(float x:{layer.uv_scale_u,layer.uv_scale_v,
+                    layer.uv_offset_u,layer.uv_offset_v})
+                    require(std::isfinite(x)&&std::abs(x)<=4096.f,
+                            "Invalid layer UV transformation");
+                require(layer.uv_scale_u!=0.f&&layer.uv_scale_v!=0.f,
+                        "Zero layer UV tiling");
+                if(auto tint=e.get_optional<std::string>("<xmlattr>.base_color")) {
+                    auto c=components(*tint,4);
+                    for(unsigned i=0;i<4;++i)layer.base_color[i]=unit(c[i]);
+                }
+                std::set<std::string> slots;
+                if(auto textures=e.get_child_optional("Textures"))
+                    for(auto const& pair:*textures) {
+                        require(pair.first=="Texture",
+                            "Unexpected layer texture XML element");
+                        TextureBinding tex{pair.second.get<std::string>(
+                            "<xmlattr>.slot"),pair.second.get<std::string>(
+                            "<xmlattr>.ref")};
+                        validate_name(tex.slot);
+                        validate_reference(tex.reference);
+                        require(extension(tex.reference.substr(0,
+                            tex.reference.find('@')))==".ytd" &&
+                            slots.insert(tex.slot).second,
+                            "Duplicate or non-native layer texture slot");
+                        layer.textures.push_back(std::move(tex));
+                    }
+                material.layers.push_back(std::move(layer));
+            }
+        }
         auto shader_path=[&](char const* attribute,char const* suffix,
                              std::string& destination) {
             auto binding=tree.get_optional<std::string>(

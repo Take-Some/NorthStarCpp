@@ -26,7 +26,7 @@ def generate(path: Path, scene_override: bytes | None = None,
         scene = scene_override
     if script_override is not None:
         script = script_override
-    scene_name = "main.nscn" if scene[:4] == b"NEF8" else "main.nscene"
+    scene_name = "main.nscn" if scene[:4] in (b"NEF8", b"NSCN") else "main.nscene"
     data = bytearray(HEADER + (640 if prefab_override is not None else BODY))
     data[:14] = b"little-endian"
     def put(offset: int, value: int, width: int) -> None:

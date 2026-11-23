@@ -1,0 +1,11 @@
+{
+  "schema": "northstar.editor.extensions.v1",
+  "extensions": [
+    {
+      "id": "project_inspector",
+      "version": "1.0.0",
+      "entry": "scripts/extensions/project_inspector/main.js",
+      "permissions": ["editor.read"]
+    }
+  ]
+}

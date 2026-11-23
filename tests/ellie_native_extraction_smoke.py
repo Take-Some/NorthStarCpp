@@ -5,24 +5,25 @@ import hashlib,json,struct,sys,zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
+from shared_asset_locations import ELLIE_SOURCE
 from import_ellie_shared_assets import check_nef8
 from native_pak import NaughtyDogPak
 
 BASE=ROOT/"engine/northstarcpp/resources/sharedAssets/characters/ellie"
-manifest=json.loads((BASE/"source/source.manifest.json").read_text("utf8"))
+manifest=json.loads((ELLIE_SOURCE/"source.manifest.json").read_text("utf8"))
 assert len(manifest["files"])==22
 for e in manifest["files"]:
-    file=BASE/"source"/e["path"]
+    file=ELLIE_SOURCE/e["path"]
     content=file.read_bytes()
     assert hashlib.sha256(content).hexdigest()==e["sha256"]
     assert len(content)==e["size_bytes"]
 
 skel=check_nef8(BASE/"models/ellie.ymt",10)
-report=json.loads((BASE/"source/native-ellie-skeleton-report.json").read_text("utf8"))
+report=json.loads((ELLIE_SOURCE/"native-ellie-skeleton-report.json").read_text("utf8"))
 assert report["joint_count"]==1074 and report["authored_transform_count"]==520
 assert report["reconstructed_helpers"]["unresolved_identity"]==503
 
-part_report=json.loads((BASE/"source/native-ellie-mesh-parts-report.json").read_text("utf8"))
+part_report=json.loads((ELLIE_SOURCE/"native-ellie-mesh-parts-report.json").read_text("utf8"))
 assert len(part_report["files"])==15
 assert part_report["total_native_parts"]==47
 assert part_report["total_native_vertices"]==115925
@@ -63,7 +64,7 @@ for entry in part_report["files"]:
 assert (total_meshes,total_vertices)==(47,115925)
 assert check_model(BASE/"models/ellie_preview.ydd")== (15,49119)
 
-textures=json.loads((BASE/"source/native_vram/vram.manifest.json").read_text("utf8"))
+textures=json.loads((ELLIE_SOURCE/"native_vram/vram.manifest.json").read_text("utf8"))
 assert textures["total_source_paks"]==15
 assert textures["total_texture_descriptors"]==809
 assert textures["total_gpu_bytes"]==8068096

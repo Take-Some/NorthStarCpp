@@ -1,0 +1,57 @@
+{
+  "schema": "northstar.skeleton-registry.v1",
+  "description": "Native NorthStar skeleton presets. Mesh binding and GPU skinning must be verified separately.",
+  "skeletons": [
+    {
+      "id": "character.abby",
+      "asset": "characters/abby/models/abby.ymt",
+      "archetype": "humanoid.female.athletic",
+      "source": "NorthStar character descriptor",
+      "available": false,
+      "source_hierarchy_verified": false,
+      "source_bind_pose_verified": false,
+      "mesh_skin_binding_verified": false,
+      "gpu_skinning_verified": false,
+      "future_upgrade": "Native high-resolution model and material upgrade"
+    },
+    {
+      "id": "humanoid.female.base",
+      "asset": "characters/humanoid/skeletons/female_base.ymt",
+      "archetype": "humanoid.female.base",
+      "source": "REDengine animRig.aPoseLS",
+      "source_sha256": "40c7d39d6d51711b930513165a77d5fed0e0796d7f471bc91163230ad71291c7",
+      "native_sha256": "7c1759f1a9c2abec1b9cd4d5f4a34089f33a61fba0e18261be902846302bca20",
+      "joint_count": 71,
+      "source_hierarchy_verified": true,
+      "source_bind_pose_verified": true,
+      "mesh_skin_binding_verified": false,
+      "gpu_skinning_verified": false
+    },
+    {
+      "id": "humanoid.male.base",
+      "asset": "characters/humanoid/skeletons/male_base.ymt",
+      "archetype": "humanoid.male.base",
+      "source": "REDengine animRig.aPoseLS",
+      "source_sha256": "bbdcb816878e2da372dbe5a8c97851c01a1b62f3c58a38ef409267496dc4ff76",
+      "native_sha256": "04fdd8bbad8ab1c9292d6c18d7d2d60d509eaaf8a3abe97cf761b939e33c7dab",
+      "joint_count": 71,
+      "source_hierarchy_verified": true,
+      "source_bind_pose_verified": true,
+      "mesh_skin_binding_verified": false,
+      "gpu_skinning_verified": false
+    },
+    {
+      "id": "humanoid.male.large",
+      "asset": "characters/humanoid/skeletons/male_large.ymt",
+      "archetype": "humanoid.male.large",
+      "source": "REDengine animRig.aPoseLS",
+      "source_sha256": "ad50e38d9c900e55ab8f70be55b19030da04eb8e3f598a26f3ee43de18627892",
+      "native_sha256": "6c54545dbf7b21d69f4da82bb93c625a5652a841f96d587af644f5b3984cd39d",
+      "joint_count": 71,
+      "source_hierarchy_verified": true,
+      "source_bind_pose_verified": true,
+      "mesh_skin_binding_verified": false,
+      "gpu_skinning_verified": false
+    }
+  ]
+}

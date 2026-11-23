@@ -12,13 +12,13 @@ if not exist "%NORTHSTAR_BIN%\AssetManager.dll" (
     pause
     exit /b 3
 )
-if not exist "%NORTHSTAR_ROOT%\Projects\AbbyPistolDemo\main.nscn" (
+if not exist "%NORTHSTAR_ROOT%\..\Projects\AbbyPistolDemo\main.nscn" (
     echo [NorthStarCpp] Abby Pistol Demo scene not found.
     pause
     exit /b 4
 )
 pushd "%NORTHSTAR_BIN%"
-start "" "%NORTHSTAR_BIN%\northstarcpp_player.exe" --explore --scene "%NORTHSTAR_ROOT%\Projects\AbbyPistolDemo\main.nscn" --shared-assets "%NORTHSTAR_ROOT%\sharedAssets"
+start "" "%NORTHSTAR_BIN%\northstarcpp_player.exe" --explore --scene "%NORTHSTAR_ROOT%\..\Projects\AbbyPistolDemo\main.nscn" --shared-assets "%NORTHSTAR_ROOT%\sharedAssets"
 set "RESULT=%ERRORLEVEL%"
 popd
 exit /b %RESULT%

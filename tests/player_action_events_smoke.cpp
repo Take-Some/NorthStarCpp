@@ -21,6 +21,7 @@ int main() {
     auto moving=t.step(17,0,0,0.4f,true,.1f);
     assert(has(moving,"player.move.start"));
     assert(has(moving,"player.state.changed"));
+    assert(std::abs(t.motion().velocity_z-4.f)<.001f);
     // Grounded -> ascending: jump is based on physics, not an input key.
     auto jump=t.step(17,0,.4f,.4f,false,.1f);
     assert(has(jump,"player.jump"));
@@ -53,5 +54,23 @@ int main() {
     assert(!has(initial_fall,"player.land"));
     t.reset();
     assert(!t.active());
-    std::puts("PASS player action: jump apex fall land movement, impact, teleport, reset");
+    t.step(17,0,0,0,true,.1f);
+    t.step(17,0,0,.3f,true,.1f);
+    t.step(17,0,0,.3f,true,.05f);
+    int probes=0;
+    auto block=[&](float x,float z){++probes;return x==0.f && z==1.f;};
+    assert(!t.obstacle(0.f,0.f,block));
+    assert(!t.obstacle(1.f,0.f,block));
+    assert(probes==0);
+    assert(!t.obstacle(0.f,1.f,[](float,float){return false;}));
+    std::optional<Event> obstacle;
+    for(int i=0;i<3;++i) {
+        t.step(17,0,0,.3f,true,.05f);
+        obstacle=t.obstacle(0.f,1.f,block);
+    }
+    assert(obstacle && std::string_view(obstacle->name)=="player.obstacle");
+    assert(obstacle->motion.pawn==17 && probes==1);
+    t.step(17,0,0,.3f,true,.1f);
+    assert(!t.obstacle(0.f,1.f,block) && probes==1);
+    std::puts("PASS player action: jump, fall, land, travel, obstacle, teleport, reset");
 }

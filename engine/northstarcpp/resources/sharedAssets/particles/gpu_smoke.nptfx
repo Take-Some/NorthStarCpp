@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<particleEffect version="1" id="smoke_gpu">
+    <emitter id="1001" kind="2" seed="181" rate="56"
+             x="0" y="1.1" z="0" vx="0.2" vy="1.6" vz="0.1"
+             spread="0.45" minLife="1.3" maxLife="2.8"
+             size="0.18" turbulence="0.35" />
+    <emitter id="1002" kind="1" seed="187" rate="24"
+             x="0" y="1.1" z="0" vx="0.0" vy="2.8" vz="0"
+             spread="1.20" minLife="0.2" maxLife="0.45"
+             size="0.02" turbulence="0.05" />
+</particleEffect>

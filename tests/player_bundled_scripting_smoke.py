@@ -63,8 +63,9 @@ def verify(player: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="northstar-bundled-v8-") as temp:
         root = Path(temp)
         project = root / "project"
-        shutil.copytree(ROOT / "Projects/NorthStarFirstPersonPlatform", project)
+        shutil.copytree(ROOT / "tests/fixtures/legacy_fps_project", project)
         script = project / "assets/scripts/main.js"
+        script.parent.mkdir(parents=True, exist_ok=True)
         script.write_text(SCRIPT, encoding="utf-8")
         # Camera-only E2E must not accidentally instantiate the example Abby
         # when its author-defined playerConfig.js is copied with the project.

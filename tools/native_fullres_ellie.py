@@ -12,6 +12,7 @@ See native_texturedict.py and its documented external format reference.
 from __future__ import annotations
 import argparse,collections,hashlib,json,os,sys,time
 from pathlib import Path
+from shared_asset_locations import ELLIE_SOURCE
 from native_texturedict import ELLIE
 from native_ytd import (
     unpad,load_sources,encode_netd,encode_nef8,validate_ytd
@@ -20,11 +21,11 @@ from native_ytd import (
 def main():
     arg=argparse.ArgumentParser(description=__doc__)
     arg.add_argument("--index",type=Path,
-        default=ELLIE/"source/streamed-texture-index.json")
+        default=ELLIE_SOURCE/"streamed-texture-index.json")
     arg.add_argument("--output",type=Path,
         default=ELLIE/"textures/ellie.ytd")
     arg.add_argument("--report",type=Path,
-        default=ELLIE/"source/fullres-texture-report.json")
+        default=ELLIE_SOURCE/"fullres-texture-report.json")
     arg.add_argument("--no-replace",action="store_true",
         help="Validate all dictionary mip tails, but do not replace YTD")
     a=arg.parse_args()
@@ -32,10 +33,10 @@ def main():
     references=index["textures"]
     if index["matched_hashes"]!=397 or len(references)!=397 or index["missing_hashes"]:
         raise ValueError("Full-resolution source coverage must be 397/397")
-    low,duplicates=load_sources(ELLIE/"source/native_vram/vram.manifest.json")
+    low,duplicates=load_sources(ELLIE_SOURCE/"native_vram/vram.manifest.json")
     old={t["hash64"]:t for t in low}
     old_report=json.loads(
-        (ELLIE/"source/native-ellie-textures-report.json").read_text("utf8"))
+        (ELLIE_SOURCE/"native-ellie-textures-report.json").read_text("utf8"))
     color={t["hash64"]:t["colorspace"] for t in old_report["texture_manifest"]}
     if len(old)!=397 or set(old)!=set(references):
         raise ValueError("Source PAK/streaming texture IDs differ")

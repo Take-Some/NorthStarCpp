@@ -20,6 +20,8 @@
                 moonPhase:[0,1],
                 cloudCoverage:[0,1],
                 cloudSpeed:[0,1],
+                windHeadingDegrees:[-360,360],
+                windGustiness:[0,1],
                 haze:[0,1],
                 fogDensity:[0,.25],
                 sunIntensity:[0,8],
@@ -74,6 +76,73 @@
                 throw new TypeError("Sky.pause expects boolean");
             return Sky.configure({paused});
         }
+        static configureWindSources(sources) {
+            if(!Array.isArray(sources) || sources.length>512)
+                throw new RangeError("Wind sources must be an array of at most 512 entries");
+            const kinds=new Set(["gust_front","radial_blast","vortex","downwash","thermal"]);
+            const ranges={
+                x:[-1e7,1e7],y:[-1e7,1e7],z:[-1e7,1e7],
+                radiusM:[.01,100000],speedMps:[0,200],
+                directionX:[-1e3,1e3],directionZ:[-1e3,1e3],
+                delaySeconds:[0,86400],durationSeconds:[0,86400]
+            };
+            for(const source of sources) {
+                if(!source || typeof source!=="object" || Array.isArray(source) ||
+                   !kinds.has(source.kind))
+                    throw new TypeError("Wind source needs a valid kind");
+                for(const name of ["x","y","z","radiusM","speedMps"])
+                    if(!Object.hasOwn(source,name))
+                        throw new RangeError("Wind source missing "+name);
+                for(const [key,value] of Object.entries(source)) {
+                    if(key==="kind")continue;
+                    const range=ranges[key];
+                    if(!range || typeof value!=="number" || !Number.isFinite(value) ||
+                       value<range[0] || value>range[1])
+                        throw new RangeError("Invalid wind source field "+key);
+                }
+            }
+            Sky.#native("configureWindSources")(JSON.stringify(sources));
+            return Sky.state();
+        }
+        static clearWindSources() {
+            Sky.#native("clearWindSources")();
+            return Sky.state();
+        }
+        static windAt(position) {
+            if(!position || typeof position!=="object" || Array.isArray(position))
+                throw new TypeError("Sky.windAt needs a world position");
+            const {x,y,z}=position;
+            if(![x,y,z].every(Number.isFinite))
+                throw new RangeError("Sky wind position is not finite");
+            return Object.freeze(Sky.#native("windAt")(x,y,z));
+        }
+        static setObserver(position) {
+            if(!position || ![position.x,position.y,position.z].every(Number.isFinite))
+                throw new RangeError("Sky listener position requires world XYZ metres");
+            Sky.#native("setObserver")(position.x,position.y,position.z);
+            return true;
+        }
+        static registerLightningStrike(position) {
+            if(!position || ![position.x,position.y,position.z].every(Number.isFinite))
+                throw new RangeError("Lightning strike requires world XYZ metres");
+            Sky.#native("registerLightningStrike")(position.x,position.y,position.z);
+            return Sky.state().lightningStrike;
+        }
+        static requestAmbient(position) {
+            if(!position || typeof position!=="object" || Array.isArray(position))
+                throw new TypeError("Sky.requestAmbient needs a world position");
+            for(const axis of ["x","y","z"])
+                if(typeof position[axis]!=="number" ||
+                   !Number.isFinite(position[axis]))
+                    throw new RangeError("Sky ambient position is not finite");
+            return Sky.#native("requestAmbient")(
+                position.x,position.y,position.z);
+        }
+        static pollAmbient(ticket) {
+            if(!Number.isSafeInteger(ticket) || ticket<1)
+                throw new RangeError("Sky ambient ticket must be positive integer");
+            return Sky.#native("pollAmbient")(ticket);
+        }
         static setTimeOfDay(hours,minutes=0) {
             if(!Number.isInteger(hours)||hours<0||hours>23 ||
                !Number.isInteger(minutes)||minutes<0||minutes>59)
@@ -83,6 +152,82 @@
         }
         static setDayLength(seconds) {
             return Sky.configure({enabled:true,dayLengthSeconds:seconds});
+        }
+        static importWeatherProfiles(vfsPath) {
+            if(typeof vfsPath!=="string" || vfsPath.length===0 ||
+               vfsPath.length>200 || vfsPath.startsWith("/") ||
+               vfsPath.includes(":") || vfsPath.includes("\\") ||
+               vfsPath.includes(".."))
+                throw new RangeError("Weather catalog must be a project VFS path");
+            return Number(Sky.#native("importWeatherProfiles")(vfsPath));
+        }
+        static setWeatherPreset(preset,fadeSeconds=0) {
+            if(!["clear","scattered","overcast","rain","storm","hurricane","snow","fog"].includes(preset) && !/^rpf9\/[a-z0-9_]{1,60}$/.test(preset))
+                throw new RangeError("Unknown NorthStar sky weather preset");
+            if(typeof fadeSeconds!=="number" || !Number.isFinite(fadeSeconds) ||
+               fadeSeconds<0 || fadeSeconds>3600)
+                throw new RangeError("Weather fade must be 0..3600 seconds");
+            Sky.#native("setWeatherPreset")(preset,fadeSeconds);
+            return Sky.state();
+        }
+        static clearWeatherPreset(fadeSeconds=0) {
+            if(typeof fadeSeconds!=="number" || !Number.isFinite(fadeSeconds) ||
+               fadeSeconds<0 || fadeSeconds>3600)
+                throw new RangeError("Weather fade must be 0..3600 seconds");
+            Sky.#native("clearWeatherPreset")(fadeSeconds);
+            return Sky.state();
+        }
+        // Timecycle profiles are authored data. No extra JS clock exists;
+        // the native simulation samples this curve at the world's time.
+        static #timeCycleValues(values) {
+            if(!values || typeof values!=="object" || Array.isArray(values))
+                throw new TypeError("Timecycle values must be an object");
+            const limits={
+                sunIntensity:8, moonIntensity:4, cloudCoverage:1,
+                fogDensity:.25, haze:1, starDensity:1
+            };
+            if(Object.keys(values).length!==6)
+                throw new RangeError("Timecycle requires all six atmosphere fields");
+            for(const [name,value] of Object.entries(values)) {
+                if(!Object.hasOwn(limits,name) || typeof value!=="number" ||
+                   !Number.isFinite(value) || value<0 || value>limits[name])
+                    throw new RangeError("Invalid timecycle field: "+name);
+            }
+            return values;
+        }
+        static configureTimeCycle(keys) {
+            if(!Array.isArray(keys) || keys.length<1 || keys.length>64)
+                throw new RangeError("Timecycle requires 1..64 keys");
+            for(const key of keys) {
+                if(!key || typeof key!=="object" || Array.isArray(key) ||
+                   Object.keys(key).length!==7 ||
+                   typeof key.hour!=="number" || !Number.isFinite(key.hour) ||
+                   key.hour<0 || key.hour>=24)
+                    throw new RangeError("Invalid timecycle hour or key");
+                const {hour,...values}=key;
+                Sky.#timeCycleValues(values);
+            }
+            Sky.#native("configureTimeCycle")(JSON.stringify(keys));
+            return Sky.state();
+        }
+        static clearTimeCycle() {
+            Sky.#native("clearTimeCycle")();
+            return Sky.state();
+        }
+        static setTimeCycleModifier(values,fadeSeconds=0) {
+            Sky.#timeCycleValues(values);
+            if(typeof fadeSeconds!=="number" || !Number.isFinite(fadeSeconds) ||
+               fadeSeconds<0 || fadeSeconds>3600)
+                throw new RangeError("Timecycle fade must be 0..3600 seconds");
+            Sky.#native("setTimeCycleModifier")(JSON.stringify(values),fadeSeconds);
+            return Sky.state();
+        }
+        static clearTimeCycleModifier(fadeSeconds=0) {
+            if(typeof fadeSeconds!=="number" || !Number.isFinite(fadeSeconds) ||
+               fadeSeconds<0 || fadeSeconds>3600)
+                throw new RangeError("Timecycle fade must be 0..3600 seconds");
+            Sky.#native("clearTimeCycleModifier")(fadeSeconds);
+            return Sky.state();
         }
         static setCloudCoverage(coverage) {
             return Sky.configure({enabled:true,clouds:true,cloudCoverage:coverage});

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AnimationLibrary version="1">
+  <Animation name="weapon_pistol_idle" source="military-pistol.ycd" clip="idle"/>
+  <Animation name="weapon_pistol_fire" source="military-pistol.ycd" clip="p-fire"/>
+  <Animation name="weapon_pistol_reload" source="military-pistol.ycd" clip="p-reload"/>
+  <Animation name="weapon_pistol_empty" source="military-pistol.ycd" clip="p-semiauto-empty"/>
+  <Animation name="reload_pistol" source="military-pistol.ycd" clip="p-reload"/>
+</AnimationLibrary>

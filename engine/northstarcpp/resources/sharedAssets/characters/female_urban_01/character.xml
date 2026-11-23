@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf8'?>
+<Character version="1" prefab="prefabs/characters/female_urban_01.nprefab" resourceOwner="humanoid">
+  <Resources model="characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd" skeleton="characters/humanoid/skeletons/female_base.ymt" material="characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat" textures="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd" animationLibrary="characters/humanoid/variants/female_urban_01/animations/animations.xml" assembly="characters/humanoid/variants/female_urban_01/assembly.json" />
+  <Presentation forwardAxis="-Z" yawSign="1" yawOffsetDegrees="180" />
+  <States idle="idle" walking="walk" running="run" sprinting="sprint" jumping="jump" falling="fall" landingSoft="land_soft" landingMedium="land_medium" landingHard="land_hard" walk_backward="walk_backward" />
+  <Locomotion walkSpeed="1.48" runSpeed="2.95" sprintSpeed="4.44" walkToRun="2.215" runToSprint="3.695" movementThreshold="0.20" hysteresis="0.18" smoothingSeconds="0.12" />
+</Character>

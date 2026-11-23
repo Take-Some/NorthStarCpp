@@ -74,13 +74,11 @@ void validate_name(std::string const& name)
         "Invalid asset entry name");
 }
 
-void validate_reference(std::string const& reference)
+void validate_asset_path(std::string_view path)
 {
-    auto const selector = reference.find('@');
-    require(selector != std::string::npos && selector > 0 && selector <= 1024 &&
-        reference.find_first_of("\\:", 0) == std::string::npos, "Expected a logical asset path and @entry");
-    validate_name(reference.substr(selector + 1));
-    std::string_view path(reference.data(), selector);
+    require(!path.empty() && path.size() <= 1024 &&
+        path.find_first_of("@\\\\:") == std::string_view::npos,
+        "Invalid virtual asset path");
     for (;;) {
         auto const slash = path.find('/');
         auto const segment = path.substr(0, slash);
@@ -91,6 +89,15 @@ void validate_reference(std::string const& reference)
             return;
         path.remove_prefix(slash + 1);
     }
+}
+
+void validate_reference(std::string const& reference)
+{
+    const auto selector=reference.find('@');
+    require(selector!=std::string::npos && selector>0,
+        "Expected a logical asset path and @entry");
+    validate_asset_path(std::string_view(reference.data(),selector));
+    validate_name(reference.substr(selector+1));
 }
 
 Tree parse_json(std::string const& text)

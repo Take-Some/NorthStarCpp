@@ -32,7 +32,8 @@ def compose(root: pathlib.Path, verify: bool = False) -> bool:
         path = root / pathlib.PurePosixPath(name)
         if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
             raise FileNotFoundError(path)
-        data = path.read_bytes()
+        # Generate identical V8 source from LF and CRLF Git checkouts.
+        data = path.read_bytes().replace(b"\r\n", b"\n")
         if not data or len(data) > 1024 * 1024:
             raise ValueError(f"Invalid SDK module length: {name}")
         data.decode("utf-8")

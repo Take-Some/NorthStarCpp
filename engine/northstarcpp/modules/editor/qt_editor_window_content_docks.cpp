@@ -15,7 +15,7 @@
 
 namespace northstarcpp::editor {
 QtContentBrowser* QtEditorWindow::createContentBrowserTab(
-    QString const& dockId,bool activate) {
+    QString const& dockId,bool activate,bool restorePosition) {
     if(!browser_ || !contentDock_ || dockId.isEmpty())return nullptr;
     if(auto* existing=findChild<QDockWidget*>(dockId))
         return qobject_cast<QtContentBrowser*>(existing->widget());
@@ -27,7 +27,7 @@ QtContentBrowser* QtEditorWindow::createContentBrowserTab(
     panel->setAllowedAreas(Qt::BottomDockWidgetArea|
                            Qt::LeftDockWidgetArea|Qt::RightDockWidgetArea);
     panel->setAttribute(Qt::WA_DeleteOnClose);
-    auto* content=new QtContentBrowser(panel);
+    auto* content=new QtContentBrowser(panel,engine_api_registry_,false);
     wireAssetMutation(content);
     content->setEditorDockMode(true);
     content->setSharedContentRoot(browser_->sharedContentRoot());
@@ -57,6 +57,7 @@ QtContentBrowser* QtEditorWindow::createContentBrowserTab(
             [this](QString const& ref) {
         if(!ref.isEmpty())statusBar()->showMessage("Content / "+ref,2500);
     });
+    if(restorePosition && restoreDockWidget(panel))return content;
     addDockWidget(Qt::BottomDockWidgetArea,panel);
     tabifyDockWidget(contentDock_,panel);
     if(activate) {

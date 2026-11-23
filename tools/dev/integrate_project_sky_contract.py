@@ -165,14 +165,14 @@ patch(editor+"qt_editor_viewport.cpp",
       '#include "../viewport/editor_grid.hpp"',
       '#include "../viewport/editor_grid.hpp"\n#include <northstarcpp/sky_environment.hpp>',
       "Qt default atmosphere type")
-patch("engine/northstarcpp/modules/render/vulkan/renderer_materials.cpp",
+patch("engine/northstarcpp/modules/render/vulkan/systems/materials/renderer_materials.cpp",
       '''        if(sky && gpu_sky_uniforms_.flags[0]>.5f) {
             constexpr std::array<std::array<float,2>,6> corners{{''',
       '''        if(sky) {
             bool const gpu_atmosphere=gpu_sky_uniforms_.flags[0]>.5f;
             constexpr std::array<std::array<float,2>,6> corners{{''',
       "Vulkan static and atmospheric sky always full screen")
-patch("engine/northstarcpp/modules/render/vulkan/renderer_materials.cpp",
+patch("engine/northstarcpp/modules/render/vulkan/systems/materials/renderer_materials.cpp",
       '''                out.uv[0]=xy[0]*.5f+.5f;
                 out.uv[1]=xy[1]*.5f+.5f;
                 // Sky-only interpolation channel: camera world origin.
@@ -207,7 +207,7 @@ patch("engine/northstarcpp/modules/render/vulkan/renderer_materials.cpp",
       "Vulkan spherical authored sky sampling")
 
 # A project decides whether it uses an authored skydome: this is data, not C++.
-manifest=ROOT/"Projects/AbbyPistolDemo/northstarcpp.project.json"
+manifest=ROOT.parent/"Projects/AbbyPistolDemo/northstarcpp.project.json"
 project=json.loads(manifest.read_text(encoding="utf8"))
 project["sky"]={"mode":"hybrid",
                 "drawable":"models/skydome.ydd@skydome_high",

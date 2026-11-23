@@ -13,6 +13,10 @@ cbuffer SkyTint : register(b1) {
     float4 sky_flags; // enabled, sun, moon, clouds
     float4 sky_camera_world; // actual camera origin, game-world metres
     float4 sky_camera_view;  // yaw, pitch, vertical FOV radians, aspect
+    float4 sky_wind;         // integrated X/Z km, current m/s, gust strength
+    float4 sky_layer_geometry[3]; // baseKm, topKm, coverage, density
+    float4 sky_layer_flow[3];     // windX, windZ, scattering, enabled
+    float4 sky_celestial;         // sine/cosine of latitude, sidereal angle, star density
 };
 Texture2D sky_texture : register(t0); // static cloud weather/flow field
 SamplerState sky_sampler : register(s0);
@@ -174,23 +178,38 @@ float ns_worley3(float3 p) {
     }
     return sqrt(nearest);
 }
-float ns_cloud_density(float3 pos,float phase,float coverage,bool detailed,float lod) {
-    float height=ns_altitude(pos);
-    float2 wind=float2(phase*9.0,phase*3.5);
-    float2 world=pos.xz+sky_camera_world.xz*.001+wind;
-    float2 weather_uv=frac(world*.0105);
-    float4 weather=sky_texture.SampleLevel(sky_sampler,weather_uv,0);
+// Band wind is expressed in the frame of the prevailing wind: downstream, right.
+float2 ns_cloud_displacement(float2 coefficients) {
+    float2 prevailing=sky_wind.xy;
+    return prevailing*coefficients.x+
+        float2(prevailing.y,-prevailing.x)*coefficients.y;
+}
+
+float ns_low_cloud_density(float2 world,float height,float coverage,
+                           bool authored,bool detailed,float lod) {
+    if(authored && (height<=sky_layer_geometry[0].x || height>=sky_layer_geometry[0].y))
+        return 0.0;
+    float2 wind=ns_cloud_displacement(authored?sky_layer_flow[0].xy:float2(1.0,0.0));
+    world-=wind;
+    float4 weather=sky_texture.SampleLevel(sky_sampler,frac(world*.0105),0);
     float local_coverage=saturate(coverage*(.55+.80*weather.r));
-    // Weather controls the extent and top of cloud cells, while volumetric
-    // noise supplies the silhouettes and vertical structure.
-    float cloud_top=lerp(3.25,4.90,weather.g);
-    float vertical=smoothstep(1.65,2.05,height)*
-                   (1.0-smoothstep(cloud_top-.75,cloud_top,height));
-    if(vertical<.001 || local_coverage<.004)return 0.0;
-    float3 cell=float3(world.x*.36,height*.68,world.y*.36);
+    if(local_coverage<.004)return 0.0;
+    // Flat bottoms and billowing tops, with increasing wind shear at altitude.
+    float morphology=lerp(smoothstep(.16,.84,weather.g),1.0,
+        saturate(sky_camera_world.w)*.72);
+    float cloud_base=authored?sky_layer_geometry[0].x:lerp(1.80,1.67,morphology);
+    float cloud_top=authored?sky_layer_geometry[0].y:lerp(3.30,4.90,
+        max(weather.g,saturate(sky_camera_world.w)*.86));
+    float thickness=cloud_top-cloud_base;
+    float vertical=smoothstep(cloud_base,cloud_base+min(.26,thickness*.4),height)*
+        (1.0-smoothstep(cloud_top-min(.68,thickness*.4),cloud_top,height));
+    if(vertical<.001)return 0.0;
+    float shear=(height-cloud_base)*(.18+.34*weather.a);
+    float2 advected=world+float2(shear,-shear*.42);
+    float3 cell=float3(advected.x*.36,height*.68,advected.y*.36);
     float broad=ns_noise3(cell*.49);
     float billow=lerp(ns_noise3(cell),broad,lod*.8);
-    float shape=.76*billow+.24*broad;
+    float shape=lerp(.77*billow+.23*broad,.54*billow+.46*broad,morphology);
     float threshold=lerp(.78,.31,local_coverage);
     if(shape<threshold-.16)return 0.0;
     if(detailed && lod<.82) {
@@ -203,28 +222,105 @@ float ns_cloud_density(float3 pos,float phase,float coverage,bool detailed,float
         float erosion=.72*ns_noise3(detail)+.28*ns_noise3(detail*2.17);
         density=saturate(density-(1.0-erosion)*.28*(1.0-density)*(1.0-smoothstep(.18,.72,lod)));
     }
-    return density;
+    return authored?density*sky_layer_geometry[0].z*sky_layer_geometry[0].w:density;
 }
-float ns_light_optical_depth(float3 p,float3 sun,float phase,float coverage) {
-    // Six shadow probes accumulate the actual Beer-Lambert optical depth.
-    // A cheap low-frequency density field avoids high-frequency shadow noise.
+
+float ns_anvil_cloud_density(float2 world,float height,float coverage,bool authored) {
+    float base=authored?sky_layer_geometry[2].x:3.45;
+    float top=authored?sky_layer_geometry[2].y:4.90;
+    if(height<=base || height>=top)return 0.0;
+    float thickness=top-base;
+    float shelf=smoothstep(base,base+min(.60,thickness*.45),height)*
+        (1.0-smoothstep(top-min(.40,thickness*.45),top,height));
+    world-=ns_cloud_displacement(authored?sky_layer_flow[2].xy:float2(.85,-.18));
+    float front=sky_texture.SampleLevel(sky_sampler,frac(world*.0105),0).r;
+    float local_coverage=saturate(coverage*(.55+.80*front));
+    float shelf_noise=ns_noise3(float3(world.x*.22,4.1,world.y*.22));
+    float strength=authored?sky_layer_geometry[2].z*sky_layer_geometry[2].w:1.0;
+    return saturate(sky_camera_world.w)*strength*shelf*local_coverage*.85*
+        smoothstep(.39,.67,shelf_noise+.12*front);
+}
+
+float2 ns_cloud_densities(float3 pos,float coverage,bool authored,bool low_active,
+                          bool anvil_active,bool detailed,float lod) {
+    float height=ns_altitude(pos);
+    float2 world=pos.xz+sky_camera_world.xz*.001;
+    // Sample the field upstream of the current point so the pattern follows
+    // the integrated world displacement. Each band has its own weather front.
+    float2 densities=float2(0.0,0.0);
+    if(low_active)
+        densities.x=ns_low_cloud_density(world,height,coverage,authored,detailed,lod);
+    if(anvil_active)
+        densities.y=ns_anvil_cloud_density(world,height,coverage,authored);
+    return densities;
+}
+
+float ns_light_optical_depth(float3 pos,float3 sun,float coverage,bool authored,
+                              bool low_active,bool anvil_active) {
     const int LIGHT_STEPS=6;
-    float tau=0.0;
     const float LIGHT_DISTANCE=4.2;
+    float tau=0.0;
     [unroll]for(int j=0;j<LIGHT_STEPS;++j) {
         float distance=(float(j)+.5)*LIGHT_DISTANCE/float(LIGHT_STEPS);
-        float density=ns_cloud_density(p+sun*distance,phase,coverage,false,0.0);
-        tau+=density*(LIGHT_DISTANCE/float(LIGHT_STEPS));
+        float2 densities=ns_cloud_densities(pos+sun*distance,coverage,
+            authored,low_active,anvil_active,false,0.0);
+        tau+=max(densities.x,densities.y)*(LIGHT_DISTANCE/float(LIGHT_STEPS));
     }
     return tau;
 }
-float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,
-                       float2 pixel) {
-    if(sky_flags.w<.5 || sky_cloud.x<.006)return background;
+// Sample a curved cirrus sheet on either side of the camera.
+float4 ns_high_cirrus(float3 viewdir,float3 sun,out float distance_km) {
+    distance_km=0.0;
+    bool authored=sky_layer_geometry[0].y>sky_layer_geometry[0].x;
+    float coverage=authored?
+        sky_layer_geometry[1].z*sky_layer_geometry[1].w*sky_layer_flow[1].w:sky_cloud.x;
+    if(sky_flags.w<.5 || coverage<.001)return float4(0.,0.,0.,0.);
+    float eye_height=clamp(sky_camera_world.y*.001,.001,95.0);
+    float layer_height=authored?.5*(sky_layer_geometry[1].x+sky_layer_geometry[1].y):7.6;
+    float2 shell=ns_sphere_interval(eye_height,viewdir,layer_height);
+    if(shell.x>shell.y)return float4(0.,0.,0.,0.);
+    distance_km=eye_height<layer_height?shell.y:shell.x;
+    if(distance_km<0.0 || distance_km>=175.0)return float4(0.,0.,0.,0.);
+    float2 ground=ns_sphere_interval(eye_height,viewdir,0.0);
+    if(ground.x>0.0 && ground.x<distance_km)return float4(0.,0.,0.,0.);
+    float2 world=sky_camera_world.xz*.001+viewdir.xz*distance_km-
+        ns_cloud_displacement(authored?sky_layer_flow[1].xy:float2(1.36,.28));
+    float4 front=sky_texture.SampleLevel(sky_sampler,frac(world*.009+float2(.13,.33)),0);
+    float3 cell=float3(world.x*.16+world.y*.07,2.6,world.y*.44);
+    float wisps=.7*ns_noise3(cell)+.3*ns_noise3(cell*2.1);
+    float strands=smoothstep(.43,.74,front.r*.56+wisps*.44);
+    float convective=saturate(sky_camera_world.w);
+    float alpha=smoothstep(0.0,.22,distance_km)*strands*saturate(coverage)*.34*(1.0-.65*convective)*
+                (1.0-smoothstep(65.0,175.0,distance_km));
+    float daylight=saturate(sky_atmo.x);
+    float3 color=lerp(float3(.025,.035,.06),float3(.43,.49,.59),daylight);
+    float twilight=smoothstep(-.17,.01,sun.y)*(1.0-smoothstep(.01,.28,sun.y));
+    color+=float3(.54,.23,.10)*twilight*max(0.0,sky_atmo.z)*
+        (.24+.76*pow(saturate(dot(viewdir,sun)),3.0));
+    color+=saturate(sky_moon.w)*float3(.20,.28,.43);
+    color*=authored?sky_layer_flow[1].z:1.0;
+    return float4(color*alpha,alpha);
+}
+
+float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,float2 pixel,
+                       float4 cirrus,float cirrus_distance) {
+    if(sky_flags.w<.5 || sky_cloud.x<.006)return background*(1.0-cirrus.a)+cirrus.rgb;
     float eye_height=clamp(sky_camera_world.y*.001,.001,95.0);
     float3 eye=float3(0.0,eye_height,0.0);
-    float2 outer=ns_sphere_interval(eye_height,viewdir,4.90);
-    float2 inner=ns_sphere_interval(eye_height,viewdir,1.65);
+    bool authored=sky_layer_geometry[0].y>sky_layer_geometry[0].x;
+    bool low_active=!authored || (sky_layer_flow[0].w>.5 &&
+        sky_layer_geometry[0].z*sky_layer_geometry[0].w>0.0);
+    bool anvil_active=sky_camera_world.w>0.0 && (!authored ||
+        (sky_layer_flow[2].w>.5 && sky_layer_geometry[2].z*sky_layer_geometry[2].w>0.0));
+    if(!low_active && !anvil_active)return background*(1.0-cirrus.a)+cirrus.rgb;
+    float base_height=authored?sky_layer_geometry[0].x:1.65;
+    float top_height=authored?sky_layer_geometry[0].y:4.90;
+    if(authored && anvil_active) {
+        base_height=low_active?min(base_height,sky_layer_geometry[2].x):sky_layer_geometry[2].x;
+        top_height=low_active?max(top_height,sky_layer_geometry[2].y):sky_layer_geometry[2].y;
+    }
+    float2 outer=ns_sphere_interval(eye_height,viewdir,top_height);
+    float2 inner=ns_sphere_interval(eye_height,viewdir,base_height);
     float start=max(0.0,outer.x);
     float end=min(160.0,outer.y);
     // Take the first visible interval of the shell. A camera inside the
@@ -235,18 +331,22 @@ float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,
     }
     float2 ground=ns_sphere_interval(eye_height,viewdir,0.0);
     if(ground.x>0.0)end=min(end,ground.x);
-    if(end<=start)return background;
+    if(end<=start)return background*(1.0-cirrus.a)+cirrus.rgb;
     float3 radiance=float3(0.0,0.0,0.0);
     float throughput=1.0;
-    float phase=sky_cloud.z;
     float sun_strength=saturate((sun.y+.09)*3.0)*max(0.0,sky_atmo.z);
+    float moon_strength=sky_flags.z>.5?
+        .38*max(0.0,sky_atmo.w)*saturate(sky_cloud.w)*
+        smoothstep(0.0,.24,sky_moon.y)*(1.0-saturate(sky_atmo.x)):0.0;
+    float moon_forward=saturate(.5+.5*dot(viewdir,sky_moon.xyz));
     float mu=clamp(dot(viewdir,sun),-1.0,1.0);
     float phase_forward=ns_mie_phase(mu,.60);
     float phase_backward=ns_mie_phase(mu,-.23);
     float cloud_phase=min(3.0,phase_forward*.73+phase_backward*.27);
     float travel=end-start;
     const int CLOUD_STEPS=44;
-    int active_steps=int(clamp(ceil(travel/.32),20.0,float(CLOUD_STEPS)));
+    float step_target=lerp(.49,.30,saturate(sky_cloud.x));
+    int active_steps=int(clamp(ceil(travel/step_target),18.0,float(CLOUD_STEPS)));
     float step_size=travel/float(active_steps);
     // Suppress visible grain at the horizon; only near, well-resolved cloud
     // volumes use a small stable sub-step offset.
@@ -254,34 +354,108 @@ float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,
         .32*(1.0-smoothstep(7.0,38.0,start));
     float shadow_tau=0.0;
     bool shadow_valid=false;
+    bool cirrus_pending=cirrus.a>0.0;
     [loop]for(int i=0;i<CLOUD_STEPS;++i) {
         if(i>=active_steps)break;
         float t=start+(float(i)+jitter)*step_size;
+        if(cirrus_pending && cirrus_distance<=t) {
+            radiance+=throughput*cirrus.rgb;
+            throughput*=1.0-cirrus.a;
+            cirrus_pending=false;
+        }
         float3 pos=eye+viewdir*t;
         float lod=max(smoothstep(14.0,78.0,t),smoothstep(.32,2.6,step_size));
-        float density=ns_cloud_density(pos,phase,sky_cloud.x,true,lod);
+        float2 densities=ns_cloud_densities(pos,sky_cloud.x,
+            authored,low_active,anvil_active,true,lod);
+        float density=max(densities.x,densities.y);
         if(density<.003)continue;
         float distance_visibility=1.0-smoothstep(80.0,160.0,t);
         float extinction=density*1.18*distance_visibility;
         float step_trans=exp(-extinction*step_size);
         if(sun_strength>.01 && (!shadow_valid || i%3==0)) {
-            shadow_tau=ns_light_optical_depth(pos,sun,phase,sky_cloud.x);
+            shadow_tau=ns_light_optical_depth(pos,sun,sky_cloud.x,
+                authored,low_active,anvil_active);
             shadow_valid=true;
         }
         float sunlight=sun_strength*exp(-shadow_tau*1.05);
         float powder=1.0+.28*(1.0-exp(-density*1.8));
         float daylight=saturate(sky_atmo.x);
         float upper=smoothstep(1.65,4.9,ns_altitude(pos));
+        // Lower decks remain darker; upper billows receive stronger ambient
+        // bounce and a narrow, bounded forward-scattering silver lining.
         float3 ambient=lerp(float3(.025,.038,.063),float3(.28,.36,.46),daylight)*
-            (.74+.35*upper);
-        float3 solar=float3(.96,.89,.77)*sunlight*(.40+.30*cloud_phase)*powder;
+            (.54+.61*upper);
+        float lining=pow(saturate(mu),12.0)*(.15+.20*(1.0-density));
+        float low_sun=1.0-smoothstep(.015,.32,sun.y);
+        float3 solar_color=lerp(float3(.96,.90,.80),float3(1.18,.79,.57),low_sun);
+        float3 solar=solar_color*sunlight*
+            ((.34+.36*cloud_phase)*powder*(.75+.30*upper)+lining);
         float aerial=1.0-exp(-t*(.010+.026*saturate(sky_atmo.y)));
-        float3 cloud_light=lerp(ambient+solar,ns_horizon_color(),aerial);
-        radiance+=throughput*(1.0-step_trans)*cloud_light;
+        float3 lunar=float3(.52,.65,.90)*moon_strength*(.18+.65*pow(moon_forward,4.0));
+        float3 cloud_light=lerp(ambient+solar+lunar,ns_horizon_color(),aerial);
+        cloud_light+=saturate(sky_moon.w)*float3(.40,.53,.82)*
+            (.45+.55*upper); // cloud-illuminating lightning envelope
+        float scattering=authored?
+            (densities.x*sky_layer_flow[0].z+densities.y*sky_layer_flow[2].z)/
+                (densities.x+densities.y):1.0;
+        radiance+=throughput*(1.0-step_trans)*cloud_light*scattering;
         throughput*=step_trans;
         if(throughput<.018)break;
     }
+    if(cirrus_pending) {
+        radiance+=throughput*cirrus.rgb;
+        throughput*=1.0-cirrus.a;
+    }
     return background*throughput+radiance;
+}
+// Phase-correct lunar sphere, not a full disc merely dimmed by phase.
+// Sun/moon directions are observer-to-body; near-side surface normal points
+// toward the observer. Radius 0.00465 rad is approximately a 0.53 degree disc.
+float3 ns_moon_disk(float3 view,float3 sun) {
+    if(sky_flags.z<.5 || sky_moon.y<=0.0 || sky_atmo.w<=0.0 ||
+       sky_cloud.w<=.0001)return float3(0.,0.,0.);
+    float3 moon=normalize(sky_moon.xyz);
+    const float radius=.00465;
+    if(dot(view,moon)<.999975)return float3(0.,0.,0.);
+    float3 reference=abs(moon.y)>.97?float3(0.,0.,1.):float3(0.,1.,0.);
+    float3 right=normalize(cross(reference,moon));
+    float3 up=normalize(cross(moon,right));
+    float2 uv=float2(dot(view,right),dot(view,up))/radius;
+    float r2=dot(uv,uv);
+    if(r2>=1.04)return float3(0.,0.,0.);
+    float3 surface=normalize(right*uv.x+up*uv.y-
+                             moon*sqrt(max(0.,1.-r2)));
+    float lit=smoothstep(-.045,.075,dot(surface,sun));
+    float limb=1.-smoothstep(.87,1.04,r2);
+    return float3(.46,.51,.63)*sky_atmo.w*lit*limb;
+}
+// Stable equatorial star field. Filter the point profile in screen space.
+float3 ns_stars(float3 view,float3 sun) {
+    float footprint=max(length(ddx(view)),length(ddy(view)));
+    if(sky_celestial.w<=0.0 || sun.y>=-.10 || view.y<=.01)return float3(0.,0.,0.);
+    float meridian=view.y*sky_celestial.y+view.z*sky_celestial.x;
+    float pole=clamp(view.y*sky_celestial.x-view.z*sky_celestial.y,-1.0,1.0);
+    float longitude=(abs(view.x)+abs(meridian)>1.e-6?atan2(view.x,meridian):0.0)
+        +sky_celestial.z;
+    float2 uv=float2(frac(longitude/(2.0*NS_PI)),acos(pole)/NS_PI)*
+        float2(512.0,256.0);
+    float2 tile=floor(uv);
+    float seed=ns_hash3(float3(tile,6.1));
+    if(seed>=.12*sky_celestial.w)return float3(0.,0.,0.);
+    float2 center=.5+.24*(float2(ns_hash3(float3(tile,17.7)),
+        ns_hash3(float3(tile,31.2)))-.5);
+    float size=lerp(.065,.20,ns_hash3(float3(tile,2.7)));
+    float aa=clamp(footprint*81.5,.025,.17);
+    float2 offset=frac(uv)-center;
+    float profile=1.0-smoothstep(max(0.0,size-aa),size+aa,length(offset));
+    float visibility=(1.0-smoothstep(-.28,-.10,sun.y))*smoothstep(.01,.19,view.y)*
+        (1.0-.65*saturate(sky_atmo.y))*(1.0-.65*smoothstep(.14,.70,footprint*81.5));
+    float moon_glare=sky_flags.z>.5?
+        pow(saturate(dot(view,sky_moon.xyz)),14.0)*sky_cloud.w*
+        smoothstep(0.0,.18,sky_moon.y):0.0;
+    float3 tint=lerp(float3(1.0,.81,.67),float3(.75,.86,1.0),
+        ns_hash3(float3(tile,9.5)));
+    return tint*visibility*profile*(.34+.66*size/.20)*(1.0-.72*moon_glare)*.45;
 }
 float4 sky_pixel_main(SkyPixel input) : SV_Target {
     if(sky_flags.x<.5) {
@@ -307,11 +481,9 @@ float4 sky_pixel_main(SkyPixel input) : SV_Target {
                         up*ndc.y*factor);
     float3 sun=normalize(sky_sun.xyz+float3(0.0,.000001,0.0));
     float3 sky=ns_atmosphere(ray,sun);
-    if(sky_flags.z>.5 && sky_moon.y>0.0) {
-        float lunar=dot(ray,normalize(sky_moon.xyz));
-        sky+=float3(.46,.51,.63)*sky_atmo.w*sky_cloud.w*
-              smoothstep(.99993,.99996,lunar);
-    }
-    sky=ns_cloud_volume(ray,sun,sky,input.position.xy);
+    sky+=ns_stars(ray,sun)+ns_moon_disk(ray,sun);
+    float cirrus_distance;
+    float4 cirrus=ns_high_cirrus(ray,sun,cirrus_distance);
+    sky=ns_cloud_volume(ray,sun,sky,input.position.xy,cirrus,cirrus_distance);
     return float4(max(sky*sky_tint.rgb,0.0),1.0);
 }

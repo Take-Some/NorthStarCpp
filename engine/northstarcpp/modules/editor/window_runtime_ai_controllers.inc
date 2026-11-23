@@ -1,14 +1,8 @@
 // NPC Controller to Jolt Motor integration.
     // Explicit game-AI movement runs on the physics owner thread. NPCs are
     // separate Jolt dynamic bodies; no extra ECS entity is created or teleported.
-    void update_ai_motors(float seconds) {
-        if(!preview || seconds<=0.f || !preview->supports_ai_motor())return;
-        auto const& scene=preview->scene();
-        // One shared raster budget for ALL NPCs, not N unbounded queries.
-        std::size_t nav_build_budget=72;
-        // Snapshot moving bodies once per tick for bounded crowd steering.
-        std::vector<navigation::CrowdObstacle> crowd_obstacles;
-        crowd_obstacles.reserve(48);
+    void snapshot_ai_crowd(Scene const& scene) {
+        npc_crowd_neighborhood.clear();
         for(std::size_t i=0;i<scene.objects.size();++i) {
             auto const& body=scene.objects[i];
             const bool vehicle=script_vehicle_native.count(
@@ -18,21 +12,17 @@
             entry.id=body.node.id;
             entry.position=body.position;
             entry.radius=std::clamp(body.size*.44f,.35f,vehicle?3.2f:1.1f);
-            entry.cooperative=script_ai_controllers.count(body.node.id)!=0;
-            if(auto other=script_ai_controllers.find(body.node.id);
-               other!=script_ai_controllers.end() &&
-               other->second.have_previous) {
-                auto const& previous=other->second.previous_position;
-                entry.velocity={
-                    (body.position.x-previous.x)/seconds,0.f,
-                    (body.position.z-previous.z)/seconds};
-            } else if(vehicle) {
+            const auto other=script_ai_controllers.find(body.node.id);
+            entry.cooperative=other!=script_ai_controllers.end();
+            if(vehicle) {
                 try {
                     auto const pose=preview->native_vehicle_pose(i);
                     entry.position={pose.x,pose.y,pose.z};
                     entry.velocity={pose.linear_velocity[0],0.f,
                                     pose.linear_velocity[2]};
                 } catch(std::exception const&) {continue;}
+            } else if(entry.cooperative) {
+                entry.velocity=other->second.measured_velocity;
             }
             const auto measured=std::hypot(
                 entry.velocity.x,entry.velocity.z);
@@ -41,8 +31,17 @@
                 entry.velocity.x*=45.f/measured;
                 entry.velocity.z*=45.f/measured;
             }
-            crowd_obstacles.push_back(entry);
+            npc_crowd_neighborhood.add(entry);
         }
+        if(script_ai_controllers.size()>1)npc_crowd_neighborhood.index();
+    }
+
+    void update_ai_motors(float seconds) {
+        if(!preview || !std::isfinite(seconds) || seconds<=0.f ||
+           script_ai_controllers.empty() || !preview->supports_ai_motor())return;
+        auto const& scene=preview->scene();
+        npc_navigation_work.begin_tick();
+        bool crowd_snapshotted=false;
         auto& possession_events=npc_controller_event_scratch;
         possession_events.clear();
         auto collect_events=[&](std::uint64_t id,gameplay::AIController& controller) {
@@ -62,80 +61,36 @@
                    gameplay::entity_index(scene,pawn)) {
                     try {preview->clear_ai_move_intent(pawn);}
                     catch(std::exception const& error) {
-                        std::fprintf(stderr,"[WARN] [engine.ai] Stale motor: %s\n",error.what());
+                        northstarcpp::diagnostics::console::logf("[WARN] [engine.ai] Stale motor: %s\n",error.what());
                     }
                 }
                 it=script_ai_controllers.erase(it);
                 continue;
             }
             auto const index=gameplay::entity_index(scene,pawn);
+            // Seated NPCs have no independent world-space walking command.
+            // Keep the AI controller alive for resumption after release.
+            if(script_vehicle_occupant_seats.count(pawn)) {
+                if(npc.motor_active)preview->clear_ai_move_intent(pawn);
+                npc.motor_active=false;
+                npc.path.clear();
+                npc.navmesh.reset();
+                ++it;
+                continue;
+            }
             auto intent=npc.controller.next_intent(scene);
             if(!index || intent.arrived) {
                 if(npc.motor_active)preview->clear_ai_move_intent(pawn);
                 npc.motor_active=false;
+                npc.navmesh.reset();
+                npc.path.clear();
                 ++it;
                 continue;
             }
             const auto& position=scene.objects[*index].position;
-            const auto walk=gameplay::motor_settings(scene,pawn).walk_speed;
-            const float speed=std::clamp(walk,.1f,12.f);
             npc.replanning_delay=std::max(0.f,npc.replanning_delay-seconds);
-            if(!npc.navmesh && npc.path.empty() &&
-               npc.replanning_delay<=0.f && !npc.route_failed) {
-                navigation::NavSettings settings;
-                settings.cell_size=.95f;
-                settings.padding=4.f;
-                settings.max_side=44;
-                settings.max_step=.48f;
-                npc.navmesh.emplace(settings);
-                if(!npc.navmesh->begin_build(position,npc.controller.goal())) {
-                    npc.navmesh.reset();
-                    npc.route_failed=true;
-                    npc.replanning_delay=1.5f;
-                }
-            }
-            if(npc.navmesh && !npc.navmesh->ready() && nav_build_budget) {
-                const auto budget=std::min<std::size_t>(nav_build_budget,24);
-                nav_build_budget-=budget;
-                auto sample=[&](float px,float pz,float probe)
-                    ->std::optional<navigation::NavSurface> {
-                    constexpr float up=1.3f,down=2.0f;
-                    auto hit=preview->raycast_channel(
-                        {px,probe+up,pz},{px,probe-down,pz},2u,false,*index);
-                    if(!hit || hit->response!=2u || hit->normal.y<.70f ||
-                       !std::isfinite(hit->fraction))
-                        return std::nullopt;
-                    // Moving NPCs/vehicles are dynamic avoidance obstacles,
-                    // not floors baked into the current navigation tile.
-                    if(hit->object_index<scene.objects.size() &&
-                       scene.objects[hit->object_index].mass>0.f)
-                        return std::nullopt;
-                    return navigation::NavSurface{
-                        probe+up-(up+down)*hit->fraction,hit->normal};
-                };
-                try {npc.navmesh->advance_build(sample,budget);}
-                catch(std::exception const& error) {
-                    std::fprintf(stderr,
-                        "[WARN] [engine.ai] NavMesh raster failed: %s\n",error.what());
-                    npc.navmesh.reset();
-                    npc.route_failed=true;
-                    npc.replanning_delay=1.5f;
-                }
-            }
-            if(npc.navmesh && npc.navmesh->ready()) {
-                auto route=npc.navmesh->route(
-                    position,npc.controller.goal(),
-                    [&](Vector3 from,Vector3 to) {
-                        auto hit=preview->sweep_sphere(from,to,.27f,*index);
-                        return hit && hit->response==2u && hit->fraction<.92f;
-                    });
-                npc.path=std::move(route.waypoints);
-                npc.path_cursor=0;
-                npc.route_partial=route.status==navigation::NavRoute::Status::Partial;
-                npc.route_failed=!route.can_advance();
-                if(npc.route_failed)npc.replanning_delay=1.5f;
-                npc.navmesh.reset();
-            }
+            if(npc.path.empty() && npc.replanning_delay<=0.f && !npc.route_failed)
+                npc_navigation_work.add({pawn,*index,npc.navmesh && npc.navmesh->ready()});
             // A missing/unwalkable floor is a safe stop, not a fallback to
             // blind forward movement or per-frame Pawn teleports.
             if(npc.path.empty()) {
@@ -148,7 +103,10 @@
             }
             while(npc.path_cursor<npc.path.size()) {
                 auto const& waypoint=npc.path[npc.path_cursor];
-                if(std::hypot(waypoint.x-position.x,waypoint.z-position.z)>.6f)
+                const bool final_goal=!npc.route_partial &&
+                    npc.path_cursor+1==npc.path.size();
+                if(final_goal || std::abs(waypoint.y-position.y)>.6f ||
+                   std::hypot(waypoint.x-position.x,waypoint.z-position.z)>.6f)
                     break;
                 ++npc.path_cursor;
             }
@@ -168,8 +126,13 @@
                 intent.direction.x=(waypoint.x-position.x)/remaining;
                 intent.direction.z=(waypoint.z-position.z)/remaining;
             } else intent.direction={0.f,0.f,0.f};
-            // A short collision sweep detects blocking geometry without
-            // changing the Pawn's physics transform or collision channels.
+            const auto walk=gameplay::motor_settings(scene,pawn).walk_speed;
+            const float speed=std::clamp(walk,.1f,12.f);
+            if(!crowd_snapshotted) {
+                snapshot_ai_crowd(scene);
+                crowd_snapshotted=true;
+            }
+            // Check immediate geometry before forwarding the steering intent to Jolt.
             const Vector3 eye{position.x,position.y+.70f,position.z};
             const float distance=std::min(1.2f,std::max(.5f,speed*.35f));
             auto const blocked=[&](float x,float z) {
@@ -177,23 +140,29 @@
                     {eye.x+x*distance,eye.y,eye.z+z*distance},.22f,*index);
                 return hit && hit->response==2u && hit->fraction<.90f;
             };
-            auto const crowd=navigation::steer_crowd(
-                pawn,position,intent.direction,speed,.42f,crowd_obstacles);
+            auto const crowd=npc_crowd_neighborhood.steer(
+                pawn,position,intent.direction,speed,.42f);
             auto x=crowd.direction.x,z=crowd.direction.z;
-            float motor_speed=speed*crowd.velocity_scale;
-            if(blocked(x,z)) {
-                // Local steering around convex obstacles. A polygon NavMesh
-                // remains a separate provider and is NOT inferred here.
-                const bool leftOpen=!blocked(-z,x);
-                const bool rightOpen=!blocked(z,-x);
-                if(leftOpen){const float temp=x;x=-z;z=temp;}
-                else if(rightOpen){const float temp=x;x=z;z=-temp;}
-                else x=z=0.f; // collision stop, never tunnel or teleport
+            const float motor_speed=speed*crowd.velocity_scale;
+            npc.travel_intent={x*crowd.velocity_scale,0.f,z*crowd.velocity_scale};
+            if(motor_speed>0.f && blocked(x,z)) {
+                if(crowd.close_neighbors==0 && !blocked(-z,x)) {
+                    const float previous_x=x;
+                    x=-z;
+                    z=previous_x;
+                } else if(crowd.close_neighbors==0 && !blocked(z,-x)) {
+                    const float previous_x=x;
+                    x=z;
+                    z=-previous_x;
+                } else {
+                    x=z=0.f;
+                }
             }
             preview->set_ai_move_intent(pawn,x,z,motor_speed);
             npc.motor_active=true;
             ++it;
         }
+        advance_ai_navigation(scene);
         // Emit only after iterators are released: callbacks may create NPCs.
         if(script_runtime && !script_suspended) {
             for(auto const& [owner,e]:possession_events) {
@@ -206,35 +175,120 @@
                     ",\"revision\":"+std::to_string(e.revision)+"}";
                 try {script_runtime->emit_event(name,payload);}
                 catch(std::exception const& error) {
-                    std::fprintf(stderr,"[WARN] [engine.ai] %s: %s\n",
+                    northstarcpp::diagnostics::console::logf("[WARN] [engine.ai] %s: %s\n",
                         name,error.what());
                 }
             }
         }
     }
+    void advance_ai_navigation(Scene const& scene) {
+        auto fail=[](NpcRuntime& npc) {
+            npc.navmesh.reset();
+            npc.route_failed=true;
+            npc.replanning_delay=1.5f;
+        };
+        npc_navigation_work.run(
+            [&](navigation::NavigationWorkBudget::Job const& job,std::size_t cells) {
+                auto& npc=script_ai_controllers.at(job.pawn);
+                auto const index=job.object_index;
+                try {
+                    if(!npc.navmesh) {
+                        navigation::NavSettings settings;
+                        settings.cell_size=.95f;
+                        settings.padding=4.f;
+                        settings.max_side=44;
+                        npc.navmesh.emplace(settings);
+                        if(!npc.navmesh->begin_build(scene.objects[index].position,
+                                                     npc.controller.goal())) {
+                            fail(npc);
+                            return false;
+                        }
+                    }
+                    return npc.navmesh->advance_build(
+                        [&](float px,float pz,float probe)->std::optional<navigation::NavSurface> {
+                            constexpr float up=1.3f,down=2.f;
+                            auto hit=preview->raycast_channel(
+                                {px,probe+up,pz},{px,probe-down,pz},2u,false,index);
+                            if(!hit || hit->response!=2u || hit->normal.y<.70f ||
+                               !std::isfinite(hit->fraction))
+                                return std::nullopt;
+                            if(hit->object_index<scene.objects.size() &&
+                               scene.objects[hit->object_index].mass>0.f)
+                                return std::nullopt;
+                            return navigation::NavSurface{
+                                probe+up-(up+down)*hit->fraction,hit->normal};
+                        },cells);
+                } catch(std::exception const& error) {
+                    northstarcpp::diagnostics::console::logf("[WARN] [engine.ai] NavMesh raster failed: %s\n",error.what());
+                    fail(npc);
+                    return false;
+                }
+            },
+            [&](navigation::NavigationWorkBudget::Job const& job) {
+                auto& npc=script_ai_controllers.at(job.pawn);
+                auto const index=job.object_index;
+                try {
+                    auto route=npc.navmesh->route(scene.objects[index].position,
+                        npc.controller.goal(),[&](Vector3 from,Vector3 to) {
+                            auto hit=preview->sweep_sphere(from,to,.27f,index);
+                            return hit && hit->response==2u && hit->fraction<.92f;
+                        });
+                    if(!route.can_advance()) {
+                        fail(npc);
+                        return;
+                    }
+                    npc.path=std::move(route.waypoints);
+                    npc.path_cursor=0;
+                    npc.route_partial=route.status==navigation::NavRoute::Status::Partial;
+                    npc.navmesh.reset();
+                } catch(std::exception const& error) {
+                    northstarcpp::diagnostics::console::logf("[WARN] [engine.ai] NavMesh route failed: %s\n",error.what());
+                    fail(npc);
+                }
+            });
+    }
     // Temporary render-only yaw. Jolt retains the upright capsule's
     // original physical orientation and authoritative collision response.
     void apply_ai_visual_facing(Scene& visual) const {
         for(auto const& [pawn,npc]:script_ai_controllers) {
-            if(!npc.have_visual_yaw || !std::isfinite(npc.visual_yaw))
-                continue;
-            std::string payload(sizeof(float),'\0');
-            std::memcpy(payload.data(),&npc.visual_yaw,sizeof(float));
-            visual.components.push_back(
-                {pawn,"engine.model.visual_yaw",1,std::move(payload)});
+            if(script_vehicle_occupant_seats.count(pawn))continue;
+            if(npc.have_visual_yaw && std::isfinite(npc.visual_yaw)) {
+                std::string payload(sizeof(float),'\0');
+                std::memcpy(payload.data(),&npc.visual_yaw,sizeof(float));
+                visual.components.push_back(
+                    {pawn,"engine.model.visual_yaw",1,std::move(payload)});
+            }
+            if(npc.mesh_id && !npc.locomotion_clip.empty()) {
+                auto override_clip=script_model_animations.find(npc.mesh_id);
+                visual.components.push_back({npc.mesh_id,"engine.model.animation",1,
+                    override_clip==script_model_animations.end()
+                        ? npc.locomotion_clip : override_clip->second});
+            }
         }
     }
     void update_ai_animations(float seconds) {
-        if(!preview || seconds<=0.f)return;
+        if(!preview || !std::isfinite(seconds) || seconds<=0.f)return;
         auto const& scene=preview->scene();
         for(auto& [pawn,npc]:script_ai_controllers) {
             auto index=gameplay::entity_index(scene,pawn);
             if(!index)continue;
+            if(script_vehicle_occupant_seats.count(pawn)) {
+                npc.have_previous=false;
+                npc.motion.reset();
+                continue;
+            }
             auto const& at=scene.objects[*index].position;
-            float speed=0.f;
+            // Capture displacement after Jolt advances. The next steering tick
+            // reads this velocity snapshot before the following physics step.
+            npc.measured_velocity={0.f,0.f,0.f};
             if(npc.have_previous)
-                speed=std::hypot(at.x-npc.previous_position.x,
-                                 at.z-npc.previous_position.z)/seconds;
+                npc.measured_velocity={(at.x-npc.previous_position.x)/seconds,0.f,
+                                       (at.z-npc.previous_position.z)/seconds};
+            float speed=std::hypot(npc.measured_velocity.x,npc.measured_velocity.z);
+            if(!std::isfinite(speed)) {
+                npc.measured_velocity={0.f,0.f,0.f};
+                speed=0.f;
+            }
             if(npc.motor_active && npc.have_previous && speed<.09f)
                 npc.stall_seconds+=std::min(seconds,.10f);
             else if(speed>.18f || !npc.motor_active)
@@ -248,9 +302,8 @@
                 npc.stall_seconds=0.f;
             }
             if(npc.have_previous && speed>.12f && speed<20.f) {
-                const float dx=at.x-npc.previous_position.x;
-                const float dz=at.z-npc.previous_position.z;
-                const float desired=std::atan2(dx,dz);
+                const float desired=std::atan2(npc.measured_velocity.x,
+                                               npc.measured_velocity.z);
                 if(!npc.have_visual_yaw) {
                     npc.visual_yaw=desired;
                     npc.have_visual_yaw=true;
@@ -260,21 +313,31 @@
                         desired-npc.visual_yaw,two_pi);
                     const float weight=1.f-std::exp(
                         -std::min(seconds,.12f)*9.f);
-                    npc.visual_yaw=std::remainder(
-                        npc.visual_yaw+delta*weight,two_pi);
+                    constexpr float max_lag=two_pi/8.f;
+                    npc.visual_yaw=std::remainder(desired-
+                        std::clamp(delta*(1.f-weight),-max_lag,max_lag),two_pi);
                 }
             }
             npc.previous_position=at;
             npc.have_previous=true;
-            if(!npc.animation)continue;
             bool grounded=at.y>=-.1f && at.y<.14f;
             auto ground=preview->sweep_sphere(
                 {at.x,at.y+.25f,at.z},{at.x,at.y-.35f,at.z},.12f,*index);
             grounded|=ground && ground->normal.y>.55f;
-            npc.animation->advance(std::min(seconds,.25f),speed,grounded,false);
+            auto transitions=npc.motion.step(pawn,at.x,at.y,at.z,grounded,seconds);
+            if(npc.motor_active && script_runtime && !script_suspended) {
+                if(auto obstacle=npc.motion.obstacle(npc.travel_intent.x,npc.travel_intent.z,
+                    [&](float x,float z){return character_obstacle(at,*index,x,z);}))
+                    transitions.push_back(*obstacle);
+            }
+            npc_character_actions_.insert(npc_character_actions_.end(),
+                transitions.begin(),transitions.end());
+            if(!npc.animation)continue;
+            npc.animation->advance(std::min(seconds,.25f),speed,grounded,
+                std::string_view(npc.motion.motion().state)=="jumping");
             if(npc.mesh_id) {
                 auto const& clip=npc.animation->sample().clip;
-                if(!clip.empty())script_model_animations.insert_or_assign(npc.mesh_id,clip);
+                npc.locomotion_clip=clip;
             }
         }
     }

@@ -1,0 +1,109 @@
+{
+  "schema": "northstar.character.assembly.v1",
+  "id": "female_urban_01",
+  "quality": "native-source-high-definition",
+  "runtimeModel": "characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
+  "skeleton": "characters/humanoid/skeletons/female_base.ymt",
+  "nativeJointCount": 71,
+  "parts": [
+    {
+      "slot": "neck_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@neck",
+      "vertices": 166,
+      "triangles": 230
+    },
+    {
+      "slot": "hands_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@hands",
+      "vertices": 2802,
+      "triangles": 4934
+    },
+    {
+      "slot": "face_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@face",
+      "vertices": 7160,
+      "triangles": 13138
+    },
+    {
+      "slot": "face_details_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@face_details",
+      "vertices": 35,
+      "triangles": 48
+    },
+    {
+      "slot": "sweater_body_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@sweater_body",
+      "vertices": 6020,
+      "triangles": 10416
+    },
+    {
+      "slot": "sweater_sleeves_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@sweater_sleeves",
+      "vertices": 1472,
+      "triangles": 2618
+    },
+    {
+      "slot": "sweater_trim_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@sweater_trim",
+      "vertices": 186,
+      "triangles": 184
+    },
+    {
+      "slot": "vest_body_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@vest_body",
+      "vertices": 2980,
+      "triangles": 4830
+    },
+    {
+      "slot": "vest_trim_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@vest_trim",
+      "vertices": 183,
+      "triangles": 226
+    },
+    {
+      "slot": "jeans_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@jeans",
+      "vertices": 4612,
+      "triangles": 6364
+    },
+    {
+      "slot": "sneakers_body_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@sneakers_body",
+      "vertices": 3850,
+      "triangles": 5784
+    },
+    {
+      "slot": "sneakers_details_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@sneakers_details",
+      "vertices": 886,
+      "triangles": 636
+    },
+    {
+      "slot": "hair_skinned",
+      "material": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat@hair",
+      "vertices": 15479,
+      "triangles": 14548
+    }
+  ],
+  "materialLibrary": "characters/humanoid/variants/female_urban_01/materials/hd_appearance.ymat",
+  "textureDictionary": "characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd",
+  "animationCatalog": "characters/humanoid/variants/female_urban_01/animations/animations.xml",
+  "availableStates": [
+    "idle",
+    "walk",
+    "walk_backward",
+    "run",
+    "sprint",
+    "jump",
+    "fall",
+    "land_soft",
+    "land_medium",
+    "land_hard"
+  ],
+  "hairAttachedTo": "Head",
+  "source_extra_joint_policy": "nearest native ancestor",
+  "facialMorphAnimationSupported": false,
+  "strandDynamicsSupported": false,
+  "fullAnimationGraphVerified": false,
+  "gpuVisualVerified": false
+}

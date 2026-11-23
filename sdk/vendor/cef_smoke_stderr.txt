@@ -1,0 +1,29 @@
+CEF launch_browser: onUI=1 width=320 height=180
+CEF GetRenderHandler OK
+CEF launch_browser: returned 1
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF after_created
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF load end
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF paint callback 1: type=0 size=320 x 180
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF GetRenderHandler OK
+CEF on_message invoked
+CEF IPC header ctx=000002db076363b0 source=1 main=1 msg=000032bc00bdbae0
+CEF IPC name=northstar.ui.event
+CEF IPC args kind=3 target=2 action=focus text= nodes=2
+CEF GetRenderHandler OK
+CEF paint callback 2: type=0 size=320 x 180
+CEF DOM click not delivered

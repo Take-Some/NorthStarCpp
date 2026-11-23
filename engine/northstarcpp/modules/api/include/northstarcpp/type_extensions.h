@@ -7,22 +7,17 @@
 #ifndef NORTHSTARCPP_TYPE_EXTENSIONS_H_INCLUDED
 #define NORTHSTARCPP_TYPE_EXTENSIONS_H_INCLUDED
 
-typedef	signed		char		s8;
-typedef	unsigned	char		u8;
+#include <northstarcpp/core/types.hpp>
 
-typedef	signed		short		s16;
-typedef	unsigned	short		u16;
-
-typedef	signed		int			s32;
-typedef	unsigned	int			u32;
-
-#if defined(_MSC_VER)
-	typedef	signed		__int64	s64;
-	typedef	unsigned	__int64	u64;
-#else // #if defined(_MSC_VER)
-	typedef	signed long long	s64;
-	typedef	unsigned long long	u64;
-#endif // #if defined(_MSC_VER)
+// Legacy aliases are projections of the single canonical scalar vocabulary.
+using s8 = northstarcpp::core::i8;
+using u8 = northstarcpp::core::u8;
+using s16 = northstarcpp::core::i16;
+using u16 = northstarcpp::core::u16;
+using s32 = northstarcpp::core::i32;
+using u32 = northstarcpp::core::u32;
+using s64 = northstarcpp::core::i64;
+using u64 = northstarcpp::core::u64;
 
 #if NORTHSTARCPP_PLATFORM_PS3
 	// since stlport defines macro std, it doesn't compile if we don't include
@@ -49,8 +44,8 @@ typedef	unsigned	int			u32;
 	} // namespace std
 #endif // #if NORTHSTARCPP_PLATFORM_PS3
 
-typedef float					f32;
-typedef double					f64;
+using f32 = northstarcpp::core::f32;
+using f64 = northstarcpp::core::f64;
 
 typedef char*					pstr;
 typedef char const*				pcstr;

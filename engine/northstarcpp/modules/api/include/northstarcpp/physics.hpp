@@ -11,8 +11,20 @@
 #include <cstdint>
 
 #include <northstarcpp/scene.hpp>
+#include <northstarcpp/core/world_origin.hpp>
+#include <northstarcpp/core/world_rebase.hpp>
+#include <northstarcpp/core/simulation_step_receipt.hpp>
+#include <northstarcpp/physics_rebase_plugin.h>
 #include <northstarcpp/gameplay_possession_state.hpp>
 #include <northstarcpp/physics_vehicle_plugin.h>
+#include <northstarcpp/physics_clock_plugin.h>
+#include <northstarcpp/physics_support_motion_plugin.h>
+#include <northstarcpp/physics_vehicle_occupants_plugin.h>
+#include <northstarcpp/physics_contact_impacts_plugin.h>
+#include <northstarcpp/physics_ragdoll_plugin.h>
+#include <northstarcpp/physics_ragdoll_motor_plugin.h>
+#include <northstarcpp/physics_vehicle_frame_plugin.h>
+#include <northstarcpp/sky_wind_body_response.hpp>
 
 namespace northstarcpp {
 
@@ -70,9 +82,30 @@ public:
     // planted foot anchor to a moving support object.
     std::optional<northstarcpp::math::float4x4> body_transform(
         std::size_t object_index) const;
+    std::optional<math::WorldPosition> world_body_position(
+        std::size_t object_index,math::WorldOriginSnapshot frame) const {
+        auto body=body_transform(object_index);
+        if(!body)return std::nullopt;
+        const Vector3 position{body->elements[3][0],body->elements[3][1],body->elements[3][2]};
+        return math::world_from_local(position,frame.position);
+    }
 
     // Elapsed seconds and requested horizontal movement on X and Z in [-1, 1].
     void step(float seconds, float input_x = 0.f, float input_z = 0.f);
+    // Actual fixed substeps completed by the selected provider, not estimates.
+    std::uint64_t completed_fixed_ticks() const noexcept;
+    // Runs the existing provider update and returns its ACTUAL 120 Hz steps.
+    // A zero-step receipt is legitimate when accumulated time is insufficient.
+    core::SimulationStepReceipt step_tracked(float seconds,
+        float input_x=0.f,float input_z=0.f);
+    double fixed_step_seconds() const noexcept;
+    // Optional provider-owned moving base motion. Stationary ground, a
+    // missing extension or airborne Pawn returns zero, not a fabricated value.
+    Vector3 player_support_velocity() const noexcept;
+    // Rebase participant captures authoritative native Jolt body positions.
+    // Construct at a paused fixed-step barrier; never mutate origin from a worker.
+    bool supports_world_rebase() const noexcept;
+    math::RebaseParticipant make_world_rebase_participant();
     // Gameplay controls remain provider-neutral; both Bullet and Jolt support these.
     void jump();
     // Canonical PlayerController -> provider handoff; stable Scene V3 IDs.
@@ -104,10 +137,12 @@ public:
     void move_static(std::size_t index, Vector3 position);
     // Authored, non-colliding visual rotation does not change Pawn or rigidbody.
     void rotate_authored_visual(std::size_t index, Vector3 euler_degrees);
-    // Visual-only authored rotation for a live, noncolliding runtime entity.
+    // Provider-backed rigidbody rotation or visual-only runtime rotation.
     void rotate_runtime(std::size_t index, Vector3 euler_degrees);
     // Provider-neutral dynamic-body interaction (Bullet / Jolt).
     void apply_impulse(std::size_t index, Vector3 impulse);
+    void set_world_wind(SkyWindFrame wind);
+    void set_wind_body_response(std::size_t index,SkyWindBodyResponse response);
     // Transient script-owned entities use an append-only physics index.
     // The provider must support the optional runtime extension; existing
     // authored bodies retain their indices throughout Play mode.
@@ -126,6 +161,34 @@ public:
     bool supports_scene_residency() const;
     bool supports_collision_response_matrix() const;
     std::vector<PhysicsContactEvent> poll_collision_events(std::size_t max_events=1024);
+    // Estimated pre-solve Jolt collision response; not actual solved impulse.
+    std::vector<NorthStarPhysicsImpactEvent> poll_estimated_impacts(
+        std::size_t max_events=256);
+    // Optional Jolt constrained bodies; actor IDs are stable scene IDs.
+    bool supports_ragdoll() const noexcept;
+    bool supports_ragdoll_motor() const noexcept;
+    bool request_ragdoll(std::uint64_t actor);
+    bool ragdoll_requested(std::uint64_t actor) const noexcept;
+    bool request_ragdoll_getup(std::uint64_t actor);
+    bool ragdoll_getup_requested(std::uint64_t actor) const noexcept;
+    void clear_ragdoll_request(std::uint64_t actor) const noexcept;
+    // Frame-boundary provider handoff; never call concurrently with physics.step.
+    bool suspend_ragdoll_motor(std::uint64_t actor,std::size_t index) const;
+    bool restore_ragdoll_motor(std::uint64_t actor,std::size_t index,
+        Vector3 feet_world) const;
+    bool ragdoll_motor_suspended(std::uint64_t actor) const noexcept;
+    bool set_ragdoll_recovery(std::uint64_t actor,bool enabled) const;
+    bool submit_ragdoll_recovery_pose(std::uint64_t actor,
+        std::vector<NorthStarRagdollPartPose> const& parts) const;
+    std::optional<Vector3> plan_ragdoll_getup(
+        std::uint64_t actor,std::size_t pawn_index,
+        Vector3 pelvis_world) const;
+    bool create_ragdoll(std::uint64_t actor,
+        std::vector<NorthStarRagdollPart> const& parts) const;
+    bool destroy_ragdoll(std::uint64_t actor) const;
+    std::optional<std::vector<NorthStarRagdollPartPose>> ragdoll_pose(
+        std::uint64_t actor,std::size_t parts) const;
+    bool ragdoll_impulse(std::uint64_t actor,Vector3 impulse);
     // Generic optional rigid-body surface material: shell and ball gameplay
     // are configured by asset/profile, not inferred from mass or size.
     bool set_body_material(std::size_t index,float friction,float restitution);
@@ -147,6 +210,7 @@ public:
     void commit_streamed_terrain();
     std::uint32_t terrain_resident_count() const noexcept;
 
+    bool supports_channel_queries() const noexcept;
     // Queries use a 0..15 project collision channel and respect Block/Overlap/Ignore.
     std::optional<PhysicsCastHit> sweep_sphere_channel(
         Vector3 start,Vector3 end,float radius,std::uint32_t query_channel,
@@ -179,8 +243,19 @@ public:
     void native_vehicle_controls(std::size_t index,float throttle,
                                  float steering,float brake,float handbrake=0.f);
     NorthStarPhysicsVehiclePose native_vehicle_pose(std::size_t index) const;
+    bool supports_native_vehicle_interpolation() const noexcept;
+    NorthStarPhysicsVehiclePose native_vehicle_render_pose(std::size_t index) const;
     NorthStarVehicleWheelState native_vehicle_wheel(std::size_t index,std::uint32_t wheel) const;
     std::uint32_t native_vehicle_wheel_count(std::size_t index) const;
+
+    // Optional physics-owned passenger attachments. Physics controls the
+    // passenger collider throughout the fixed tick; no render-thread chase.
+    bool supports_vehicle_occupants() const noexcept;
+    bool vehicle_occupant_attached(std::size_t pawn_index) const;
+    void attach_vehicle_occupant(std::size_t vehicle_index,
+        std::size_t pawn_index,Vector3 local_seat,float seat_yaw);
+    // Requires validated world-space egress. Returns inherited point velocity.
+    Vector3 exit_vehicle_occupant(std::size_t pawn_index,Vector3 world_exit);
 
 private:
     struct State;

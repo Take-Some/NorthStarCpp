@@ -39,20 +39,20 @@ Events.on("start",()=>{
     .input("field",{width:200,height:38,text:""},"frame")
     .onPointer("button",event=>{
         if(event.value===true) {
-            const voice=engine.audio.playNac("audio/ui.nac","menu_hover",0,0.25);
-            engine.save.write("ui_sound_hover",JSON.stringify({voice}));
+            const voice=engine.audio.playback.playNac("audio/ui.nac","menu_hover",0,0.25);
+            engine.storage.saves.write("ui_sound_hover",JSON.stringify({voice}));
         }
     })
     .onPress("button",event=>{
         if(event.value===true) {
-            const voice=engine.audio.playNac("audio/ui.nac","menu_press",0,0.30);
-            engine.save.write("ui_sound_press",JSON.stringify({voice}));
+            const voice=engine.audio.playback.playNac("audio/ui.nac","menu_press",0,0.30);
+            engine.storage.saves.write("ui_sound_press",JSON.stringify({voice}));
         }
     })
     .onClick("button",event=>{
-        const voice=engine.audio.playNac("audio/ui.nac","menu_confirm",0,0.45);
-        engine.save.write("ui_sound_confirm",JSON.stringify({voice}));
-        engine.save.write("ui_click",JSON.stringify({
+        const voice=engine.audio.playback.playNac("audio/ui.nac","menu_confirm",0,0.45);
+        engine.storage.saves.write("ui_sound_confirm",JSON.stringify({voice}));
+        engine.storage.saves.write("ui_click",JSON.stringify({
             id:event.id,type:event.name,value:event.value
         }));
         // Same 185ms model as KaylaNightCity, tested with the actual
@@ -60,17 +60,17 @@ Events.on("start",()=>{
         clickActivationRemaining=0.185;
     })
     .onChange("field",event=>{
-        engine.save.write("ui_change",JSON.stringify({
+        engine.storage.saves.write("ui_change",JSON.stringify({
             id:event.id,type:event.name,value:event.value
         }));
         Session.quit();
     }).mount();
     // Release FPS mouse capture so interactive UI owns pointer/text events.
     Session.pause(true);
-    engine.save.write("scripting_start",JSON.stringify({
+    engine.storage.saves.write("scripting_start",JSON.stringify({
         mounted:root.mounted,size:root.size
     }));
-    engine.save.write("engine_version",JSON.stringify({
+    engine.storage.saves.write("engine_version",JSON.stringify({
         value:engine.render.provider.engineVersion()
     }));
 });
@@ -80,7 +80,7 @@ Events.on("ui.update",dt=>{
         clickActivationRemaining-=Math.min(dt,0.10);
         if(clickActivationRemaining<=0) {
             clickActivationRemaining=null;
-            engine.save.write("ui_delayed_activation",JSON.stringify({
+            engine.storage.saves.write("ui_delayed_activation",JSON.stringify({
                 finished:true,action:"open_settings"
             }));
         }
@@ -88,7 +88,7 @@ Events.on("ui.update",dt=>{
     // This must run even though the title fixture pauses gameplay.
     // Standard engine "update" is intentionally suppressed while paused.
     if (++uiTicks===3) {
-        engine.save.write("ui_tick_while_paused",JSON.stringify({
+        engine.storage.saves.write("ui_tick_while_paused",JSON.stringify({
             frames:uiTicks,seconds:dt,valueType:typeof dt
         }));
     }
@@ -128,10 +128,10 @@ def verify(player:Path):
         # Hermetic UI fixture: no FPS prefab, weapon, skinned animation, or
         # material import can block pointer/render acceptance.
         project.mkdir()
-        shutil.copy2(ROOT/"Projects/KaylaNightCity/menu.nscn",project/"menu.nscn")
+        shutil.copy2(ROOT.parent/"Projects/KaylaNightCity/menu.nscn",project/"menu.nscn")
         (project/"assets"/"scripts").mkdir(parents=True)
         (project/"assets/scripts/main.js").write_text(SCRIPT,encoding="utf-8")
-        src=ROOT/"Projects/KaylaNightCity/assets"
+        src=ROOT.parent/"Projects/KaylaNightCity/assets"
         (project/"assets/textures").mkdir(parents=True)
         shutil.copy2(src/"textures/menu.ytd",project/"assets/textures/menu.ytd")
         shutil.copytree(src/"shaders",project/"assets/shaders")
@@ -165,7 +165,12 @@ def verify(player:Path):
                     time.sleep(.15)
                 if not window:
                     raise RuntimeError("UI viewport did not appear")
-                time.sleep(.6) # ensure raster context created on the first draw
+                # Chromium OSR creates its browser asynchronously after
+                # the Player's WARP renderer and the scripted document are
+                # initialized. Give CEF a bounded paint startup interval;
+                # native engine.ui needs only the original short delay.
+                time.sleep(2.5 if env.get("NORTHSTARCPP_UI_PROVIDER")=="cef"
+                           else .6)
                 # Optional pixel-level press acceptance (not a hard
                 # requirement if PrintWindow cannot capture this GPU path).
                 visual=None
@@ -221,7 +226,7 @@ def verify(player:Path):
                 click(window,40,85)
                 user32.SendMessageW(window,0x102,ord("Z"),0)
                 proc.wait(timeout=13)
-                # Actual engine.audio.playNac() must resolve the five-track
+                # Actual engine.audio.playback.playNac() must resolve the five-track
                 # project archive and play hover/press/confirm without throwing.
                 hover_sound=read_marker(appdata,"ui_sound_hover")
                 press_sound=read_marker(appdata,"ui_sound_press")

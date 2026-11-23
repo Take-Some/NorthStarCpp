@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/transient_resource_planner.hpp"
+#include "../engine/northstarcpp/modules/render/shared/resources/transient_resource_planner.hpp"
 #include <stdexcept>
 #define REQUIRE(condition) do { if(!(condition)) \
     throw std::runtime_error("Runtime acceptance failed: " #condition); } while(false)

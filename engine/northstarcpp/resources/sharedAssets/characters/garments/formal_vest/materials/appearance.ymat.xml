@@ -1,0 +1,80 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="neck" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/garments/formal_vest/textures/appearance.ytd@albedo" />
+      <Texture slot="normal" ref="characters/garments/formal_vest/textures/appearance.ytd@normal" />
+      <Texture slot="roughness" ref="characters/garments/formal_vest/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".65" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hands" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".65" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="skin_body" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".65" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt_formal_vest_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/garments/formal_vest/textures/appearance.ytd@albedo" />
+      <Texture slot="normal" ref="characters/garments/formal_vest/textures/appearance.ytd@normal" />
+      <Texture slot="roughness" ref="characters/garments/formal_vest/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".65" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt_formal_vest_1" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/garments/formal_vest/textures/appearance.ytd@albedo" />
+      <Texture slot="normal" ref="characters/garments/formal_vest/textures/appearance.ytd@normal" />
+      <Texture slot="roughness" ref="characters/garments/formal_vest/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".65" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt_formal_vest_2" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.17" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/garments/formal_vest/textures/appearance.ytd@shirt_formal_vest_2_albedo" />
+      <Texture slot="normal" ref="characters/garments/formal_vest/textures/appearance.ytd@shirt_formal_vest_2_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".65" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

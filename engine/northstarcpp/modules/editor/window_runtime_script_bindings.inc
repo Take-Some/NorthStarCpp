@@ -11,7 +11,7 @@
                         throw std::invalid_argument("engine.logger expects one message <= 8192 bytes");
                     if (script_logger) script_logger->write(level,"project.script",args[0]);
                     else if (script_logging_allowed)
-                        std::fprintf(stderr,"[project.script] %s\n",args[0].c_str());
+                        northstarcpp::diagnostics::console::logf("[project.script] %s\n",args[0].c_str());
                     return std::string("null");
                 });
         }
@@ -133,7 +133,7 @@
                     graphics->set_sky_asset_reference(drawable);
                 } catch(std::exception const& error) {
                     // Bad optional art never stops the simulation or editor.
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [engine.sky] Drawable rejected: %s\n",
                         error.what());
                     graphics->set_sky_asset_reference({});
@@ -147,7 +147,7 @@
             sky_environment_.configure(next);
             sky_visual_dirty_=true;
             sky_visual_elapsed_=0;
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[INFO] [engine.sky] configured enabled=%u time=%.2f "
                 "day_length_s=%.1f clouds=%.2f sun=%u moon=%u stars=%u\\n",
                 next.enabled?1u:0u,next.time_of_day,next.day_length_seconds,
@@ -337,7 +337,7 @@
                 auto const index=preview->spawn_runtime(object);
                 if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE") &&
                    object.node.layer=="Weapon debris")
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WEAPON FX TRACE] casing spawned index=%zu mass=%.4f"
                         " origin=(%.4f %.4f %.4f) asset=%s visual_scale=%.1f\n",
                         index,object.mass,object.position.x,
@@ -431,7 +431,8 @@
             // independent of Pawn/Player and any equipped weapon.
             std::unordered_map<std::uint64_t,std::string> default_clips;
             for(auto const& component:prefab.components) {
-                if(component.type!="northstar.animation.default" ||
+                if((component.type!="northstar.animation.default" &&
+                   component.type!="engine.model.animation") ||
                    component.version!=1 || component.payload.empty() ||
                    component.payload.size()>512)
                     throw std::invalid_argument(
@@ -444,7 +445,8 @@
                    ref.find('\\')!=std::string::npos ||
                    ref.find(':')!=std::string::npos ||
                    ref.find('\0')!=std::string::npos ||
-                   !default_clips.emplace(component.entity_id,ref).second)
+                   (!default_clips.emplace(component.entity_id,ref).second &&
+                   default_clips.at(component.entity_id)!=ref))
                     throw std::invalid_argument("Invalid prefab animation reference");
                 auto const owner=std::find_if(prefab.objects.begin(),
                     prefab.objects.end(),[&](auto const& object){
@@ -547,7 +549,7 @@
                     script_weapon_fx=std::make_unique<FpsWeaponEffects>();
                 const bool emitted=script_weapon_fx->emit_at(muzzle,direction);
                 if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE"))
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WEAPON FX TRACE] flash emitted=%d muzzle=(%.4f %.4f %.4f)"
                         " barrel=(%.3f %.3f %.3f)\n",
                         int(emitted),muzzle.x,muzzle.y,muzzle.z,
@@ -788,7 +790,7 @@
             if (a<0 || a>1 || t<0 || t>10) throw std::invalid_argument("Camera shake limits");
             fps_camera->shake(static_cast<float>(a),static_cast<float>(t));
             if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE"))
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WEAPON FX TRACE] camera recoil amplitude=%.4f duration=%.3f\n",a,t);
             return std::string("null");
         });
@@ -802,7 +804,7 @@
                 static_cast<float>(script_number(args[1])),
                 static_cast<float>(script_number(args[2])));
             if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE"))
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WEAPON FX TRACE] angular recoil pitch=%s yaw=%s\n",
                     args[0].c_str(),args[1].c_str());
             return std::string("null");
@@ -1513,6 +1515,11 @@
                     "audio.playNac(virtualNacPath,clipPrefix,variation,gain)");
             auto const& asset_path=args[0];
             auto const& prefix=args[1];
+            // Weather recordings require a real world-space collision/strike
+            // source. Block old locationless 2D ambience at the native ABI.
+            if(asset_path.rfind("audio/weather/",0)==0 && args.size()!=7)
+                throw std::invalid_argument(
+                    "Weather NAC requires source-bound 3D event position");
             if(asset_path.size()>256 || asset_path.rfind("audio/",0)!=0 ||
                fs::u8path(asset_path).extension()!=".nac" ||
                asset_path.find('\\')!=std::string::npos ||

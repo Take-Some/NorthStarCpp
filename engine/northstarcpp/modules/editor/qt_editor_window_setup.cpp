@@ -1,13 +1,13 @@
 #include "qt_editor_window.hpp"
-#include "qt_terrain_studio.hpp"
-#include <QActionGroup>
 #include "qt_editor_keyboard_shortcuts.hpp"
 #include "qt_editor_command_palette.hpp"
 #include "qt_editor_theme.hpp"
+#include "qt_viewport_toolbar.hpp"
+#include "qt_viewport_icons.hpp"
 #include "editor_visual_prefab.hpp"
 #include "qt_place_actors_panel.hpp"
 #include <northstarcpp/scene_camera_actor.hpp>
-#include "../render/shared/render_light_components.hpp"
+#include "../render/shared/lighting/render_light_components.hpp"
 #include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/player_character_components.hpp>
 #include <northstarcpp/player_blueprint.hpp>
@@ -35,12 +35,13 @@
 // Text asset editing is owned by qt_editor_window_content_docks.cpp.
 #include "qt_content_drawer.hpp"
 #include "qt_camera_studio.hpp"
+#include "qt_terrain_studio.hpp"
 #include "qt_asset_preview_dialog.hpp"
 #include "qt_material_asset_dialog.hpp"
 #include "qt_prefab_preview.hpp"
 #include "editor_prefab.hpp"
 #include "qt_material_authoring.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include "qt_material_instances.hpp"
 #include "qt_material_graph_editor.hpp"
 #include "qt_material_gpu_preview.hpp"
@@ -54,6 +55,7 @@
 #include <northstarcpp/skeletal_animation.hpp>
 #include <QClipboard>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -165,9 +167,18 @@ void QtEditorWindow::editSelectedPlayerBlueprint() {
     }
     auto const selected=scene_.objects[std::size_t(selection_)].node.id;
     try {
-        auto changed=player_editor::edit(this,scene_,pawn,file_.parent_path(),selected);
+        auto const project=file_.empty()?asset_paths::executable_dir():file_.parent_path();
+        auto changed=player_editor::edit(this,scene_,pawn,project,selected);
         if(!changed)return;
-        editScene([&](Scene& scene){scene=std::move(*changed);},selection_);
+        if(scene_.version==3) {
+            EditorCommand command;
+            command.kind=EditorCommandKind::apply_player_blueprint_document;
+            command.entity_id=pawn;
+            command.authored_document=std::make_shared<Scene>(std::move(*changed));
+            applyCommandsViaApi({{std::move(command)},scene_api_revision_});
+        }else {
+            editScene([&](Scene& scene){scene=std::move(*changed);},selection_);
+        }
         log(QString("Updated Player Blueprint Pawn #%1").arg(pawn));
     } catch(std::exception const& ex) {
         QMessageBox::warning(this,"Player Blueprint",ex.what());
@@ -195,6 +206,8 @@ void QtEditorWindow::setupUi() {
     }
     setStyleSheet(editor_dark_style_sheet());
     viewport_=new QtEditorViewport(this);
+    // Leave room for a docked Content Browser in a short editor window.
+    viewport_->setMinimumSize(260,128);
     setCentralWidget(viewport_);
     auto* toolbar=addToolBar("Scene & Play");
     toolbar->setObjectName("authoringToolbar");
@@ -346,14 +359,20 @@ void QtEditorWindow::setupUi() {
                     actor.node.collision=false;
                     actor.node.visible=true;
                     auto blob=world::encode_landscape_component(id,request.definition);
-                    auto const nextSelection=int(scene_.objects.size());
-                    editScene([&](Scene& scene) {
-                        scene.objects.push_back(std::move(actor));
-                        scene.components.push_back(std::move(blob));
-                    },nextSelection);
-                    if(scene_.objects.size()!=std::size_t(nextSelection)+1 ||
-                       scene_.objects.back().node.id!=id)return false;
-                    chooseObject(nextSelection);
+                    EditorCommand create,attach;
+                    create.kind=EditorCommandKind::create_actor;
+                    create.entity_id=id;
+                    create.actor_blob=std::move(actor);
+                    attach.kind=EditorCommandKind::create_component;
+                    attach.entity_id=id;
+                    attach.component_blob=std::move(blob);
+                    auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                        "engine.editor.commands",api::ApiContext::editor);
+                    if(!service)throw std::runtime_error("Editor Commands API unavailable");
+                    auto receipt=service->execute({
+                        {std::move(create),std::move(attach)},scene_api_revision_});
+                    if(!receipt.changed)return false;
+                    chooseObject(int(scene_.objects.size()-1));
                     log(QString("Landscape created: %1 (%2 x %3 chunks)")
                         .arg(QString::fromStdString(request.name))
                         .arg(request.definition.components_x)
@@ -378,14 +397,15 @@ void QtEditorWindow::setupUi() {
     auto* newScene=fileMenu->addAction("&New Scene",QKeySequence::New,[this]{
         if(!confirmDiscard())return;
         if(!file_.empty()) {
-            QSettings settings("KaylasSystems","NorthStarQtEditor");
+            auto settings=editorSettings();
             settings.setValue(sceneCameraKey(file_)+"/LastCamera",
                               cameraValues(viewport_->camera()));
         }
         resetLandscapeMode();
         file_.clear();scene_=make_startup_scene();
         editor_tools::promote_to_v3(scene_);
-        history_.clear();selection_=-1;dirty_=false;
+        history_.clear();authoring_history_.clear();authoring_cursor_=0;
+        selection_=-1;dirty_=false;
         browser_->setProjectScene({});
         viewport_->setAssetSources({});
         updateAll();
@@ -460,15 +480,26 @@ void QtEditorWindow::setupUi() {
                 "Select a Player or another actor to configure as a Character.",6000);
             return;
         }
-        auto const id=scene_.objects[std::size_t(target)].node.id;
-        editScene([target](Scene& scene) {
+        auto const& selected=scene_.objects[std::size_t(target)];
+        std::optional<player_editor::CharacterModel> model;
+        if(!player_character::has_pawn(scene_,selected.node.id)) {
+            auto const project=file_.empty()?asset_paths::executable_dir():file_.parent_path();
+            model=player_editor::choose_model(this,project,selected.node.asset);
+            if(!model)return;
+        }
+        editScene([target,model=std::move(model)](Scene& scene) {
             editor_tools::promote_to_v3(scene);
-            auto const& actor=scene.objects[std::size_t(target)];
+            auto& actor=scene.objects[std::size_t(target)];
+            if(model) {
+                actor.node.asset=model->asset;
+                actor.node.visible=true;
+                if(!model->prefab.empty())
+                    visual_prefab::bind(scene,actor.node.id,model->prefab);
+            }
             player_character::add_character_components(
                 scene,actor.node.id,!scene_pawn::local_index(scene).has_value() ||
                     scene_pawn::is_local(scene,actor));
         },target);
-        log(QString("Character components configured for entity %1").arg(id));
     });
     configureCharacter->setObjectName("configureCharacterComponentsAction");
     // Placement is exposed only through the searchable Add Actor palette.
@@ -802,44 +833,33 @@ void QtEditorWindow::setupUi() {
                 [search] {search->clear();});
         return menu;
     };
-    auto* sceneLabel=new QLabel("SCENE",toolbar);
-    sceneLabel->setObjectName("toolbarSectionLabel");
-    toolbar->addWidget(sceneLabel);
     toolbar->addAction(saveAction_);
-    toolbar->addAction(undoAction_);
-    toolbar->addAction(redoAction_);
     toolbar->addSeparator();
     auto* createButton=new QToolButton(toolbar);
     createButton->setObjectName("createActorButton");
-    createButton->setText(" + Add Actor");
+    createButton->setText("Add Actor");
     createButton->setToolTip(
         "Search and place a procedural shape or gameplay actor");
     createButton->setPopupMode(QToolButton::InstantPopup);
     createButton->setMenu(makePlaceActorMenu(createButton));
     toolbar->addWidget(createButton);
-    // The full Place Actors panel is available under Window, not duplicated
-    // on the already compact main toolbar.
+    // Persistent Content Browser shortcut. The Content Drawer (Ctrl+Space)
+    // remains a transient overlay independent of this dock.
     auto* contentButton=new QToolButton(toolbar);
     contentButton->setObjectName("toolbarContentButton");
     contentButton->setText("Content");
-    contentButton->setToolTip("Open the docked Content Browser");
+    contentButton->setToolTip("Open Content Browser (Ctrl+Shift+B)");
+    contentButton->setAccessibleName("Content Browser");
     connect(contentButton,&QToolButton::clicked,this,
-            [this]{showContentBrowser();});
+            [this] {showContentBrowser();});
     toolbar->addWidget(contentButton);
-    auto* searchButton=new QToolButton(toolbar);
-    searchButton->setObjectName("toolbarFindCommand");
-    searchButton->setText("Search Actions");
-    searchButton->setToolTip("Find any editor command (Ctrl+Shift+P)");
-    connect(searchButton,&QToolButton::clicked,this,[this] {
-        if(auto* action=findChild<QAction*>("editorCommandPaletteAction"))
-            action->trigger();
-    });
-    toolbar->addWidget(searchButton);
-
+    auto* commandButton=new QToolButton(toolbar);
+    commandButton->setObjectName("toolbarFindCommand");
+    commandButton->setText("Find");
+    commandButton->setToolTip("Find editor command (Ctrl+Shift+P)");
+    commandButton->setAccessibleName("Find editor command");
+    toolbar->addWidget(commandButton);
     toolbar->addSeparator();
-    auto* runLabel=new QLabel("RUN",toolbar);
-    runLabel->setObjectName("toolbarSectionLabel");
-    toolbar->addWidget(runLabel);
     // Compact PIE control strip: use the real 64x64 engine resources rather
     // than text labels or platform-generated glyphs.
     // Actions remain the single source of truth for play/stop keyboard shortcuts
@@ -984,111 +1004,350 @@ void QtEditorWindow::setupUi() {
             .arg(exitCode));
     });
 
-    // Viewport-only controls live in their own row; the PIE strip stays
-    // visible independently of window width and viewport settings.
-    addToolBarBreak(Qt::TopToolBarArea);
-    auto* viewportToolbar=addToolBar("Viewport");
-    viewportToolbar->setObjectName("viewportToolbar");
-    viewportToolbar->setAllowedAreas(Qt::TopToolBarArea);
-    viewportToolbar->setMovable(false);
-    viewportToolbar->setFloatable(false);
-    auto* viewportLabel=new QLabel("VIEWPORT",viewportToolbar);
-    viewportLabel->setObjectName("toolbarSectionLabel");
-    viewportToolbar->addWidget(viewportLabel);
-    auto* modeMove=viewportToolbar->addAction("Move");
-    modeMove->setToolTip("Translate selected actor (Ctrl+1)");
-    auto* modeRotate=viewportToolbar->addAction("Rotate");
-    modeRotate->setToolTip("Rotate selected actor (Ctrl+2)");
-    auto* modeScale=viewportToolbar->addAction("Scale");
-    modeScale->setToolTip("Scale selected actor (Ctrl+3)");
-    // Plain W/E/R keys belong to viewport fly navigation while RMB is held.
-    // Explicit Ctrl+1/2/3 avoids shortcut interception by QMainWindow.
-    modeMove->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_1));
-    modeRotate->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_2));
-    modeScale->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_3));
-    modeMove->setCheckable(true);
-    modeRotate->setCheckable(true);
-    modeScale->setCheckable(true);
-    modeMove->setChecked(true);
-    auto setMode=[this,modeMove,modeRotate,modeScale](int mode) {
-        for(auto* action:{modeMove,modeRotate,modeScale})action->setChecked(false);
-        auto* current=mode==0?modeMove:mode==1?modeRotate:modeScale;
-        current->setChecked(true);
-        viewport_->setGizmoMode(mode);
-    };
-    connect(modeMove,&QAction::triggered,this,[=]{setMode(0);});
-    connect(modeRotate,&QAction::triggered,this,[=]{setMode(1);});
-    connect(modeScale,&QAction::triggered,this,[=]{setMode(2);});
-    connect(viewport_,&QtEditorViewport::gizmoModeRequested,
-            this,[setMode](int mode){setMode(mode);});
-    auto* snap=new QCheckBox("Snap",viewportToolbar);
-    snap->setObjectName("viewportSnapToggle");
-    snap->setToolTip("Snap actor transforms to the configured grid increments");
-    snap->setChecked(gizmoOptions_.snap);
-    connect(snap,&QCheckBox::toggled,this,[this](bool checked){
-        gizmoOptions_.snap=checked;
-    });
-    viewportToolbar->addWidget(snap);
-    viewportToolbar->addSeparator();
-    viewportToolbar->addAction("Focus",QKeySequence(Qt::Key_F),viewport_,
-                       &QtEditorViewport::frameSelected);
-    viewportToolbar->addAction("Frame All",QKeySequence(Qt::Key_Home),viewport_,
-                       &QtEditorViewport::frameAll);
-    viewportToolbar->addSeparator();
 
-    auto* viewModes=new QComboBox(viewportToolbar);
+    // UE-inspired controls belong to the viewport, not a second main-window
+    // QToolBar. They stay above the scene even when the Editor chrome changes.
+    auto* overlay=new QtViewportToolbar(viewport_);
+    viewport_->setOverlayToolbar(overlay);
+
+    auto* viewButton=overlay->menu("Perspective","viewportProjectionButton",
+        "Camera view: Perspective or orthographic (click to choose)");
+    viewButton->setIcon(viewportIcon(ViewportGlyph::Perspective));
+    constexpr std::array<char const*,7> views{{
+        "Perspective","Top","Bottom","Left","Right","Front","Back"}};
+    auto* cameraViewGroup=new QActionGroup(this);
+    constexpr std::array<ViewportGlyph,7> viewGlyphs{{
+        ViewportGlyph::Perspective,ViewportGlyph::Top,
+        ViewportGlyph::Bottom,ViewportGlyph::Left,ViewportGlyph::Right,
+        ViewportGlyph::Front,ViewportGlyph::Back}};
+    for(int i=0;i<int(views.size());++i) {
+        auto* action=viewButton->menu()->addAction(views[std::size_t(i)]);
+        action->setObjectName(QString("viewportViewTypeAction%1").arg(i));
+        action->setCheckable(true);
+        action->setChecked(i==0);
+        action->setIcon(viewportIcon(viewGlyphs[std::size_t(i)]));
+        cameraViewGroup->addAction(action);
+        connect(action,&QAction::triggered,this,[this,viewButton,i,viewGlyphs] {
+            viewport_->setViewType(i);
+            static const QStringList labels={
+                "Perspective","Top","Bottom","Left","Right","Front","Back"};
+            viewButton->setText(labels[i]);
+            viewButton->setAccessibleName(labels[i]+" camera view");
+            viewButton->setToolTip(labels[i]+" camera view (click to choose)");
+            viewButton->setIcon(viewportIcon(viewGlyphs[std::size_t(i)]));
+            if(i!=0)
+                statusBar()->showMessage(
+                    "Orthographic authoring uses the Qt proxy viewport; "
+                    "Perspective restores the GPU view.",4500);
+        });
+    }
+    // Saved settings and editor scripts share the combo box state.
+    auto* viewModes=new QComboBox(overlay);
     viewModes->setObjectName("viewportDrawMode");
-    viewModes->addItems({"Shaded (Proxy only)","Wireframe (Proxy)",
-                         "Shaded + Wireframe (Proxy)",
-                         "Engine GPU — Native Models & Materials"});
-    viewModes->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    viewModes->setMinimumContentsLength(23);
-    viewModes->setMaximumWidth(280);
-    viewModes->setToolTip(
-        "Engine GPU uses the native YDD/YDR geometry, YMAT/YTD materials "
-        "and assigned actor material components. Proxy views show cubes.");
-    viewportToolbar->addWidget(new QLabel(" View: ",viewportToolbar));
-    viewportToolbar->addWidget(viewModes);
+    viewModes->addItems({"Lit","Unlit","Wireframe","Lit + Wireframe",
+                         "Engine GPU"});
+    viewModes->hide();
+    auto* modeButton=overlay->menu("Lit","viewportRenderModeButton",
+        "Render mode: Lit (click to change)");
+    modeButton->setIcon(viewportIcon(ViewportGlyph::Lit));
+    constexpr std::array<ViewportGlyph,5> modeGlyphs{{
+        ViewportGlyph::Lit,ViewportGlyph::Unlit,ViewportGlyph::Wireframe,
+        ViewportGlyph::LitWire,ViewportGlyph::Gpu}};
+    auto* viewportDrawGroup=new QActionGroup(this);
+    for(int i=0;i<5;++i) {
+        auto* option=modeButton->menu()->addAction(viewModes->itemText(i));
+        option->setCheckable(true);
+        option->setChecked(i==0);
+        option->setIcon(viewportIcon(modeGlyphs[std::size_t(i)]));
+        viewportDrawGroup->addAction(option);
+        connect(option,&QAction::triggered,viewModes,[viewModes,i] {
+            viewModes->setCurrentIndex(i);
+        });
+    }
     connect(viewModes,QOverload<int>::of(&QComboBox::currentIndexChanged),
-            viewport_,[this](int mode) {
-        viewport_->setDrawMode(static_cast<QtEditorViewport::DrawMode>(mode));
+        modeButton,[modeButton,viewModes,modeGlyphs](int i) {
+            if(i<0 || i>=int(modeGlyphs.size()))return;
+            modeButton->setText(viewModes->itemText(i));
+            modeButton->setIcon(viewportIcon(modeGlyphs[std::size_t(i)]));
+            modeButton->setAccessibleName("Render mode: "+viewModes->itemText(i));
+            modeButton->setToolTip("Render mode: "+viewModes->itemText(i)+
+                " (click to change)");
+            modeButton->menu()->actions()[i]->setChecked(true);
+        });
+    connect(viewModes,QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this,[this,viewButton](int index) {
+        if(index==4 && viewport_->viewType()!=0)
+            viewButton->menu()->actions().first()->trigger();
+        constexpr std::array<int,5> draw{{0,4,1,2,3}};
+        if(index>=0 && index<int(draw.size()))
+            viewport_->setDrawMode(
+                static_cast<QtEditorViewport::DrawMode>(draw[std::size_t(index)]));
     });
     connect(viewport_,&QtEditorViewport::gpuUnavailable,this,
             [this,viewModes](QString error) {
-        if(viewModes->currentIndex()==3)
-            viewModes->setCurrentIndex(0);
+        if(viewModes->currentIndex()==4)viewModes->setCurrentIndex(0);
         log("GPU Viewport unavailable; Qt proxy restored: "+error);
     });
-    auto* gridToggle=new QCheckBox("Grid",viewportToolbar);
+
+    auto* showButton=overlay->menu("Show","viewportShowButton",
+        "Show flags: overlays, lighting and debug rendering");
+    showButton->setIcon(viewportIcon(ViewportGlyph::Show));
+    auto* showMenu=showButton->menu();
+    auto addShow=[this,showMenu](char const* title,char const* name,
+                                 bool checked,auto onToggle)->QAction* {
+        auto* action=showMenu->addAction(title);
+        action->setObjectName(name);
+        const QString flag=QString::fromLatin1(title);
+        action->setIcon(viewportIcon(
+            flag=="Grid"?ViewportGlyph::Grid:
+            flag=="Gizmos"?ViewportGlyph::Gizmo:
+            flag=="Colliders"?ViewportGlyph::Collider:
+            ViewportGlyph::Outline));
+        action->setCheckable(true);
+        action->setChecked(checked);
+        connect(action,&QAction::toggled,this,onToggle);
+        return action;
+    };
+    auto* gridAction=addShow("Grid","viewportShowGridAction",true,
+        [this](bool show){viewport_->setShowGrid(show);});
+    auto* gridToggle=new QCheckBox("Grid",showMenu);
     gridToggle->setObjectName("viewportGridToggle");
     gridToggle->setChecked(true);
-    viewportToolbar->addWidget(gridToggle);
-    connect(gridToggle,&QCheckBox::toggled,viewport_,
-            &QtEditorViewport::setShowGrid);
-    auto* collisionWire=new QCheckBox("Colliders",viewportToolbar);
-    collisionWire->setObjectName("viewportCollisionWireframe");
-    collisionWire->setToolTip("Show authored box, sphere and capsule colliders. "
-                              "Amber: selected, teal: enabled, red: disabled.");
-    viewportToolbar->addWidget(collisionWire);
-    connect(collisionWire,&QCheckBox::toggled,viewport_,
-            &QtEditorViewport::setShowCollisions);
+    // Hidden model is NOT required: the same QAction is the authoritative
+    // toggle. Keep the legacy Qt widget for existing smoke tests and
+    // saved-workspace compatibility, but expose it in Show.
+    auto* gridWidget=new QWidgetAction(showMenu);
+    gridWidget->setDefaultWidget(gridToggle);
+    showMenu->addAction(gridWidget);
+    connect(gridToggle,&QCheckBox::toggled,gridAction,&QAction::setChecked);
+    connect(gridAction,&QAction::toggled,gridToggle,&QCheckBox::setChecked);
+    // Grid has one visual entry (the legacy checkbox); its QAction remains
+    // the single source of truth for keyboard shortcuts and persistence.
+    showMenu->removeAction(gridAction);
+
+    auto* gizmosAction=addShow("Gizmos","viewportShowGizmosAction",true,
+        [this](bool show){viewport_->setShowGizmos(show);});
+    addShow("Selection Outline","viewportShowSelectionAction",true,
+        [this](bool show){viewport_->setShowSelectionOutline(show);});
     auto* collisionAction=viewMenu->addAction("Collision Wireframe");
     collisionAction->setObjectName("viewCollisionWireframe");
     collisionAction->setCheckable(true);
-    connect(collisionAction,&QAction::toggled,collisionWire,
-            &QCheckBox::setChecked);
-    connect(collisionWire,&QCheckBox::toggled,collisionAction,
-            &QAction::setChecked);
-    auto* speed=new QDoubleSpinBox(viewportToolbar);
+    auto* colliders=addShow("Colliders","viewportShowCollidersAction",false,
+        [this](bool show){viewport_->setShowCollisions(show);});
+    connect(colliders,&QAction::toggled,collisionAction,&QAction::setChecked);
+    connect(collisionAction,&QAction::toggled,colliders,&QAction::setChecked);
+    auto* collisionWire=new QCheckBox("Show Colliders",showMenu);
+    collisionWire->setObjectName("viewportCollisionWireframe");
+    collisionWire->setToolTip("Amber: selected, teal: enabled, red: disabled");
+    auto* collisionWidget=new QWidgetAction(showMenu);
+    collisionWidget->setDefaultWidget(collisionWire);
+    showMenu->addAction(collisionWidget);
+    connect(collisionWire,&QCheckBox::toggled,colliders,&QAction::setChecked);
+    connect(colliders,&QAction::toggled,collisionWire,&QCheckBox::setChecked);
+    showMenu->removeAction(colliders);
+
+    showMenu->addSeparator();
+    auto* lightingMenu=showMenu->addMenu("Lighting / PostFX");
+    lightingMenu->setIcon(viewportIcon(ViewportGlyph::PostFX));
+    constexpr std::array<char const*,7> previewNames{{
+        "Skylight","Directional Light","Shadows","Fog",
+        "Post Process","Exposure","Reflections"}};
+    constexpr std::array<char const*,7> previewIds{{
+        "viewportPreviewSkylight","viewportPreviewDirectional",
+        "viewportPreviewShadows","viewportPreviewFog",
+        "viewportPreviewPostFX","viewportPreviewExposure",
+        "viewportPreviewReflections"}};
+    constexpr std::array<ViewportGlyph,7> lightingGlyphs{{
+        ViewportGlyph::Skylight,ViewportGlyph::Directional,
+        ViewportGlyph::Shadows,ViewportGlyph::Fog,
+        ViewportGlyph::PostFX,ViewportGlyph::Exposure,
+        ViewportGlyph::Reflections}};
+    constexpr std::array<std::uint32_t,7> previewCapabilities{{
+        NORTHSTARCPP_PREVIEW_SKYLIGHT,
+        NORTHSTARCPP_PREVIEW_DIRECTIONAL,
+        NORTHSTARCPP_PREVIEW_SHADOWS,0u,
+        NORTHSTARCPP_PREVIEW_POSTFX,
+        NORTHSTARCPP_PREVIEW_EXPOSURE,
+        NORTHSTARCPP_PREVIEW_REFLECTIONS}};
+    for(int i=0;i<7;++i) {
+        auto* command=lightingMenu->addAction(previewNames[std::size_t(i)]);
+        command->setObjectName(previewIds[std::size_t(i)]);
+        command->setIcon(viewportIcon(lightingGlyphs[std::size_t(i)]));
+        command->setCheckable(true);
+        command->setChecked(true);
+        command->setToolTip(i==6?
+            "Toggle PBR specular highlights (not SSR/ray-traced reflections)":
+            "GPU viewport preview only; project assets are not modified");
+        connect(command,&QAction::toggled,this,[this,command,i](bool enabled) {
+            viewport_->setLightingPreview(i,enabled);
+            if(viewport_->lightingPreview(i)!=enabled) {
+                QSignalBlocker guard(command);
+                command->setChecked(viewport_->lightingPreview(i));
+            }
+        });
+    }
+    connect(lightingMenu,&QMenu::aboutToShow,this,
+        [this,lightingMenu,previewCapabilities] {
+        const bool active=viewport_->gpuActive();
+        const auto caps=viewport_->gpuPreviewCapabilities();
+        for(int i=0;i<7;++i) {
+            auto* action=lightingMenu->actions()[i];
+            const bool available=active &&
+                (i==3 || (caps & previewCapabilities[std::size_t(i)])!=0u);
+            action->setEnabled(available);
+            action->setToolTip(available?
+                (i==6?
+                    "Compare native PBR specular highlights; SSR is not implemented":
+                    "Toggle render-preview feature without editing the project"):
+                "Requires active Engine GPU viewport and a compatible provider");
+        }
+    });
+    overlay->separator();
+
+    auto* transformGroup=new QActionGroup(this);
+    transformGroup->setExclusive(true);
+    auto addTransform=[this,overlay,transformGroup](QString const& label,
+            QString const& object,int mode,QString const& tip)->QAction* {
+        auto* command=new QAction(label,this);
+        command->setObjectName(object);
+        command->setToolTip(tip);
+        command->setIcon(viewportIcon(mode<0?ViewportGlyph::Select:
+            mode==0?ViewportGlyph::Move:
+            mode==1?ViewportGlyph::Rotate:ViewportGlyph::Scale));
+        command->setCheckable(true);
+        command->setChecked(mode==-1);
+        transformGroup->addAction(command);
+        addAction(command); // QMainWindow owns keyboard shortcuts.
+        overlay->action(command,"viewport"+label+"ToolButton");
+        return command;
+    };
+    auto* viewportSelectMode=addTransform("Select","viewportSelectAction",-1,
+        "Select actors without transform handles");
+    auto* modeMove=addTransform("Move","viewportMoveAction",0,
+        "Translate actor (Ctrl+1)");
+    auto* modeRotate=addTransform("Rotate","viewportRotateAction",1,
+        "Rotate actor (Ctrl+2)");
+    auto* modeScale=addTransform("Scale","viewportScaleAction",2,
+        "Scale actor (Ctrl+3)");
+    modeMove->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_1));
+    modeRotate->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_2));
+    modeScale->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_3));
+    auto setMode=[this,viewportSelectMode,modeMove,modeRotate,modeScale,
+                  gizmosAction](int mode) {
+        QAction* command=mode<0?viewportSelectMode:mode==0?modeMove:
+                         mode==1?modeRotate:modeScale;
+        command->setChecked(true);
+        if(mode>=0) {
+            gizmosAction->setChecked(true);
+            viewport_->setGizmoMode(mode);
+        } else {
+            gizmosAction->setChecked(false);
+        }
+    };
+    connect(viewportSelectMode,&QAction::triggered,this,[setMode]{setMode(-1);});
+    connect(modeMove,&QAction::triggered,this,[setMode]{setMode(0);});
+    connect(modeRotate,&QAction::triggered,this,[setMode]{setMode(1);});
+    connect(modeScale,&QAction::triggered,this,[setMode]{setMode(2);});
+    connect(viewport_,&QtEditorViewport::gizmoModeRequested,
+            this,[setMode](int mode){setMode(mode);});
+    auto* localAction=new QAction("World",this);
+    localAction->setObjectName("viewportLocalSpaceAction");
+    localAction->setCheckable(true);
+    localAction->setToolTip("World coordinates (click for Local)");
+    localAction->setIcon(viewportIcon(ViewportGlyph::World));
+    overlay->action(localAction,"viewportCoordinateSpaceButton");
+    connect(localAction,&QAction::toggled,this,
+            [this,localAction](bool enabled) {
+        gizmoOptions_.local=enabled;
+        viewport_->setGizmoLocal(enabled);
+        localAction->setText(enabled?"Local":"World");
+        localAction->setIcon(viewportIcon(enabled?
+            ViewportGlyph::Local:ViewportGlyph::World));
+        localAction->setToolTip(enabled?
+            "Local coordinates (click for World)":
+            "World coordinates (click for Local)");
+    });
+    overlay->separator();
+
+    // Three genuinely independent snap settings. Each menu button toggles
+    // the current snapping mode; its dropdown edits the matching increment.
+    gizmoOptions_.use_per_mode_snaps=true;
+    gizmoOptions_.translation_snap=gizmoOptions_.snap;
+    gizmoOptions_.rotation_snap=gizmoOptions_.snap;
+    gizmoOptions_.scale_snap=gizmoOptions_.snap;
+    auto snapControl=[this,overlay](QString const& text,QString const& id,
+            QString const& tip,bool* enabled,float* step,
+            std::initializer_list<float> values,QString const& suffix) {
+        auto* action=new QAction(text,this);
+        action->setObjectName(id);
+        action->setToolTip(tip);
+        action->setIcon(viewportIcon(
+            text=="Grid"?ViewportGlyph::GridSnap:
+            text=="Angle"?ViewportGlyph::AngleSnap:
+            ViewportGlyph::ScaleSnap));
+        action->setCheckable(true);
+        action->setChecked(*enabled);
+        auto* button=overlay->action(action,id+"Button");
+        button->setPopupMode(QToolButton::MenuButtonPopup);
+        button->setFixedSize(39,32); // Reserve a small dropdown chevron.
+        auto* menu=new QMenu(button);
+        button->setMenu(menu);
+        auto* steps=new QActionGroup(menu);
+        connect(action,&QAction::toggled,this,
+                [enabled](bool checked){*enabled=checked;});
+        for(float value:values) {
+            auto* entry=menu->addAction(QString::number(value)+suffix);
+            entry->setCheckable(true);
+            entry->setData(value);
+            steps->addAction(entry);
+            connect(entry,&QAction::triggered,this,
+                    [action,step,value,text,suffix] {
+                *step=value;
+                action->setText(text+" "+QString::number(value)+suffix);
+                action->setToolTip(text+" snapping: "+QString::number(value)+
+                    suffix+" (click arrow to change)");
+            });
+        }
+        connect(menu,&QMenu::aboutToShow,this,[steps,step] {
+            for(auto* entry:steps->actions())
+                entry->setChecked(std::abs(entry->data().toFloat()-*step)<0.00001f);
+        });
+        action->setText(text+" "+QString::number(*step)+suffix);
+        action->setToolTip(text+" snapping: "+QString::number(*step)+suffix+
+            " (click arrow to change)");
+    };
+    snapControl("Grid","viewportGridSnapAction","Translation grid snap",
+        &gizmoOptions_.translation_snap,&gizmoOptions_.translation_step,
+        {1.f,5.f,10.f,50.f,100.f},"");
+    snapControl("Angle","viewportRotateSnapAction","Rotation angle snap",
+        &gizmoOptions_.rotation_snap,&gizmoOptions_.rotation_step,
+        {1.f,5.f,10.f,15.f,45.f},QString::fromUtf8("°"));
+    snapControl("Scale","viewportScaleSnapAction","Scale increment snap",
+        &gizmoOptions_.scale_snap,&gizmoOptions_.scale_step,
+        {.1f,.25f,.5f,1.f},"");
+    overlay->stretch();
+
+    auto* speedButton=overlay->menu("Camera Speed","viewportSpeedButton",
+        "Camera fly speed (m/s); RMB+wheel also adjusts");
+    speedButton->setIcon(viewportIcon(ViewportGlyph::Speed));
+    auto* speedMenu=speedButton->menu();
+    auto* speedRow=new QWidget(speedMenu);
+    auto* speedLayout=new QHBoxLayout(speedRow);
+    speedLayout->setContentsMargins(9,4,9,4);
+    speedLayout->addWidget(new QLabel("Fly speed",speedRow));
+    auto* speed=new QDoubleSpinBox(speedRow);
     speed->setObjectName("viewportFlySpeed");
-    speed->setToolTip("Fly movement speed; RMB + wheel also adjusts this");
+    speed->setToolTip("Camera fly speed; RMB+mouse wheel adjusts");
     speed->setRange(.1,2000.);
     speed->setDecimals(1);
     speed->setSuffix(" m/s");
     speed->setValue(viewport_->flySpeed());
     speed->setSingleStep(2.);
-    viewportToolbar->addWidget(new QLabel(" Fly speed: ",viewportToolbar));
-    viewportToolbar->addWidget(speed);
+    speed->setFixedWidth(87);
+    speedLayout->addWidget(speed);
+    auto* speedWidget=new QWidgetAction(speedMenu);
+    speedWidget->setDefaultWidget(speedRow);
+    speedMenu->addAction(speedWidget);
     connect(speed,QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             viewport_,[this](double value) {
         viewport_->setFlySpeed(float(value));
@@ -1098,33 +1357,118 @@ void QtEditorWindow::setupUi() {
         QSignalBlocker block(speed);
         speed->setValue(double(value));
     });
+    auto* cameraButton=overlay->menu("Camera","viewportCameraButton",
+        "Camera projection, field of view, near clip and framing");
+    cameraButton->setIcon(viewportIcon(ViewportGlyph::Camera));
+    auto* cameraMenu=cameraButton->menu();
+    auto* fovRow=new QWidget(cameraMenu);
+    auto* fovLayout=new QHBoxLayout(fovRow);
+    fovLayout->setContentsMargins(8,3,8,3);
+    fovLayout->addWidget(new QLabel("FOV",fovRow));
+    auto* fov=new QDoubleSpinBox(fovRow);
+    fov->setObjectName("viewportCameraFov");
+    fov->setRange(15.,120.);
+    fov->setSuffix(" deg");
+    fov->setValue(viewport_->camera().pose.fov_y_degrees);
+    fovLayout->addWidget(fov);
+    auto* fovWidget=new QWidgetAction(cameraMenu);
+    fovWidget->setDefaultWidget(fovRow);
+    cameraMenu->addAction(fovWidget);
+    connect(fov,QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this,[this](double value){
+        viewport_->setFieldOfView(float(value));
+    });
+    auto* nearRow=new QWidget(cameraMenu);
+    auto* nearLayout=new QHBoxLayout(nearRow);
+    nearLayout->setContentsMargins(8,3,8,3);
+    nearLayout->addWidget(new QLabel("Near clip",nearRow));
+    auto* nearValue=new QDoubleSpinBox(nearRow);
+    nearValue->setObjectName("viewportCameraNearClip");
+    nearValue->setRange(.001,100.);
+    nearValue->setDecimals(3);
+    nearValue->setSuffix(" m");
+    nearValue->setValue(viewport_->camera().pose.near_plane);
+    nearLayout->addWidget(nearValue);
+    auto* nearWidget=new QWidgetAction(cameraMenu);
+    nearWidget->setDefaultWidget(nearRow);
+    cameraMenu->addAction(nearWidget);
+    connect(nearValue,QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this,[this](double value){
+        viewport_->setNearClip(float(value));
+    });
+    cameraMenu->addSeparator();
+    auto* cameraFocus=cameraMenu->addAction("Focus Selected (F)",viewport_,
+                          &QtEditorViewport::frameSelected);
+    cameraFocus->setIcon(viewportIcon(ViewportGlyph::Focus));
+    auto* cameraFrame=cameraMenu->addAction("Frame All (Home)",viewport_,
+                          &QtEditorViewport::frameAll);
+    cameraFrame->setIcon(viewportIcon(ViewportGlyph::FrameAll));
+    auto* focusAction=new QAction("Focus",this);
+    focusAction->setObjectName("viewportFocusAction");
+    focusAction->setIcon(viewportIcon(ViewportGlyph::Focus));
+    focusAction->setShortcut(QKeySequence(Qt::Key_F));
+    addAction(focusAction);
+    connect(focusAction,&QAction::triggered,viewport_,
+            &QtEditorViewport::frameSelected);
+    auto* frameAllAction=new QAction("Frame All",this);
+    frameAllAction->setIcon(viewportIcon(ViewportGlyph::FrameAll));
+    frameAllAction->setShortcut(QKeySequence(Qt::Key_Home));
+    addAction(frameAllAction);
+    connect(frameAllAction,&QAction::triggered,viewport_,
+            &QtEditorViewport::frameAll);
+
+    auto* optionsButton=overlay->menu("Options","viewportOptionsButton",
+        "Viewport options and diagnostic rendering");
+    optionsButton->setIcon(viewportIcon(ViewportGlyph::Options));
+    auto* optionsMenu=optionsButton->menu();
+    optionsMenu->addAction(focusAction);
+    optionsMenu->addAction(frameAllAction);
+    optionsMenu->addSeparator();
+    auto* immersiveOption=optionsMenu->addAction("Immersive Viewport (F11)");
+    immersiveOption->setObjectName("viewportImmersiveOption");
+    immersiveOption->setIcon(viewportIcon(ViewportGlyph::Immersive));
+    connect(immersiveOption,&QAction::triggered,this,
+            &QtEditorWindow::toggleImmersiveViewport);
+    overlay->setContextLabels({viewButton,modeButton,showButton});
+
     viewMenu->addSeparator();
     auto* renderMenu=viewMenu->addMenu("Viewport Rendering");
     auto* shaded=renderMenu->addAction("Shaded");
     auto* wire=renderMenu->addAction("Wireframe");
     auto* shadedWire=renderMenu->addAction("Shaded + Wireframe");
+    auto* unlit=renderMenu->addAction("Unlit");
     auto* engineGpu=renderMenu->addAction("Engine GPU");
+    shaded->setIcon(viewportIcon(ViewportGlyph::Lit));
+    unlit->setIcon(viewportIcon(ViewportGlyph::Unlit));
+    wire->setIcon(viewportIcon(ViewportGlyph::Wireframe));
+    shadedWire->setIcon(viewportIcon(ViewportGlyph::LitWire));
+    engineGpu->setIcon(viewportIcon(ViewportGlyph::Gpu));
+    connect(unlit,&QAction::triggered,viewModes,[viewModes]{
+        viewModes->setCurrentIndex(1);
+    });
     connect(shaded,&QAction::triggered,viewModes,[viewModes]{
         viewModes->setCurrentIndex(0);
     });
     connect(wire,&QAction::triggered,viewModes,[viewModes]{
-        viewModes->setCurrentIndex(1);
-    });
-    connect(shadedWire,&QAction::triggered,viewModes,[viewModes]{
         viewModes->setCurrentIndex(2);
     });
-    connect(engineGpu,&QAction::triggered,viewModes,[viewModes]{
+    connect(shadedWire,&QAction::triggered,viewModes,[viewModes]{
         viewModes->setCurrentIndex(3);
+    });
+    connect(engineGpu,&QAction::triggered,viewModes,[viewModes]{
+        viewModes->setCurrentIndex(4);
     });
     viewMenu->addSeparator();
     auto* bookmarkMenu=viewMenu->addMenu("Camera Bookmarks");
+    bookmarkMenu->setIcon(viewportIcon(ViewportGlyph::Bookmarks));
     for(int bookmark=1;bookmark<=3;++bookmark) {
         auto* save=bookmarkMenu->addAction(
             QString("Store Bookmark %1").arg(bookmark));
+        save->setIcon(viewportIcon(ViewportGlyph::Bookmarks));
         save->setShortcut(QKeySequence(Qt::CTRL|Qt::ALT|
                                       (Qt::Key_0+bookmark)));
         connect(save,&QAction::triggered,this,[this,bookmark] {
-            QSettings settings("KaylasSystems","NorthStarQtEditor");
+            auto settings=editorSettings();
             settings.setValue(sceneCameraKey(file_)+
                 QString("/Bookmark%1").arg(bookmark),
                 cameraValues(viewport_->camera()));
@@ -1133,9 +1477,10 @@ void QtEditorWindow::setupUi() {
         });
         auto* recall=bookmarkMenu->addAction(
             QString("Go To Bookmark %1").arg(bookmark));
+        recall->setIcon(viewportIcon(ViewportGlyph::Camera));
         recall->setShortcut(QKeySequence(Qt::ALT|(Qt::Key_0+bookmark)));
         connect(recall,&QAction::triggered,this,[this,bookmark] {
-            QSettings settings("KaylasSystems","NorthStarQtEditor");
+            auto settings=editorSettings();
             if(!applyCameraValues(viewport_,settings.value(
                 sceneCameraKey(file_)+QString("/Bookmark%1").arg(bookmark))))
                 statusBar()->showMessage(
@@ -1150,13 +1495,14 @@ void QtEditorWindow::setupUi() {
         openCameraStudio(this,viewport_,assets);
     });
     setupOutlinerPanel(makePlaceActorMenu);
-    detailsDock_=new QDockWidget("Details | Properties",this);
+    detailsDock_=new QDockWidget("Details",this);
     detailsDock_->setObjectName("inspectorDock");
     detailsDock_->setFeatures(QDockWidget::DockWidgetClosable|
                               QDockWidget::DockWidgetMovable);
     detailsDock_->setAllowedAreas(Qt::LeftDockWidgetArea|
                                   Qt::RightDockWidgetArea);
     setupInspectorAndWorkspace(windowMenu,assetMenu,configureCharacter);
+    setupScriptConsole(windowMenu);
     // Reuse the existing editor QActions. No synthetic Save/Play/Gizmo
     // operations are introduced by the command palette.
     auto* commandPalette=editMenu->addAction("Find Command...");
@@ -1168,20 +1514,50 @@ void QtEditorWindow::setupUi() {
         QtEditorCommandPalette palette(this);
         palette.exec();
     });
+    // Toolbar and keyboard use the same searchable QAction.
+    connect(commandButton,&QToolButton::clicked,
+            commandPalette,&QAction::trigger);
 
     auto* layoutMenu=windowMenu->addMenu("Editor Layouts");
     layoutMenu->setObjectName("editorLayoutsMenu");
-    auto* defaultLayout=layoutMenu->addAction("Default Level Editing");
-    defaultLayout->setObjectName("defaultEditorLayoutAction");
-    connect(defaultLayout,&QAction::triggered,this,
-            &QtEditorWindow::applyDefaultEditorLayout);
+    auto const addPreset=[this,layoutMenu](QString const& title,char const* id,
+                                           QKeySequence const& shortcut,
+                                           void (QtEditorWindow::*apply)()) {
+        auto* action=layoutMenu->addAction(title);
+        action->setObjectName(id);
+        action->setShortcut(shortcut);
+        action->setAutoRepeat(false);
+        connect(action,&QAction::triggered,this,[this,apply] {
+            if(playSurface_ && !pieEjected_)return;
+            auto const previous=captureEditorLayout();
+            (this->*apply)();
+            if(previous!=captureEditorLayout())
+                editorSettings()
+                    .setValue("Workspace/PreviousLayoutState",previous);
+        });
+    };
+    addPreset("Default Level Editing","defaultEditorLayoutAction",
+              QKeySequence("Ctrl+Shift+1"),&QtEditorWindow::applyDefaultEditorLayout);
+    addPreset("Asset Editing","assetEditorLayoutAction",
+              QKeySequence("Ctrl+Shift+2"),&QtEditorWindow::applyAssetEditorLayout);
 
-    defaultLayout->setShortcut(QKeySequence("Ctrl+Shift+1"));
-    auto* assetLayout=layoutMenu->addAction("Asset Editing");
-    assetLayout->setObjectName("assetEditorLayoutAction");
-    assetLayout->setShortcut(QKeySequence("Ctrl+Shift+2"));
-    connect(assetLayout,&QAction::triggered,this,
-            &QtEditorWindow::applyAssetEditorLayout);
+    auto* restorePrevious=layoutMenu->addAction("Switch to Previous Layout");
+    restorePrevious->setObjectName("restorePreviousEditorLayoutAction");
+    restorePrevious->setStatusTip("Switch between the current and previous panel layouts");
+    connect(layoutMenu,&QMenu::aboutToShow,this,[restorePrevious] {
+        auto settings=editorSettings();
+        restorePrevious->setEnabled(settings.contains("Workspace/PreviousLayoutState"));
+    });
+    connect(restorePrevious,&QAction::triggered,this,[this] {
+        if(playSurface_ && !pieEjected_)return;
+        auto settings=editorSettings();
+        auto const old=settings.value("Workspace/PreviousLayoutState");
+        if(!old.isValid())return;
+        if(switchEditorLayout(old))
+            statusBar()->showMessage("Previous editor layout restored",3500);
+        else
+            statusBar()->showMessage("Previous editor layout is incompatible",5000);
+    });
 
     auto* immersive=layoutMenu->addAction("Immersive Viewport");
     immersive->setObjectName("immersiveViewportAction");
@@ -1194,6 +1570,7 @@ void QtEditorWindow::setupUi() {
     auto* saveLayout=layoutMenu->addAction("Save Layout As...");
     saveLayout->setObjectName("saveNamedEditorLayoutAction");
     connect(saveLayout,&QAction::triggered,this,[this] {
+        if(playSurface_ && !pieEjected_)return;
         bool ok=false;
         QString name=QInputDialog::getText(this,"Save Editor Layout",
             "Layout name:",QLineEdit::Normal,QString{},&ok).trimmed();
@@ -1203,20 +1580,26 @@ void QtEditorWindow::setupUi() {
                 "Use a name up to 64 characters without / or backslash.");
             return;
         }
-        QSettings settings("KaylasSystems","NorthStarQtEditor");
-        QByteArray const state=immersiveViewport_ ?
-            immersiveWorkspaceBefore_ : saveState(1);
-        settings.setValue("Layouts/"+name,state);
+        auto settings=editorSettings();
+        auto const key="Layouts/"+name;
+        if(settings.contains(key) && QMessageBox::question(this,"Replace Editor Layout",
+               QString("Replace the saved layout “%1”?").arg(name),
+               QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)
+            return;
+        settings.setValue(key,captureEditorLayout());
         statusBar()->showMessage("Saved editor layout: "+name,3500);
     });
     auto* savedLayouts=layoutMenu->addMenu("Load Saved Layout");
     savedLayouts->setObjectName("loadEditorLayoutMenu");
     connect(savedLayouts,&QMenu::aboutToShow,this,[this,savedLayouts] {
         savedLayouts->clear();
-        QSettings settings("KaylasSystems","NorthStarQtEditor");
+        auto settings=editorSettings();
         settings.beginGroup("Layouts");
         QStringList names=settings.childKeys();
-        settings.endGroup();
+        auto legacy=editorSettings("NorthStarCppEditor");
+        legacy.beginGroup("EditorUx/Layouts");
+        names.append(legacy.childKeys());
+        names.removeDuplicates();
         names.sort(Qt::CaseInsensitive);
         if(names.isEmpty()) {
             auto* empty=savedLayouts->addAction("No saved layouts");
@@ -1224,18 +1607,20 @@ void QtEditorWindow::setupUi() {
             return;
         }
         for(QString const& name:names) {
-            auto* action=savedLayouts->addAction(name);
+            auto title=name;
+            auto* action=savedLayouts->addAction(title.replace("&","&&"));
             connect(action,&QAction::triggered,this,[this,name] {
-                QSettings settings("KaylasSystems","NorthStarQtEditor");
-                auto const state=settings.value("Layouts/"+name).toByteArray();
-                if(state.isEmpty())return;
-                if(immersiveViewport_)toggleImmersiveViewport();
-                if(!restoreState(state,1)) {
-                    QMessageBox::warning(this,"Editor Layout",
-                        "This saved layout is no longer compatible.");
-                    return;
+                if(playSurface_ && !pieEjected_)return;
+                auto settings=editorSettings();
+                auto state=settings.value("Layouts/"+name);
+                if(!state.isValid()) {
+                    auto legacy=editorSettings("NorthStarCppEditor");
+                    state=legacy.value("EditorUx/Layouts/"+name);
                 }
-                statusBar()->showMessage("Loaded editor layout: "+name,3500);
+                if(switchEditorLayout(state))
+                    statusBar()->showMessage("Loaded editor layout: "+name,3500);
+                else
+                    statusBar()->showMessage("Saved editor layout is incompatible",5000);
             });
         }
     });

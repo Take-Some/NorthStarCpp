@@ -10,7 +10,9 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-from tools.build_layout import LOG_DIR, canonical_build_path, configured_build_type
+from tools.build_layout import (
+    LOG_DIR, build_tree_lock, canonical_build_path, configured_build_type,
+)
 import re
 import shutil
 import subprocess
@@ -140,7 +142,7 @@ def doctor(cfg: dict, as_json: bool = False) -> int:
 
 def status(cfg: dict, as_json: bool = False) -> int:
     output = build_path(cfg, cfg["default_build_type"])
-    folder = ROOT / "Projects"
+    folder = ROOT.parent / "Projects"
     project_count = sum(
         1 for entry in folder.iterdir()
         if entry.is_dir() and (entry / "northstarcpp.project.json").is_file()
@@ -347,7 +349,7 @@ def parser() -> argparse.ArgumentParser:
     game.add_argument("--project", metavar="FOLDER", help="Project folder or Projects/<name>")
     game.add_argument("--engine-package", metavar="FOLDER", help="Verified engine distribution")
     game.add_argument("--output-dir", metavar="FOLDER", default="out/package/games")
-    game.add_argument("--physics", choices=("bullet", "jolt"), default="jolt")
+    game.add_argument("--physics", choices=("jolt",), default="jolt")
     game.add_argument("--allow-debug", action="store_true")
     game.add_argument("--no-zip", action="store_true")
     game.add_argument("--verify", metavar="FOLDER")
@@ -376,22 +378,19 @@ def dispatch(cfg: dict, args: argparse.Namespace) -> int:
     if name == "project-manager":
         from .launcher import open_native_project_manager
         return open_native_project_manager()
-    if name == "configure":
-        return configure(cfg, args)
-    if name == "build":
-        return build(cfg, args)
-    if name == "rebuild":
-        return build(cfg, args, rebuild=True)
-    if name == "test":
-        return test(cfg, args)
+    if name in ("configure", "build", "rebuild", "test", "clean"):
+        path = build_path(cfg, build_type(args, cfg))
+        with build_tree_lock(path, dry_run=args.dry_run):
+            if name == "rebuild":
+                return build(cfg, args, rebuild=True)
+            return {"configure": configure, "build": build,
+                    "test": test, "clean": clean}[name](cfg, args)
     if name == "run":
         return run(cfg, args)
     if name == "editor":
         settings = argparse.Namespace(target="editor", executable=None, detach=False, dry_run=False,
                                       build_type=args.build_type, args=["--scene", args.scene] if args.scene else [])
         return run(cfg, settings)
-    if name == "clean":
-        return clean(cfg, args)
     if name == "logs":
         return show_logs(args)
     if name == "dist":

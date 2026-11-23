@@ -4,7 +4,7 @@ import math
 import struct
 import wave
 ROOT=Path(__file__).resolve().parents[1]
-TARGET=ROOT/"Projects/NorthStarFirstPersonPlatform/assets/audio"
+TARGET=ROOT.parent/"Projects/NorthStarFirstPersonPlatform/assets/audio"
 TARGET.mkdir(parents=True,exist_ok=True)
 RATE=44100
 def cue(name,notes,duration):

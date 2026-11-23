@@ -1,0 +1,33 @@
+{
+  "schema": "northstar.female-urban-animation-import.v1",
+  "skeleton": "characters/humanoid/skeletons/female_base.ymt",
+  "source_clips": [
+    {
+      "clip": "walk_0__talk__neutral_back__01",
+      "source_sha256": "46fb289228f85f1d5e233c244659a3f3ecf111ed697f7bc6770480455b4c6eb6",
+      "original_samples_preserved": true,
+      "tracks": 71,
+      "frames": 94,
+      "state": "walk_talk_back"
+    },
+    {
+      "clip": "walk_0__talk__neutral_right__01",
+      "source_sha256": "e723976813d5a6f0073643435b9c8affe7ac2d9ce90fbc2b70a4b056f2bd450c",
+      "original_samples_preserved": true,
+      "tracks": 71,
+      "frames": 94,
+      "state": "walk_talk_right"
+    }
+  ],
+  "authored_clips": [
+    {
+      "clip": "idle",
+      "source": "NorthStar authored bind-pose breathing",
+      "frames": 91,
+      "tracks": 71,
+      "original_samples_preserved": false,
+      "state": "idle"
+    }
+  ],
+  "live_gpu_playback_verified": false
+}

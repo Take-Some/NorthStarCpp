@@ -1,4 +1,5 @@
 #include <northstarcpp/grounded_locomotion.hpp>
+#include "../engine/northstarcpp/modules/viewport/viewport_foot_contact_timeline.hpp"
 #include <northstarcpp/physics.hpp>
 #include <northstarcpp/posture_ik.hpp>
 #include <cmath>
@@ -44,6 +45,47 @@ PhysicsGroundProbe hit(float y,math::float3 normal={0,1,0}) {
 }
 int main() {
     try {
+        // A standalone YCD timeline is authoritative for explicit foot
+        // phases. Events must be emitted once, without frame skips, and
+        // wrap correctly when a looping gait restarts.
+        SkeletalClip contact_clip;
+        contact_clip.frames=60;
+        contact_clip.sample_rate=30.f;
+        contact_clip.loop=true;
+        contact_clip.foot_phases={{0,"left",true},{0,"right",true},
+            {6,"right",false},{18,"right",true},
+            {30,"left",false},{44,"left",true}};
+        std::vector<std::pair<std::string,bool>> contacts_out;
+        auto record=[&](std::string_view chain,bool planted) {
+            contacts_out.emplace_back(chain,planted);
+        };
+        viewport_detail::dispatch_foot_contact_timeline(
+            contact_clip,0.f,0.f,true,record);
+        ensure(contacts_out.size()==2 &&contacts_out[0].second &&
+               contacts_out[1].second,"Initial contact frame was lost");
+        contacts_out.clear();
+        viewport_detail::dispatch_foot_contact_timeline(
+            contact_clip,0.f,.25f,false,record);
+        ensure(contacts_out.size()==1 &&contacts_out[0].first=="right" &&
+               !contacts_out[0].second,"Keyed foot lift was skipped");
+        contacts_out.clear();
+        viewport_detail::dispatch_foot_contact_timeline(
+            contact_clip,.25f,.7f,false,record);
+        ensure(contacts_out.size()==1 &&contacts_out[0].first=="right" &&
+               contacts_out[0].second,"Keyed foot plant was skipped");
+        contacts_out.clear();
+        viewport_detail::dispatch_foot_contact_timeline(
+            contact_clip,1.95f,2.05f,false,record);
+        ensure(contacts_out.size()==2 &&contacts_out[0].second &&
+               contacts_out[1].second,"Looping contact replant was skipped");
+        // YCD playback wraps at frames-1, not frames. A contact marker
+        // at the first frame must reappear at exactly the sampler seam.
+        contacts_out.clear();
+        viewport_detail::dispatch_foot_contact_timeline(
+            contact_clip,1.96f,1.99f,false,record);
+        ensure(contacts_out.size()==2 &&contacts_out[0].second &&
+               contacts_out[1].second,
+               "YCD contact markers drift away from sampler loop seam");
         auto rig=make_rig();
         SkeletonPose pose(rig);
         // Root displacement is presentation-only when the physical Pawn
@@ -99,6 +141,12 @@ int main() {
                ground.reports()[0].target_adjustment>=-.25f,
                "Ground vertical adjustment escaped authored range");
         limbs.evaluate(standing,.1f);
+        ground.measure_anchor_slip(standing,world);
+        ensure(ground.reports()[0].heel_slip_meters>=0.f &&
+               ground.reports()[0].toe_slip_meters>=0.f,
+               "Heel and toe sole residuals were not measured");
+        ensure(ground.reports()[0].authored_stance==false,
+               "Heuristic support reported an authored plant event");
         auto const toe_before=standing.joints_world()[8];
         ground.finish_toes(standing);
         auto const toe_after=standing.joints_world()[8];
@@ -210,6 +258,36 @@ int main() {
                std::abs(platform_ik.reports()[0].anchor_world.x-
                         anchored.x-.08f)<.001f,
                "Planted anchor did not follow the moving collision body");
+        // A planted foot on a still-valid support BODY must release once
+        // the actor moves outside leg reach. It must not silently replant
+        // while an authored plant marker is still active.
+        ensure(platform_ik.set_foot_phase("left",true),
+               "Platform foot phase was not accepted");
+        math::float4x4 far_world;far_world.identity();
+        far_world.elements[3][0]=.55f;
+        SkeletonPose far_step(rig);
+        platform_ik.provide_contact("left",platform_contact);
+        platform_ik.update(&moving,std::size_t(-1),far_step,
+            limbs,far_world,.1f);
+        ensure(platform_ik.reports()[0].unreachable_release &&
+               !platform_ik.reports()[0].planted,
+               "Platform-locked foot failed to release outside leg reach");
+        SkeletonPose still_far(rig);
+        platform_ik.provide_contact("left",platform_contact);
+        platform_ik.update(&moving,std::size_t(-1),still_far,
+            limbs,far_world,.1f);
+        ensure(!platform_ik.reports()[0].planted,
+               "Foot silently replanted before the next authored lift");
+        ensure(platform_ik.set_foot_phase("left",false),
+               "Next authored lift was rejected");
+        ensure(platform_ik.set_foot_phase("left",true),
+               "Following authored plant was rejected");
+        SkeletonPose next_plant(rig);
+        platform_ik.provide_contact("left",platform_contact);
+        platform_ik.update(&moving,std::size_t(-1),next_plant,
+            limbs,far_world,.1f);
+        ensure(platform_ik.reports()[0].planted,
+               "An authored replant after lift did not restore support");
         moving.move_static(0,{5.f,0.f,0.f});
         SkeletonPose jumped_step(rig);
         platform_ik.provide_contact("left",platform_contact);

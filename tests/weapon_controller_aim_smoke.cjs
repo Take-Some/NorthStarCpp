@@ -35,7 +35,10 @@ const context={
     Logger:{info:()=>{},warn:()=>{}},
     Contracts:{vector:()=>{}},
     WeaponBallistics:{solve:(options)=>{
-        shotRequests.push(options);return null;
+        shotRequests.push(options);
+        return {muzzle:{x:0,y:1,z:0},
+            barrelDirection:{x:0,y:0,z:1},
+            direction:{x:0,y:0,z:1},hit:null,blocked:false};
     }},
     WeaponEffects:{kick:(options)=>{cameraKicks.push(options);}},
 };

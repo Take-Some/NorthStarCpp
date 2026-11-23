@@ -31,8 +31,10 @@
                 !(typeof value === "string" || typeof value === "boolean" ||
                   (typeof value === "number" && Number.isFinite(value))))
                 throw new TypeError("UI props must contain string/bool/finite number values");
-            if (typeof value === "string" && value.length > LIMITS.stringLength)
-                throw new RangeError("UI property string exceeds 2048 characters");
+            if (typeof value === "string" &&
+                value.length > (key === "html" ? 65536 :
+                                key === "stylesheet" ? 131072 : LIMITS.stringLength))
+                throw new RangeError("UI property string exceeds its size limit");
             result[key] = value;
         }
         return result;

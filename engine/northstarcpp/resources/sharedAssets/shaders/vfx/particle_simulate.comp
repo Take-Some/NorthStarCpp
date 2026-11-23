@@ -1,0 +1,108 @@
+#version 450
+// Three Vulkan compute entrypoints selected with NS_GPU_SIMULATE / _EMIT / _FINALIZE.
+// Buffer layouts are identical to gpu_particles.hpp and D3D12 particle_simulate.hlsl.
+layout(local_size_x=64,local_size_y=1,local_size_z=1) in;
+struct Particle {vec4 position_age,velocity_life,visual;uvec4 metadata;};
+struct Emitter {vec4 position_rate,velocity_spread,lifetime_size;uvec4 metadata;};
+layout(set=0,binding=0,std140) uniform Frame {
+ vec4 time_wind,camera_ground;
+ uvec4 counts_flags;
+ vec4 collision_soft;
+ mat4 view_projection;
+} ns;
+layout(set=0,binding=1,std430) readonly buffer Input {Particle items[];} src;
+layout(set=0,binding=2,std430) readonly buffer Emitters {Emitter items[];} emitters;
+layout(set=0,binding=3) uniform sampler2D depth_buffer;
+layout(set=0,binding=4,std430) writeonly buffer Output {Particle items[];} dst;
+layout(set=0,binding=5,std430) buffer Counters {uint alive,dead,overflow,reserved;} counters;
+layout(set=0,binding=6,std430) buffer Indirect {uint vertices,instances,first_vertex,first_instance;} args;
+layout(set=0,binding=7,std430) writeonly buffer Dead {uint indices[];} dead_indices;
+uint h(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+float u(uint x){return float(h(x)&65535u)/65535.;}
+void append_particle(Particle p){
+ uint index=atomicAdd(counters.alive,1u);
+ if(index<ns.counts_flags.y)dst.items[index]=p;
+ else atomicAdd(counters.overflow,1u);
+}
+bool depth_hit(vec3 world){
+#ifdef NS_GPU_DISABLE_DEPTH
+ return false;
+#else
+ if((ns.counts_flags.w&2u)==0u)return false;
+ vec4 c=ns.view_projection*vec4(world,1.0);
+ if(c.w<=.0001)return false;
+ vec3 n=c.xyz/c.w;
+ vec2 uv=vec2(.5+.5*n.x,.5-.5*n.y);
+ if(any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(1.))) ||
+    n.z<0. || n.z>=1.)return false;
+ float z=textureLod(depth_buffer,uv,0.).r;
+ return z>0. && z<1. && n.z>z+ns.collision_soft.x;
+#endif
+}
+void main(){
+#if defined(NS_GPU_SIMULATE)
+ uint i=gl_GlobalInvocationID.x;
+ if(i>=ns.counts_flags.x || i>=ns.counts_flags.y)return;
+ Particle p=src.items[i];
+ float dt=ns.time_wind.x;
+ float age=p.position_age.w+dt;
+ if(age>=p.velocity_life.w || p.velocity_life.w<=0.){
+   uint dead=atomicAdd(counters.dead,1u);
+   if(dead<ns.counts_flags.y)dead_indices.indices[dead]=i;
+   return;
+ }
+ float drag=max(0.,p.visual.y);
+ float distance=drag>.0001?(1.-exp(-drag*dt))/drag:dt;
+ float fade=exp(-drag*dt);
+ float gravity=max(0.,p.visual.z);
+ float down=drag>.0001?gravity*(dt-distance)/drag:.5*gravity*dt*dt;
+ float phase=float(p.metadata.y&1023u)*.03125;
+ float wind_factor=p.metadata.x==2u?.78:p.metadata.x==3u?.66:
+     p.metadata.x==11u?.90:p.metadata.x==8u?.70:
+     p.metadata.x==7u?.20:p.metadata.x==6u?.18:0.;
+ vec3 wind=vec3(ns.time_wind.z,0.,ns.time_wind.w)*wind_factor;
+ float t=p.position_age.w+dt*.5;
+ float curl=p.visual.w;
+ wind+=vec3(curl*sin(t*3.1+phase),curl*.25*sin(t*2.3+phase*1.7),
+            curl*cos(t*2.7+phase*1.3));
+ p.position_age.xyz+=p.velocity_life.xyz*distance+wind*dt;
+ p.position_age.y-=down;
+ p.velocity_life.xyz*=fade;
+ p.velocity_life.y-=gravity*distance;
+ p.position_age.w=age;
+ if((ns.counts_flags.w&1u)!=0u && p.position_age.y<=ns.camera_ground.w){
+   p.position_age.y=ns.camera_ground.w;
+   p.velocity_life.y=abs(p.velocity_life.y)*clamp(ns.collision_soft.z,0.,1.);
+   if(p.velocity_life.y<.08)p.velocity_life.y=0.;
+ }
+ if(depth_hit(p.position_age.xyz)){
+   uint dead=atomicAdd(counters.dead,1u);
+   if(dead<ns.counts_flags.y)dead_indices.indices[dead]=i;
+   return;
+ }
+ append_particle(p);
+#elif defined(NS_GPU_EMIT)
+ uint emitter_index=gl_GlobalInvocationID.y;
+ if(emitter_index>=ns.counts_flags.z)return;
+ Emitter e=emitters.items[emitter_index];
+ uint i=gl_GlobalInvocationID.x;
+ if(i>=e.metadata.w)return;
+ uint seed=h(e.metadata.y^(i*0x9e3779b9u));
+ vec3 jitter=vec3(u(seed+1u),u(seed+2u),u(seed+3u))*2.-1.;
+ Particle p;
+ p.position_age=vec4(e.position_rate.xyz,0.);
+ p.velocity_life=vec4(e.velocity_spread.xyz+jitter*e.velocity_spread.w,
+                       mix(e.lifetime_size.x,e.lifetime_size.y,u(seed+4u)));
+ p.visual=vec4(e.lifetime_size.z,.35,0.,e.lifetime_size.w);
+ p.metadata=uvec4(e.metadata.x,seed,e.metadata.z,0u);
+ append_particle(p);
+#elif defined(NS_GPU_FINALIZE)
+ if(gl_GlobalInvocationID.x!=0u)return;
+ args.vertices=6u;
+ args.instances=min(counters.alive,ns.counts_flags.y);
+ args.first_vertex=0u;
+ args.first_instance=0u;
+#else
+#error Select one compute stage
+#endif
+}

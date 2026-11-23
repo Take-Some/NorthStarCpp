@@ -44,6 +44,17 @@
             return typeof engine.audio?.voices?.supportsVoices==="function" &&
                 engine.audio.voices.supportsVoices()===true;
         }
+        static setListener(position,forward={x:0,y:0,z:1},up={x:0,y:1,z:0}) {
+            Contracts.vector(position,"Audio listener position");
+            Contracts.vector(forward,"Audio listener forward");
+            Contracts.vector(up,"Audio listener up");
+            if(typeof engine.audio?.spatial?.setListener!=="function")
+                throw new Error("Native spatial listener capability unavailable");
+            return engine.audio.spatial.setListener(
+                position.x,position.y,position.z,
+                forward.x,forward.y,forward.z,
+                up.x,up.y,up.z);
+        }
         static playVoice(request, options={}) {
             if(!Audio.supportsVoices())
                 throw new Error("Native ABI-2 audio voice provider unavailable");
@@ -62,10 +73,14 @@
                 {asset:request,...Contracts.options(options,"Audio options")} :
                 Contracts.options(request,"Audio request");
             for(const key of Object.keys(data)) {
-                if(!["asset","clip","variation","gain","position"].includes(key))
+                if(!["asset","clip","variation","gain","position","spatialProfile"].includes(key))
                     throw new RangeError("Unsupported Audio.play option: "+key);
             }
-            const {asset,clip=null,variation=0,gain=1,position=null}=data;
+            const {asset,clip=null,variation=0,gain=1,position=null,
+                   spatialProfile="default"}=data;
+            if(!["default","long_range"].includes(spatialProfile) ||
+               (spatialProfile!=="default" && position===null))
+                throw new RangeError("Long-range audio requires a spatial source");
             Contracts.vfs(asset,"","audio/");
             if(asset.length>256)
                 throw new RangeError("Audio virtual path exceeds provider limit");
@@ -79,6 +94,9 @@
                     Contracts.vector(position,"Audio position");
                     // The host implements spatial NAC through the optional
                     // 7-argument voice ABI. Never invent WAV spatialization.
+                    if(spatialProfile==="long_range")
+                        return engine.audio.playback.playNac(asset,clip,variation,gain,
+                            position.x,position.y,position.z,"long_range");
                     return engine.audio.playback.playNac(asset,clip,variation,gain,
                         position.x,position.y,position.z);
                 }

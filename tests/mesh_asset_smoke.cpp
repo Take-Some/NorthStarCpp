@@ -3,6 +3,10 @@
 #include <northstarcpp/mesh_asset.hpp>
 #include <northstarcpp/native_model.hpp>
 #include <northstarcpp/assets.hpp>
+#include <northstarcpp/material.hpp>
+#include <northstarcpp/scene_pawn.hpp>
+#include "../engine/northstarcpp/modules/editor/editor_tools.hpp"
+#include "../engine/northstarcpp/modules/editor/editor_visual_prefab.hpp"
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -10,6 +14,8 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <map>
+#include <set>
 #include <stdexcept>
 using namespace northstarcpp;
 namespace {
@@ -20,6 +26,94 @@ void reject(std::function<void()> f) {
     bool rejected=false;
     try { f(); } catch(std::exception const&) {rejected=true;}
     require(rejected,"Malformed OBJ was accepted");
+}
+int audit_scene_materials(std::filesystem::path const& path,
+                          std::filesystem::path const& shared) {
+    auto scene=load_scene(path);
+    AssetStore assets;
+    assets.mount_project_assets(std::filesystem::absolute(path).parent_path(),shared);
+    auto const prefabs=editor::visual_prefab::links(scene);
+    for(auto const& [id,reference]:prefabs) {
+        auto const data=assets.read(reference);
+        editor::visual_prefab::apply(scene,id,parse_scene_data(
+            std::string(data.begin(),data.end())));
+    }
+
+    std::set<std::uint64_t> lights;
+    std::map<std::uint64_t,std::string const*> overrides;
+    for(auto const& component:scene.components) {
+        if(component.type=="engine.render.light")
+            lights.insert(component.entity_id);
+        if(component.type==editor_tools::actor_material_component_type &&
+           component.version==1 && component.entity_id && !component.payload.empty())
+            overrides[component.entity_id]=&component.payload;
+    }
+
+    MaterialLoadSession material_session(assets);
+    std::set<std::string> checked_materials;
+    std::size_t failures=0;
+    auto check_material=[&](std::string const& material,std::string const& owner) {
+        if(material.empty()) {
+            ++failures;
+            std::cerr<<owner<<": missing material assignment\n";
+            return;
+        }
+        if(!checked_materials.insert(material).second)return;
+        try {
+            (void)material_session.load(material);
+        } catch(std::exception const& error) {
+            ++failures;
+            std::cerr<<owner<<": "<<material<<": "<<error.what()<<'\n';
+        }
+    };
+
+    auto const local_pawn=scene_pawn::startup_pawn(scene).id;
+    std::map<std::string,std::size_t> mesh_instances;
+    std::size_t primitive_instances=0, pawn_proxies=0;
+    for(auto const& object:scene.objects) {
+        auto const id=object.node.id;
+        auto const assignment=overrides.find(id);
+        if(assignment!=overrides.end())
+            check_material(*assignment->second,object.name);
+        if(!object.node.asset.empty())
+            ++mesh_instances[object.node.asset];
+        else if(object.node.visible && !lights.count(id)) {
+            if(local_pawn && id==local_pawn && scene_pawn::is_pawn(scene,id))
+                ++pawn_proxies;
+            else {
+                ++primitive_instances;
+                if(assignment==overrides.end())
+                    check_material({},object.name);
+            }
+        }
+    }
+
+    std::size_t mesh_sections=0, placed_sections=0;
+    for(auto const& [reference,instances]:mesh_instances) {
+        try {
+            auto const mesh=load_scene_mesh(assets,reference);
+            require(!mesh.sections.empty(),"mesh has no drawable sections");
+            mesh_sections+=mesh.sections.size();
+            placed_sections+=instances*mesh.sections.size();
+            for(auto const& section:mesh.sections)
+                check_material(section.material_reference,reference);
+        } catch(std::exception const& error) {
+            ++failures;
+            std::cerr<<reference<<": "<<error.what()<<'\n';
+        }
+    }
+    std::cout<<"scene objects="<<scene.objects.size()
+             <<" visual prefabs="<<prefabs.size()
+             <<" light entities="<<lights.size()
+             <<" visible meshless primitives="<<primitive_instances
+             <<" local Pawn proxies="<<pawn_proxies
+             <<" material overrides="<<overrides.size()
+             <<" mesh references="<<mesh_instances.size()
+             <<" sections="<<mesh_sections
+             <<" placed sections="<<placed_sections
+             <<" material references="<<checked_materials.size()
+             <<" material errors="<<failures<<'\n';
+    return failures?1:0;
 }
 std::string quad=R"OBJ(
 # two triangles from a four-sided polygon
@@ -37,6 +131,9 @@ f 1/1/1 2/2/1 3/3/1 4/4/1
 }
 int main(int argc,char** argv) {
     try {
+        if(argc==4 && std::string(argv[1])=="--scene-materials")
+            return audit_scene_materials(std::filesystem::u8path(argv[2]),
+                                         std::filesystem::u8path(argv[3]));
         auto mesh=parse_obj_mesh(quad);
         require(mesh.vertices.size()==6 && mesh.indices.size()==6,"Quad triangulation");
         require(std::abs(mesh.minimum.x+1.f)<0.0001f &&

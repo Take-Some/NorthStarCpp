@@ -1,4 +1,5 @@
 #include "window_script_domain_contracts.hpp"
+#include "../shared/console_diagnostics.hpp"
 #include "window_runtime_script_contracts.hpp"
 #include "window_runtime_project_files.hpp"
 #include "viewport.hpp"
@@ -51,14 +52,8 @@ void collect_scene_runtime_script_bindings(
                 object.name=args[0];
                 if (object.name.empty() || object.name.size()>=NORTHSTARCPP_ECS_NAME_BYTES)
                     throw std::invalid_argument("Invalid runtime entity name");
-                auto finite_coordinate=[](std::string const& input) {
-                    auto const v=runtime_script_contracts::script_number(input);
-                    if (std::abs(v)>1000000.)
-                        throw std::invalid_argument("Runtime position out of bounds");
-                    return static_cast<float>(v);
-                };
-                object.position={finite_coordinate(args[1]),finite_coordinate(args[2]),
-                                 finite_coordinate(args[3])};
+                object.position=runtime_script_contracts::script_local_position(
+                    args,1,"scene.spawn");
                 object.size=static_cast<float>(runtime_script_contracts::script_number(args[4]));
                 object.mass=static_cast<float>(runtime_script_contracts::script_number(args[5]));
                 auto const color=runtime_script_contracts::script_number(args[6]);
@@ -122,7 +117,7 @@ void collect_scene_runtime_script_bindings(
                 auto const index=service.physics()->spawn_runtime(object);
                 if(std::getenv("NORTHSTARCPP_QA_WEAPON_TRACE") &&
                    object.node.layer=="Weapon debris")
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WEAPON FX TRACE] casing spawned index=%zu mass=%.4f"
                         " origin=(%.4f %.4f %.4f) asset=%s visual_scale=%.1f\n",
                         index,object.mass,object.position.x,
@@ -162,11 +157,8 @@ void collect_scene_runtime_script_bindings(
                 auto const index=service.live_index(id);
                 if (service.physics()->scene().objects[index].mass!=0.f)
                     throw std::invalid_argument("Dynamic bodies must use physics");
-                Vector3 p{static_cast<float>(runtime_script_contracts::script_number(args[1])),
-                          static_cast<float>(runtime_script_contracts::script_number(args[2])),
-                          static_cast<float>(runtime_script_contracts::script_number(args[3]))};
-                if (std::max({std::abs(p.x),std::abs(p.y),std::abs(p.z)})>1000000.f)
-                    throw std::invalid_argument("Runtime position out of bounds");
+                const Vector3 p=runtime_script_contracts::script_local_position(
+                    args,1,"scene.moveRuntime");
                 service.physics()->move_static(index,p);
                 NsPosition position{p.x,p.y,p.z};
                 service.ecs()->set_component(service.spawn_handles().at(id),
@@ -318,12 +310,47 @@ void collect_scene_runtime_script_bindings(
             }
             return std::string("null");
         });
+        // Direct player/NPC scripting API for the native AnimationGraph,
+        // not a visual-only replacement for physical Jolt movement.
+        bindings.add("setAnimationGraph",[service](std::string_view json) {
+            auto args=runtime_script_contracts::script_args(json);
+            if(args.size()!=2 || !service.physics() || !service.graphics())
+                throw std::invalid_argument("scene.setAnimationGraph(index,graph_path)");
+            const auto index=runtime_script_contracts::script_index(args[0]);
+            auto const& objects=service.physics()->scene().objects;
+            if(index>=objects.size() ||
+               (index>=service.physics()->authored_object_count() &&
+                !service.physics()->runtime_alive(index)) ||
+               !objects[index].node.id)
+                throw std::out_of_range("Animation graph entity unavailable");
+            service.graphics()->set_scene_animation_graph(objects[index].node.id,args[1]);
+            return std::string("null");
+        });
+        bindings.add("setAnimationGraphParameter",[service](std::string_view json) {
+            auto args=runtime_script_contracts::script_args(json);
+            if(args.size()!=3 || !service.physics() || !service.graphics())
+                throw std::invalid_argument(
+                    "scene.setAnimationGraphParameter(index,name,value)");
+            const auto index=runtime_script_contracts::script_index(args[0]);
+            auto const& objects=service.physics()->scene().objects;
+            if(index>=objects.size() ||
+               (index>=service.physics()->authored_object_count() &&
+                !service.physics()->runtime_alive(index)) ||
+               !objects[index].node.id)
+                throw std::out_of_range("Animation graph entity unavailable");
+            auto const value=runtime_script_contracts::script_number(args[2]);
+            if(!std::isfinite(value)||std::abs(value)>1000.)
+                throw std::invalid_argument("Invalid graph parameter value");
+            service.graphics()->set_scene_animation_graph_parameter(
+                objects[index].node.id,args[1],static_cast<float>(value));
+            return std::string("null");
+        });
         // Generic presentation mode for one existing skinned scene actor.
         // No character respawn, duplicate FPS prefab, or permanent scene edit.
         bindings.add("setVisualMode",
             [service](std::string_view json) {
                 auto args=runtime_script_contracts::script_args(json);
-                if((args.size()!=5 && args.size()!=6 && args.size()!=7 && args.size()!=9) || !service.physics())
+                if((args.size()!=5 && args.size()!=6 && args.size()!=7 && args.size()!=9 && args.size()!=10) || !service.physics())
                     throw std::invalid_argument(
                         "scene.setVisualMode(index,mode,forward,drop,pitch[,right[,ads]])");
                 auto const index=runtime_script_contracts::script_index(args[0]);
@@ -378,7 +405,7 @@ void collect_scene_runtime_script_bindings(
                         throw std::invalid_argument("Visual ADS flag must be boolean");
                     payload << ' ' << (args[6]=="true"?"ads":"ready");
                 }
-                if(args.size()==9) {
+                if(args.size()==9 || args.size()==10) {
                     const float back=static_cast<float>(
                         runtime_script_contracts::script_number(args[7]));
                     const float arm=static_cast<float>(
@@ -387,6 +414,11 @@ void collect_scene_runtime_script_bindings(
                        !std::isfinite(arm) || arm<0.f || arm>1.f)
                         throw std::invalid_argument("Invalid viewmodel recoil");
                     payload << ' ' << back << ' ' << arm;
+                }
+                if(args.size()==10) {
+                    if(args[9]!="true" && args[9]!="false")
+                        throw std::invalid_argument("Visual weapon reload flag must be boolean");
+                    payload << ' ' << (args[9]=="true"?"reload":"normal");
                 }
                 service.model_visual_modes()[actor.node.id]=payload.str();
                 return std::string("null");

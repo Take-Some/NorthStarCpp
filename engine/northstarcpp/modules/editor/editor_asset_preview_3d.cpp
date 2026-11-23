@@ -144,7 +144,7 @@ AssetPreviewImage preview_drawable(shared_assets::Drawable const& drawable,
         auto const part_index=mesh_number++;
         auto const* material=materials && part_index<materials->size()
             ? &materials->at(part_index) : nullptr;
-        bool const alpha_blend=material && material->blend_mode==2;
+        bool const alpha_blend=material && material->blend_mode>=2;
         if(alpha_blend!=(pass==1))continue;
         auto base=tint(part_index);
         if(material) {

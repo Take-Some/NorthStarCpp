@@ -5,6 +5,11 @@ struct VehicleRecord {
     float deck_half_width=0.f,deck_half_length=0.f,deck_top=0.f;
     float city_mass=0.f,drive_force=0.f,brake_force=0.f;
     float throttle=0.f,steer=0.f,brake=0.f,handbrake=0.f;
+    j::RVec3 previous_position{},current_position{};
+    j::Quat previous_rotation=j::Quat::sIdentity();
+    j::Quat current_rotation=j::Quat::sIdentity();
+    std::uint64_t snapshot_tick=0;
+    bool snapshot_valid=false;
     std::vector<NorthStarVehicleWheelConfig> city_wheels;
     std::vector<NorthStarVehicleWheelState> city_wheel_states;
 };
@@ -160,6 +165,15 @@ void create_vehicle(std::uint32_t index,NorthStarVehicleRig const& rig,float yaw
         settings.mWheels.resize(rig.wheel_count);
         std::vector<std::pair<std::uint32_t,std::uint32_t>> drive_pairs;
         float total_drive=0.f;
+        float total_brake=0.f;
+        for(std::uint32_t wheel_index=0;wheel_index<rig.wheel_count;++wheel_index) {
+            float const weight=rig.wheels[wheel_index].brake_factor;
+            if(!std::isfinite(weight) || weight<0.f)
+                throw std::invalid_argument("Invalid Jolt vehicle brake coefficient");
+            total_brake+=weight;
+        }
+        if(total_brake<=0.f)
+            throw std::invalid_argument("Jolt vehicle requires braked wheels");
         float driven_count=0.f;
         for(std::uint32_t n=0;n<rig.wheel_count;++n) {
             auto const& wheel=rig.wheels[n];
@@ -172,7 +186,7 @@ void create_vehicle(std::uint32_t index,NorthStarVehicleRig const& rig,float yaw
                wheel.grip_lat<=0.f || wheel.grip_long<=0.f)
                 throw std::invalid_argument("Invalid Jolt wheel configuration");
             auto* w=new j::WheelSettingsWV;
-            w->mPosition=j::Vec3(wheel.mount[0],wheel.mount[1],wheel.mount[2]);
+            w->mPosition=northstarcpp::physics::jolt_math::to_jolt_xyz(wheel.mount[0],wheel.mount[1],wheel.mount[2]);
             w->mRadius=wheel.radius;
             w->mWidth=.25f;
             w->mSuspensionMinLength=std::max(.02f,wheel.rest_length-wheel.travel*.5f);
@@ -192,7 +206,7 @@ void create_vehicle(std::uint32_t index,NorthStarVehicleRig const& rig,float yaw
                 wheel.damper_rate/(2.f*std::sqrt(wheel.spring_rate*supported_mass)),.1f,2.f);
             w->mMaxSteerAngle=std::clamp(wheel.steer_factor,0.f,1.f)*.53f;
             w->mMaxBrakeTorque=rig.brake_force*wheel.radius*
-                wheel.brake_factor/std::max(1u,rig.wheel_count);
+                wheel.brake_factor/total_brake;
             w->mMaxHandBrakeTorque=0.f;
             w->mInertia=wheel.rotational_inertia;
             // Preserve Jolt default nonlinear tire friction curves.
@@ -281,6 +295,9 @@ void create_vehicle(std::uint32_t index,NorthStarVehicleRig const& rig,float yaw
     }
 }
 void destroy_vehicle(std::uint32_t index) {
+    for(auto const& [pawn,attachment]:mounted_occupants)
+        if(attachment.vehicle==index)
+            throw std::runtime_error("Vehicle has attached occupants");
     auto it=vehicles.find(index);
     if(it==vehicles.end())throw std::invalid_argument("Unknown Jolt vehicle");
     auto& iface=physics.GetBodyInterface();
@@ -404,6 +421,57 @@ void advance_city_vehicles(float dt) {
         iface.AddForce(city_body.id,j::Vec3(
             lateral,total_support,drive+braking+rolling));
     }
+}
+void prepare_vehicle_frame_samples() {
+    auto const& iface=physics.GetBodyInterface();
+    for(auto& [index,vehicle]:vehicles) {
+        if(index>=bodies.size()||!bodies[index].alive||
+           !bodies[index].resident)continue;
+        auto const body_id=bodies[index].id;
+        if(!vehicle.snapshot_valid) {
+            vehicle.previous_position=vehicle.current_position=
+                iface.GetPosition(body_id);
+            vehicle.previous_rotation=vehicle.current_rotation=
+                iface.GetRotation(body_id);
+            vehicle.snapshot_valid=true;
+        } else {
+            vehicle.previous_position=vehicle.current_position;
+            vehicle.previous_rotation=vehicle.current_rotation;
+        }
+    }
+}
+void capture_vehicle_frame_samples() {
+    auto const& iface=physics.GetBodyInterface();
+    for(auto& [index,vehicle]:vehicles) {
+        if(index>=bodies.size()||!bodies[index].alive||
+           !bodies[index].resident)continue;
+        vehicle.current_position=iface.GetPosition(bodies[index].id);
+        vehicle.current_rotation=iface.GetRotation(bodies[index].id);
+        ++vehicle.snapshot_tick;
+    }
+}
+void vehicle_interpolated_pose(std::uint32_t index,
+    NorthStarPhysicsVehiclePose& out,float& out_alpha,
+    std::uint64_t& out_tick) const {
+    vehicle_pose(index,out); // keeps authoritative current velocities
+    auto const& sample=vehicles.at(index);
+    out_alpha=std::clamp(static_cast<float>(elapsed/fixed_step),0.f,1.f);
+    out_tick=sample.snapshot_tick;
+    if(!sample.snapshot_valid||sample.snapshot_tick==0u)return;
+    auto const a=out_alpha;
+    auto const translation=sample.previous_position+
+        (sample.current_position-sample.previous_position)*double(a);
+    auto const rotation=sample.previous_rotation.SLERP(
+        sample.current_rotation,a);
+    auto const x=rotation.RotateAxisX();
+    auto const y=rotation.RotateAxisY();
+    auto const z=rotation.RotateAxisZ();
+    out.x=static_cast<float>(translation.GetX());
+    out.y=static_cast<float>(translation.GetY())-bodies[index].half;
+    out.z=static_cast<float>(translation.GetZ());
+    out.rotation[0]=x.GetX();out.rotation[1]=x.GetY();out.rotation[2]=x.GetZ();
+    out.rotation[3]=y.GetX();out.rotation[4]=y.GetY();out.rotation[5]=y.GetZ();
+    out.rotation[6]=z.GetX();out.rotation[7]=z.GetY();out.rotation[8]=z.GetZ();
 }
 void vehicle_pose(std::uint32_t index,NorthStarPhysicsVehiclePose& out) const {
     if(!vehicles.count(index))throw std::invalid_argument("Missing Jolt vehicle pose");

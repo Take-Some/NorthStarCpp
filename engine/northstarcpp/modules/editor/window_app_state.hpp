@@ -7,11 +7,35 @@ struct AppRuntimeState {
         : config(std::move(settings)), startup_report_(startup_report),
           runtime_services_(config,file_path) {}
     Options config;
+    // Presented in the existing renderer before the first gameplay frame.
+    startup_logos::Sequence startup_intro_;
+    std::unique_ptr<startup_logos::AudioPlayback> startup_intro_audio_;
     diagnostics::StartupReport* startup_report_=nullptr;
     bool runtime_faulted = false;
     mutable bool error_dialog_active = false;
     std::unique_ptr<diagnostics::FrameProfiler> frame_profiler;
+    std::unique_ptr<SkyAmbientQueries> sky_ambient_queries;
+    SkyEnvironmentFeedback sky_environment_feedback_{};
+    SkyWeatherProbes weather_probes_{};
+    SkyWindEvents wind_events_;
+    SceneFoliageAudio scene_foliage_audio_{};
+    SceneRainAudio scene_rain_audio_{};
+    bool scene_rain_audio_warned_=false;
+    acoustics::FoliageCanopyRuntime foliage_canopy_evidence_{};
+    bool scene_foliage_audio_warned_=false;
+    bool environment_weather_vfx_owned_=false;
+    int sky_feedback_weather_bin_=-1,sky_feedback_interior_bin_=-1,
+        sky_feedback_underwater_bin_=-1;
+    float cinematic_postfx_applied_underwater_=-1.f;
     std::unique_ptr<ScriptRuntime> script_runtime;
+    std::unique_ptr<player_mods::PlayerModHost> player_mod_host;
+    std::string player_mod_last_error;
+    std::uint64_t player_mod_events_delivered=0;
+    std::uint64_t player_mod_events_rejected=0;
+    Clock::time_point player_mod_heap_probe_last{};
+    // Player-scoped public API metadata registry (runtime capabilities only).
+    std::shared_ptr<api::EngineApiRegistry> runtime_engine_api_registry;
+    api::EngineApiRegistry::Lease runtime_engine_api_lease;
     // Reuse bounded UI JSON output storage across frame ticks.
     std::string ui_event_payload_scratch;
     std::unique_ptr<SceneAnimationPlayer> script_animations;
@@ -19,14 +43,24 @@ struct AppRuntimeState {
     // Dedicated render-only scratch. Reuse Scene and vehicle enumeration
     // capacities across frames; never mutate the authored PhysicsScene.
     Scene vehicle_visual_scene_scratch;
+    runtime_frame::AnimationOverrideScratch runtime_animation_overrides;
     std::vector<NorthStarVehicleState> vehicle_before_scratch;
     std::vector<NorthStarVehicleState> vehicle_after_scratch;
+    acoustics::AudioEmitterRegistry vehicle_audio_evidence_{};
     std::vector<NorthStarVehicleState> vehicle_draw_states_scratch;
     // Preserve parent transform memo allocations across frames.
     std::vector<std::pair<std::uint32_t,std::array<float,6>>>
         vehicle_parent_angles_scratch;
     std::unordered_map<std::uint64_t,std::pair<std::uint32_t,std::uint32_t>> script_vehicle_occupant_seats;
+    struct SeatCameraTracking {
+        std::uint64_t occupant=0;
+        std::uint32_t vehicle=UINT32_MAX;
+        float yaw_offset=0.f;
+        float last_input_yaw=0.f;
+        bool active=false;
+    } seat_camera_tracking;
     std::unordered_map<std::uint32_t,VehicleRigAsset> script_vehicle_rigs;
+    std::unordered_map<std::uint32_t,vehicle_damage::State> script_vehicle_damage;
     std::unordered_map<std::uint32_t,std::vector<std::uint32_t>> script_vehicle_visual_indices;
     std::unordered_map<std::uint32_t,std::vector<std::uint32_t>> script_vehicle_door_visual_indices;
     struct VehicleVisualFollower {
@@ -41,10 +75,25 @@ struct AppRuntimeState {
         float x,z,speed,radius;
     };
     std::unordered_map<std::uint32_t,VehicleTarget> script_vehicle_targets;
+    struct VehicleRoadRoute {
+        std::vector<VehicleTarget> stops;
+        // A red signal on departure from an approach stop blocks the
+        // transition to the next target; current target remains a stop line.
+        std::vector<std::uint32_t> signal_on_departure;
+        std::vector<std::uint8_t> lane_change_on_departure;
+        std::vector<float> lane_width_on_departure;
+        std::size_t current=0;
+    };
+    vehicle_traffic::JunctionController script_vehicle_junctions;
+    vehicle_traffic::VehicleAiScheduler script_vehicle_ai_lod;
+    std::optional<vehicle_traffic::RoadGraph> script_road_graph;
+    std::unordered_map<std::uint32_t,VehicleRoadRoute> script_vehicle_road_routes;
     std::unordered_set<std::uint32_t> script_vehicle_native;
     std::vector<SceneAnimationSample> script_animation_samples;
     std::unordered_map<std::size_t,SceneAnimationSample> script_animation_visuals;
     std::unique_ptr<AssetStore> script_assets;
+    std::shared_ptr<CharacterAppearanceRegistry> character_appearance_state=
+        std::make_shared<CharacterAppearanceRegistry>();
     std::unique_ptr<EcsWorld> script_ecs;
     std::unordered_map<std::uint64_t,std::size_t> script_entity_indices;
     std::unordered_map<NsEntity,std::uint64_t> script_handle_ids;
@@ -75,6 +124,7 @@ struct AppRuntimeState {
     // game-authored script pause. Neither survives Player termination.
     runtime_services::AppSimulationState runtime_state_;
     player_action_events::Tracker player_action_tracker_;
+    std::vector<player_action_events::Event> npc_character_actions_;
     float script_move_x=0.f, script_move_z=0.f;
     float script_yaw=0.f, script_pitch=0.f, script_eye_height=1.45f;
     std::optional<NorthStarRenderPostFxSettings> cinematic_postfx_original_;
@@ -90,6 +140,7 @@ struct AppRuntimeState {
     // Queue animation commands from scripts started before viewport init.
     std::unordered_map<std::uint64_t,float> script_model_animation_rates;
     std::unordered_map<std::uint64_t,std::string> script_model_visual_modes;
+    std::unordered_map<std::uint64_t,std::string> script_model_look_directions;
     std::unordered_map<std::uint64_t,std::string> script_model_bone_attachments;
     std::unordered_map<std::string,FpsAudioClip> script_audio_cache;
     std::unordered_map<std::string,std::vector<nac::Track>> script_nac_cache;
@@ -101,7 +152,11 @@ struct AppRuntimeState {
         gameplay::AIController controller;
         std::optional<player_animation::Controller> animation;
         std::uint64_t mesh_id=0;
+        std::string locomotion_clip;
+        player_action_events::Tracker motion;
+        Vector3 travel_intent{};
         Vector3 previous_position{0.f,0.f,0.f};
+        Vector3 measured_velocity{0.f,0.f,0.f};
         bool have_previous=false;
         bool motor_active=false;
         float visual_yaw=0.f;
@@ -115,6 +170,8 @@ struct AppRuntimeState {
         bool route_failed=false;
     };
     std::unordered_map<std::uint64_t,NpcRuntime> script_ai_controllers;
+    navigation::CrowdNeighborhood npc_crowd_neighborhood;
+    navigation::NavigationWorkBudget npc_navigation_work;
     std::vector<std::pair<std::uint64_t,gameplay::PossessionEvent>> npc_controller_event_scratch;
     std::uint64_t reported_controller_event_overruns_=0;
     std::array<std::uint8_t,NORTHSTARCPP_INPUT_MAX_KEYS> script_keys{};
@@ -166,11 +223,11 @@ struct AppRuntimeState {
     std::unique_ptr<TerrainPhysicsBridge> terrain_physics_bridge;
     std::unique_ptr<world::TerrainAsyncStreamer> terrain_async_streamer;
     std::unique_ptr<world::TerrainProvider> terrain_contact_provider;
+    std::shared_ptr<const world::TerrainEditDocument> terrain_authoring_asset;
     std::unique_ptr<world::TerrainStreamer> terrain_editor_streamer;
     PhysicsScene* terrain_attached_preview=nullptr;
     std::map<world::ChunkKey,world::TerrainChunk> terrain_visual_chunks;
     world::TerrainConfig terrain_settings{};
-    std::shared_ptr<const world::TerrainEditDocument> terrain_authoring_asset;
     world::Vec3d terrain_last_focus{};
     std::string terrain_follow_entity,terrain_material;
     fs::path terrain_config_path,terrain_edit_path;
@@ -212,6 +269,10 @@ struct AppRuntimeState {
     fs::file_time_type fps_ui_stamp_{};
     Clock::time_point fps_ui_probe_last_{};
     bool ui_mouse_down = false;
+    std::uint32_t qa_ui_capture_frames_=0;
+    bool qa_ui_capture_requested_=false;
+    bool qa_ui_capture_finished_=false;
+    bool ui_modal_input_active_ = false;
     bool fps_captured = false, fps_menu_visible = false;
     bool fps_previous_menu = false, fps_previous_jump = false,
          fps_previous_reload = false;

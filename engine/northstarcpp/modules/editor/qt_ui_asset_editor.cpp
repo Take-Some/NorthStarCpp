@@ -4,6 +4,8 @@
 #include <QDialog>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
+#include <QTabWidget>
 #include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -98,6 +100,10 @@ public:
         connect(designSystem,&QPushButton::clicked,this,
                 [this]{editDesignSystem();});
         designSystem->setEnabled(!shared_);
+        auto* htmlEditor=new QPushButton("CEF HTML / CSS...",left);
+        htmlEditor->setObjectName("uiAssetCefHtmlCss");
+        column->addWidget(htmlEditor);
+        connect(htmlEditor,&QPushButton::clicked,this,[this]{openHtmlCssEditor();});
         auto* sourceEditor=new QPushButton("Edit XML Source...",left);
         sourceEditor->setObjectName("uiAssetXmlSource");
         column->addWidget(sourceEditor);
@@ -218,6 +224,122 @@ protected:
         QDialog::reject();
     }
 private:
+    // HTML/CSS remains a trusted local asset under the same UI directory as
+    // this .nui. No file:// navigation and no duplicate Qt HTML renderer.
+    void openHtmlCssEditor() {
+        if(!preview_->supportsHtmlCss()) {
+            QMessageBox::information(this,"CEF HTML/CSS",
+                "Select the CEF engine.ui provider and restart the editor:\n"
+                "NORTHSTARCPP_UI_PROVIDER=cef, NORTHSTARCPP_UI_PLUGIN=<ui_cef.dll>.");
+            return;
+        }
+        QDir const directory=QFileInfo(path_).absoluteDir();
+        const auto candidates=directory.entryList(
+            QStringList{"*.html","*.htm"},QDir::Files,QDir::Name);
+        if(candidates.empty()) {
+            QMessageBox::information(this,"CEF HTML/CSS",
+                "No HTML assets found beside this .nui. Create a trusted "
+                "ui/*.html asset in the same directory first.");
+            return;
+        }
+        bool chosen=false;
+        auto const name=QInputDialog::getItem(this,"CEF HTML/CSS asset",
+            "HTML source from the same UI directory:",candidates,0,false,&chosen);
+        if(!chosen || !candidates.contains(name))return;
+        auto const htmlPath=directory.absoluteFilePath(name);
+        auto const cssPath=directory.absoluteFilePath(
+            QFileInfo(name).completeBaseName()+".css");
+        auto readBounded=[](QString const& path,int max,bool required)->QString {
+            QFile file(path);
+            if(!file.exists()&&!required)return {};
+            if(!file.open(QIODevice::ReadOnly)||file.size()>max||
+               (required && file.size()==0))
+                throw std::runtime_error("Cannot read bounded trusted HTML/CSS asset");
+            return QString::fromUtf8(file.readAll());
+        };
+        QString html,css;
+        try {
+            html=readBounded(htmlPath,262144,true);
+            css=readBounded(cssPath,131072,false);
+        }catch(std::exception const& e){
+            QMessageBox::warning(this,"CEF HTML/CSS",e.what());return;
+        }
+        QDialog dialog(this);
+        dialog.setObjectName("cefHtmlCssAssetEditor");
+        dialog.setWindowTitle(name+" - Chromium HTML/CSS");
+        dialog.resize(1290,780);
+        auto* outer=new QVBoxLayout(&dialog);
+        auto* split=new QSplitter(Qt::Horizontal,&dialog);
+        auto* tabs=new QTabWidget(split);
+        auto* htmlText=new QPlainTextEdit(tabs);
+        auto* cssText=new QPlainTextEdit(tabs);
+        htmlText->setObjectName("cefHtmlSource");
+        cssText->setObjectName("cefCssSource");
+        htmlText->setPlainText(html);
+        cssText->setPlainText(css);
+        htmlText->setReadOnly(shared_);
+        cssText->setReadOnly(shared_);
+        tabs->addTab(htmlText,"HTML5");
+        tabs->addTab(cssText,"CSS3");
+        auto* browser=new NativeUIPreview(split);
+        browser->setObjectName("cefHtmlLivePreview");
+        split->addWidget(tabs);
+        split->addWidget(browser);
+        split->setSizes({610,680});
+        outer->addWidget(split,1);
+        auto* status=new QLabel("Chromium off-screen HTML/CSS; trusted local UI assets only.",
+                               &dialog);
+        outer->addWidget(status);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|
+                                           QDialogButtonBox::Close,&dialog);
+        buttons->button(QDialogButtonBox::Save)->setEnabled(!shared_);
+        outer->addWidget(buttons);
+        QString renderedHtml;
+        auto redraw=[&]{
+            try {
+                if(htmlText->toPlainText()!=renderedHtml) {
+                    browser->showHtmlFragment(htmlText->toPlainText(),
+                                              cssText->toPlainText());
+                    renderedHtml=htmlText->toPlainText();
+                }else browser->applyCefStylesheet(cssText->toPlainText());
+                status->setText("CEF HTML5/CSS3 live preview / engine.ui HTML ABI 5");
+            }catch(std::exception const& e) {
+                status->setText(QString("CEF validation: %1").arg(e.what()));
+            }
+        };
+        QTimer debounce(&dialog);
+        debounce.setSingleShot(true);
+        debounce.setInterval(180);
+        QObject::connect(&debounce,&QTimer::timeout,&dialog,redraw);
+        QObject::connect(htmlText,&QPlainTextEdit::textChanged,
+                         &dialog,[&]{debounce.start();});
+        QObject::connect(cssText,&QPlainTextEdit::textChanged,
+                         &dialog,[&]{debounce.start();});
+        QObject::connect(buttons->button(QDialogButtonBox::Save),
+                         &QPushButton::clicked,&dialog,[&]{
+            if(shared_)return;
+            auto save=[&](QString const& filename,QString const& contents,int max) {
+                auto const bytes=contents.toUtf8();
+                if(bytes.size()>max || (max==262144 && bytes.isEmpty()))
+                    throw std::runtime_error("HTML/CSS source exceeds size limits");
+                QSaveFile output(filename);
+                if(!output.open(QIODevice::WriteOnly) ||
+                   output.write(bytes)!=bytes.size() || !output.commit())
+                    throw std::runtime_error("Failed to atomically save HTML/CSS");
+            };
+            try {
+                save(htmlPath,htmlText->toPlainText(),262144);
+                save(cssPath,cssText->toPlainText(),131072);
+                status->setText("HTML/CSS assets saved");
+            }catch(std::exception const& e){
+                QMessageBox::warning(&dialog,"CEF HTML/CSS",e.what());
+            }
+        });
+        QObject::connect(buttons->button(QDialogButtonBox::Close),
+                         &QPushButton::clicked,&dialog,&QDialog::accept);
+        redraw();
+        dialog.exec();
+    }
     int selected() const {
         auto* item=tree_->currentItem();
         if(!item)return -1;

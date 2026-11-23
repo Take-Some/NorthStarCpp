@@ -45,6 +45,16 @@ inline math::float4x4 skeletal_presentation_basis(
     return identity;
 }
 
+// Engine-local forward is +Z before the mesh presentation rotation. Undo
+// that proper rotation before converting to the imported skeleton basis.
+inline math::float3 skeletal_look_forward_in_rig(
+    math::float4x4 const& mesh_to_skeleton,
+    math::float4x4 const& presentation_basis) noexcept {
+    return mesh_to_skeleton.transform_direction({
+        presentation_basis.elements[0][2], presentation_basis.elements[1][2],
+        presentation_basis.elements[2][2]});
+}
+
 // A skinned scene object's CPU triangles still use NorthStarRenderCube,
 // while socket and GPU-skin pathways use mesh_world. Make the cube's 3x3
 // match the *same* presented world matrix (row-vector math -> cube layout).

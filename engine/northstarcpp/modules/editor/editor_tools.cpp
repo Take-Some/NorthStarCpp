@@ -81,7 +81,10 @@ void apply_gizmo(Scene& scene, std::size_t index, GizmoMode mode,
     if (mode != GizmoMode::translate && scene.version != 3)
         promote_to_v3(scene);
     auto& object = scene.objects[index];
-    float const delta = options.snap ? std::round(amount / step) * step : amount;
+    const bool snapped=options.snap || (options.use_per_mode_snaps &&
+        (mode==GizmoMode::translate?options.translation_snap:
+         mode==GizmoMode::rotate?options.rotation_snap:options.scale_snap));
+    float const delta = snapped ? std::round(amount / step) * step : amount;
     if (mode == GizmoMode::translate) {
         auto const direction=gizmo_axis(object,axis,options.local);
         object.position.x=std::clamp(object.position.x+direction.x*delta,-900000.f,900000.f);

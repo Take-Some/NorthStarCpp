@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<timecycle version="1">
+  <volume id="warehouse_fog" kind="fog" shape="box"
+          x="0" y="2" z="0" hx="18" hy="5" hz="24"
+          fade="4" strength="1" priority="20"
+          fogDensity="0.105" />
+  <volume id="roadside_mist" kind="fog" shape="sphere"
+          x="65" y="1" z="12" radius="25"
+          fade="7" strength="0.8" priority="10"
+          fogDensity="0.055" />
+</timecycle>

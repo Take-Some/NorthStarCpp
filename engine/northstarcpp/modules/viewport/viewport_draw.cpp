@@ -1,10 +1,28 @@
 #include "viewport_internal.hpp"
+#include "viewport_visibility_stage.hpp"
+#include "viewport_lighting_stage.hpp"
+#include "viewport_gpu_submit_stage.hpp"
+#include "viewport_geometry_stage.hpp"
+#include "../render/shared/weather/foliage_wind.hpp"
+#include "viewport_foot_contact_timeline.hpp"
+#include "viewport_native_clip_phase.hpp"
+#include <atomic>
+#include "../shared/console_diagnostics.hpp"
+#include "viewport_weapon_fx_lights.hpp"
+#include "viewport_weapon_fx_projected.hpp"
+#include "../render/shared/occlusion/visibility_pass.hpp"
+#include "viewport_native_visibility.hpp"
 #include <cstring>
 #include <cstdlib>
 #include <northstarcpp/camera_owner_clearance.hpp>
 #include <northstarcpp/player_camera_rig.hpp>
+#include <northstarcpp/task_scheduler.hpp>
+#include <future>
+#include <thread>
 
 namespace northstarcpp {
+#include "viewport_endorphin_bindings.inc"
+#include "viewport_endorphin_recovery.inc"
 // Optional per-entity authoring component uses one of the native YTD
 // albedo entry names. Unspecified map proxies derive their surface from
 // existing scene layer/actor names without changing collision or transforms.
@@ -35,9 +53,29 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     std::string const& terrain_material,
                     std::array<std::string,4> const& terrain_material_layers)
 {
+    state->authored_appearance.reconcile(scene, *state->appearance_registry,
+        [&](std::uint64_t id, std::exception const& error) {
+            state->warn_asset("Appearance scene component", std::to_string(id), error);
+        });
+    auto const appearance_snapshot = state->appearance_registry->active_paths_snapshot();
+    auto const& appearance_paths = *appearance_snapshot;
     // Scratch is reset before the host issues any new provider upload.
     // Its allocations are retained for the next frame, never shared across Viewports.
     state->frame_scratch.begin_frame();
+    static const bool qa_render_breakdown=std::getenv(
+        "NORTHSTARCPP_QA_RENDER_BREAKDOWN")!=nullptr;
+    using RenderClock=std::chrono::steady_clock;
+    const auto qa_r0=qa_render_breakdown?RenderClock::now():RenderClock::time_point{};
+    // Actor-local render identity is invariant for this draw. Querying
+    // scene_pawn::is_local inside the per-object loop scanned the entire
+    // component array repeatedly (quadratic in dense City scenes).
+    // Resolve once, including pawn validity and controller precedence.
+    const auto localPawnIndex=scene_pawn::local_index(scene);
+    const std::uint64_t localPawnId=localPawnIndex?
+        scene.objects[*localPawnIndex].node.id:0u;
+    const auto localPawn=[localPawnId](SceneObject const& object) noexcept {
+        return localPawnId!=0u && object.node.id==localPawnId;
+    };
     // Preload MT28 original meshes and their YMAT/YTD dependencies on the
     // single background decoder, before submitting visible objects.
     if(state->native_model_preloader && !state->vehicle_models_prewarm_queued) {
@@ -61,33 +99,28 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     state->last_native_frame=now;
     if(paused)delta=0.f;
     auto& skeletal_frame=state->skeletal_frame;
-    diagnostics::FrameProfileScope::measure_current(diagnostics::FrameStage::animation,
-        [&] { skeletal_frame.prepare(scene); });
-    if(skeletal_frame.has_cycles)
-        std::fprintf(stderr,"[WARN] [engine.scene] Cyclic bone attachment ignored\n");
-    // Script-authored locomotion overrides the saved scene component without
-    // mutating project assets. Preserve the source graph when the override ends.
-    for(auto const& [entity_id,override]:state->script_animation_overrides) {
-        if(override.clip_reference.empty())continue;
-        skeletal_frame.animations[entity_id]=override.clip_reference;
-        skeletal_frame.graphs.erase(entity_id);
-    }
+    auto& frame_index=state->frame_builder;
+    const bool runtime_camera=camera_pose && !gizmo && (selected==-2 || fps);
+    const bool first_person_visual=camera_pose && !gizmo &&
+        (!camera_pose->director_mode ||
+         *camera_pose->director_mode==CameraMode::first_person);
+    RECT client{};
+    const float camera_aspect=first_person_visual &&
+        GetClientRect(state->window_handle,&client) && client.bottom>client.top?
+        float(client.right-client.left)/float(client.bottom-client.top):1.f;
+    const bool trace_ads=std::getenv("NORTHSTARCPP_TRACE_ADS_VISIBILITY")!=nullptr;
+    const bool qa_weapon_frames=std::getenv("NORTHSTARCPP_QA_WEAPON_FRAMES")!=nullptr;
+    // Process-level trace flag; never query the CRT once per scene object.
+    static const bool trace_armament=std::getenv("NORTHSTARCPP_TRACE_ARMAMENT")!=nullptr;
+
+    prepare_animation_frame(scene,first_person_visual);
     auto const& animation_bindings=skeletal_frame.animations;
     auto const& graph_bindings=skeletal_frame.graphs;
-    state->grip_presets.clear();
-    for(auto const& component:scene.components) {
-        if(component.version==1 && component.entity_id &&
-           component.type=="engine.model.weapon_grip" &&
-           (component.payload=="pistol" || component.payload=="rifle"))
-            state->grip_presets[component.entity_id]=component.payload;
-    }
-    auto& frame_index=state->frame_builder;
-    frame_index.prepare(scene,state->world_surfaces_ready,camera_pose && !gizmo);
-    // Runtime camera/owner collision is independent of Jolt body movement.
-    // Do not hide head vertices: move the VIEW outside its own capsule.
     std::optional<CameraPose> owner_safe_camera;
-    if(camera_pose && !gizmo && (selected==-2 || fps)) {
-        if(auto const local=scene_pawn::local_index(scene)) {
+    // CameraDirector has already resolved owner clearance for its final pose.
+    // Only legacy cameras submitted without a director need a viewport fallback.
+    if(runtime_camera && !camera_pose->director_mode) {
+        if(auto const local=localPawnIndex) {
             auto const& owner=scene.objects[*local];
             bool full_body_view=false;
             for(auto const& visual:scene.objects) {
@@ -136,10 +169,31 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         }
     }
 
-    if(std::getenv("NORTHSTARCPP_TRACE_ARMAMENT") && camera_pose) {
+    // The local first-person skin and its attachments share a short render near plane.
+    if(runtime_camera && first_person_visual) {
+        if(auto const local=localPawnIndex) {
+            auto const owner_id=scene.objects[*local].node.id;
+            bool has_local_viewmodel=false;
+            for(auto const& visual:scene.objects) {
+                if(visual.node.visible &&
+                   (visual.node.id==owner_id || visual.node.parent==owner_id) &&
+                   frame_index.first_person(visual.node.id)) {
+                    has_local_viewmodel=true;
+                    break;
+                }
+            }
+            if(has_local_viewmodel) {
+                if(!owner_safe_camera)owner_safe_camera=*camera_pose;
+                owner_safe_camera->near_plane=
+                    camera_collision::viewmodel_near_plane(camera_pose->near_plane);
+                camera_pose=&*owner_safe_camera;
+            }
+        }
+    }
+    if(trace_armament && camera_pose) {
         static unsigned camera_frames=0;
         if(camera_frames++<18u || camera_frames%40u==0u)
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[INFO] [engine.viewport] final_render_eye"
                 " pos=(%.3f,%.3f,%.3f) adjusted=%u"
                 " fov=%.1f near=%.3f\n",
@@ -193,37 +247,43 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     };
     // Native drawable sections carry their own YMAT references; they must
     // be rendered through UV/PBR batches even without an authored override.
-    bool has_native_materials=false;
-    if(state->project_assets) for(auto const& object:scene.objects) {
-        auto path=object.node.asset.substr(0,object.node.asset.find('@'));
-        if(path.size()>=4 &&
-           (path.compare(path.size()-4,4,".ydd")==0 ||
-            path.compare(path.size()-4,4,".ydr")==0)) {
-            has_native_materials=true;
-            break;
-        }
-    }
-    if((frame_index.has_materials() || has_native_materials) &&
-       !state->material_api && !state->material_api_v2) {
-        if(state->module->provider()=="d3d12") {
-            // D3D12 retains its native skydome/HUD path for scenes without
-            // authored PBR assets. Until its optional material extension
-            // is present, use D3D11 rather than drawing UV-less proxies.
-            state->fallback_to_d3d11();
-            if(state->retained_sky) {
-                auto original_sky=*state->retained_sky;
-                set_sky(original_sky);
+    // Skip the scene-wide native-extension probe when the provider already
+    // exposes the material ABI. In large benchmark scenes this otherwise
+    // performs thousands of redundant checks on every rendered frame.
+    if(!state->material_api && !state->material_api_v2) {
+        bool has_native_materials=false;
+        if(state->project_assets && !frame_index.has_materials())
+            for(auto const& object:scene.objects) {
+                auto const& asset=object.node.asset;
+                auto const end=asset.find('@');
+                if(end>=4u &&
+                   (asset.compare(end-4u,4u,".ydd")==0 ||
+                    asset.compare(end-4u,4u,".ydr")==0)) {
+                    has_native_materials=true;
+                    break;
+                }
             }
+        if(frame_index.has_materials() || has_native_materials) {
+            if(state->module->provider()=="d3d12") {
+                // D3D12 retains its native skydome/HUD path for scenes without
+                // authored PBR assets. Until its optional material extension
+                // is present, use D3D11 rather than drawing UV-less proxies.
+                state->fallback_to_d3d11();
+                if(state->retained_sky) {
+                    auto original_sky=*state->retained_sky;
+                    set_sky(original_sky);
+                }
+            }
+            if(!state->material_api && !state->material_api_v2)
+                throw std::runtime_error(
+                    "Active engine.render provider lacks native UV/PBR materials ABI");
         }
-        if(!state->material_api && !state->material_api_v2)
-            throw std::runtime_error(
-                "Active engine.render provider lacks native UV/PBR materials ABI");
     }
-    auto& material_draws=state->frame_scratch.material_draws;
     auto& skin_batches=state->skin_batches;
     skin_batches.begin_frame();
     auto& rigid_draws=state->rigid_draw_scratch;
     rigid_draws.clear();
+    state->rigid_material_sources.clear();
     auto material_vertices=[&](std::string const& ref)
         ->std::vector<NorthStarMaterialVertex>& {
         return state->frame_scratch.material_vertices(ref);
@@ -257,6 +317,98 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         scene_world->source().objects.size() <= scene.objects.size();
     auto const authored_count = physics ? physics->authored_object_count() :
         (scene_world ? scene_world->source().objects.size() : scene.objects.size());
+    #include "viewport_predictive_gpu.inc"
+    const bool predictive_model_preload_enabled=
+        std::getenv("NORTHSTARCPP_QA_DISABLE_PREDICTIVE_MODEL_PRELOAD")==nullptr;
+    if(streaming && state->native_model_preloader && camera_pose &&
+       predictive_model_preload_enabled) {
+        // SceneWorld selects resident cells at both current camera position
+        // and predicted velocity/lookahead position. Decode a bounded number
+        // of not-yet-visible original YDR/YDD bundles now, on the two model
+        // workers, rather than only when the camera first sees their sector.
+        // Foreground decodes always retain priority. A speculation limit of
+        // four CPU bundles prevents pinning hundreds of gigantic YTD arrays.
+        auto& worker=*state->native_model_preloader;
+        // Completed speculative decode results are not pinned forever if
+        // the camera changes direction before reaching a predicted sector.
+        worker.prune_stale_requests();
+        const auto& residents=scene_world->resident_indices();
+        const auto cap=viewport_detail::NativeModelPreloader::max_background_jobs;
+        // Do not compete with an urgent backlog. Prediction is surplus
+        // capacity, never a reason to delay a visible native model.
+        const auto total_jobs=worker.outstanding();
+        // Background CPU work is admission-controlled by actual foreground
+        // queue pressure. Decoding 160 MiB future materials while 20+ urgent
+        // source models await a worker makes the current camera less stable.
+        const auto urgent_depth=worker.foreground_queue_depth();
+        const bool idle_capacity=total_jobs<16 && urgent_depth<=1;
+        if(std::getenv("NORTHSTARCPP_QA_PREDICTIVE_PRELOAD")) {
+            static std::uint64_t qa_preload_admission_frame=0;
+            if(++qa_preload_admission_frame<=3 ||
+               qa_preload_admission_frame%120==0)
+                std::fprintf(stderr,
+                    "[QA] [engine.predictive_admission] frame=%llu"
+                    " allowed=%u urgent=%zu queued=%zu background=%zu\n",
+                    static_cast<unsigned long long>(qa_preload_admission_frame),
+                    unsigned(idle_capacity),urgent_depth,total_jobs,
+                    worker.background_outstanding());
+        }
+        if(!residents.empty() && idle_capacity &&
+           worker.background_outstanding()<cap) {
+            const auto available=cap-worker.background_outstanding();
+            const auto n=std::min<std::size_t>(192,residents.size());
+            std::vector<std::pair<float,std::size_t>> candidates;
+            candidates.reserve(16);
+            const auto origin=state->native_predictive_prefetch_cursor%
+                residents.size();
+            for(std::size_t k=0;k<n;++k) {
+                const auto index=residents[(origin+k)%residents.size()];
+                if(index>=scene.objects.size() ||
+                   scene_world->object_visible(index))continue;
+                const auto& object=scene.objects[index];
+                if(object.mass>0.f)continue; // dynamic Pawns stay urgent
+                const auto& ref=object.node.asset;
+                if(ref.empty() || state->cached_meshes.count(ref) ||
+                   worker.contains(ref))continue;
+                const auto at=ref.find('@');
+                const auto asset=ref.substr(0,at);
+                if(asset.size()<4 ||
+                   (asset.compare(asset.size()-4,4,".ydr")!=0 &&
+                    asset.compare(asset.size()-4,4,".ydd")!=0))continue;
+                const auto dx=object.position.x-camera_pose->position.x;
+                const auto dy=object.position.y-camera_pose->position.y;
+                const auto dz=object.position.z-camera_pose->position.z;
+                const auto d2=dx*dx+dy*dy+dz*dz;
+                if(!std::isfinite(d2))continue;
+                candidates.emplace_back(d2,index);
+            }
+            state->native_predictive_prefetch_cursor=(origin+n)%
+                residents.size();
+            std::sort(candidates.begin(),candidates.end());
+            std::size_t started=0;
+            for(auto const& candidate:candidates) {
+                if(started>=std::min<std::size_t>(2,available))break;
+                auto const& ref=scene.objects[candidate.second].node.asset;
+                if(!viewport_detail::safe_native_preload_reference(
+                       ref,state->source_project_root))continue;
+                if(worker.enqueue(ref,false))++started;
+            }
+            state->native_predictive_prefetch_started+=started;
+            state->native_predictive_prefetch_deferred+=
+                candidates.size()>started?candidates.size()-started:0;
+            if(std::getenv("NORTHSTARCPP_QA_PREDICTIVE_PRELOAD")) {
+                static std::uint64_t qa_predictive_frames=0;
+                if(++qa_predictive_frames<=3 || qa_predictive_frames%120==0)
+                    std::fprintf(stderr,
+                        "[QA] [engine.predictive_residency] frame=%llu"
+                        " scanned=%zu candidates=%zu enqueued=%zu"
+                        " background=%zu total=%zu\n",
+                        static_cast<unsigned long long>(qa_predictive_frames),
+                        n,candidates.size(),started,
+                        worker.background_outstanding(),worker.outstanding());
+            }
+        }
+    }
     if (streaming) {
         // Per-scene CPU mesh storage must obey verified cell residency.
         // The D3D11 provider uploads the currently submitted triangle list
@@ -271,7 +423,10 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         active_meshes.begin(scene_world->visible_indices().size() +
             spawned_count+1);
         auto include_mesh=[&](std::size_t i) {
-            active_meshes.include(scene.objects[i].node.asset);
+            auto const& object=scene.objects[i];
+            auto const equipped=appearance_paths.find(object.node.id);
+            active_meshes.include(equipped==appearance_paths.end()?
+                object.node.asset:equipped->second);
         };
         for(auto const i:scene_world->visible_indices())include_mesh(i);
         // Spawned objects are persistent runtime entities, not authored cells.
@@ -294,42 +449,36 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         // Release borrowed string_views before the caller can change Scene.
         // Retain asset key views until GPU submission finishes.
     }
-    std::unordered_set<std::uint64_t> character_entities;
-    if(gizmo) for(auto const& c:scene.components)
-        if(c.type==player_character::pawn_type && c.entity_id)
-            character_entities.insert(c.entity_id);
-    // A visualized Pawn must not render a solid placeholder capsule on top of
-    // its own SkeletalMesh. Its collider is drawn separately by the collision
-    // debug overlay, and its child visual owns the render/picking triangles.
-    std::unordered_set<std::uint64_t> visualized_pawns;
-    if(gizmo && !character_entities.empty()) {
-        std::unordered_map<std::uint64_t,std::uint64_t> parents;
-        parents.reserve(scene.objects.size());
-        for(auto const& object:scene.objects)
-            parents.emplace(object.node.id,object.node.parent);
-        for(auto const& object:scene.objects) {
-            if(!object.node.visible || object.node.asset.empty() ||
-               state->invalid_meshes.count(object.node.asset))continue;
-            auto parent=object.node.parent;
-            for(std::size_t depth=0;parent && depth<scene.objects.size();++depth) {
-                if(character_entities.count(parent)) {
-                    visualized_pawns.insert(parent);
-                    break;
-                }
-                auto it=parents.find(parent);
-                if(it==parents.end() || it->second==parent)break;
-                parent=it->second;
-            }
-        }
-    }
-
+    // Geometry indices are prepared once and borrowed by the actor loop.
+    auto geometry_frame=viewport_detail::prepare_geometry_frame(
+        scene,physics!=nullptr,gizmo!=nullptr,state->invalid_meshes);
+    auto const& visual_yaw_by_id=geometry_frame.visual_yaw_by_id;
+    auto const& character_entities=geometry_frame.character_entities;
+    auto const& visualized_pawns=geometry_frame.visualized_pawns;
+    // Conservative CPU broad-phase for runtime AND editor scene navigation.
+    // Only simple static cubes with known authored extents may be rejected.
+    // Native meshes, selection, physics bodies, attachments, collision tools,
+    // viewmodels and unknown bounds always retain their original draw path.
+    auto visibility_frame=viewport_detail::prepare_visibility_frame(
+        camera_pose,gizmo,selected,state->window_handle);
+    auto& visibility_pass=visibility_frame.pass;
+    const bool editorCulling=visibility_frame.editor_culling;
+    const auto qa_r1=qa_render_breakdown?RenderClock::now():qa_r0;
+    // Poll each unresolved shared YDR once per frame; do not run the
+    // filesystem security/path checks for each of its world placements.
+    // Borrowed names outlive this function through its const Scene input.
+    std::unordered_set<std::string_view> unresolved_native_this_frame;
+    unresolved_native_this_frame.reserve(256);
+    std::size_t qa_native_unique_checks=0,qa_native_pending_skips=0;
+    double qa_native_path_ms=0.;
+    std::size_t secondary_motion_budget=8;
     for (auto const i : skeletal_frame.order) {
-        if(std::getenv("NORTHSTARCPP_TRACE_ARMAMENT") &&
+        if(trace_armament &&
            skeletal_frame.attachments.count(scene.objects[i].node.id)) {
             static unsigned trace_count=0;
             if(trace_count++<14u || trace_count%40u==0u) {
                 auto const& item=scene.objects[i];
-                std::fprintf(stderr,"[INFO] [engine.viewport]"
+                northstarcpp::diagnostics::console::logf("[INFO] [engine.viewport]"
                     " attached_input id=%llu asset='%s' visible=%u size=%.3f"
                     " index=%zu authored=%zu streamed=%u\\n",
                     static_cast<unsigned long long>(item.node.id),
@@ -339,10 +488,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         }
         // Keep the selected editor entity editable even when HLOD substitutes
         // its authored draw; the proxy is still allowed behind selection.
-        if (streaming && i<authored_count && !scene_world->object_visible(i) &&
+        // A bone-attached actor follows its animated owner. Its original
+        // authored world cell is obsolete once the weapon is equipped.
+        auto const& object=scene.objects[i];
+        auto const* view=frame_index.first_person(object.node.id);
+        auto const binding=skeletal_frame.attachments.find(object.node.id);
+        bool const bone_attached=binding!=skeletal_frame.attachments.end();
+        if (streaming && !view && !bone_attached && i<authored_count &&
+            !scene_world->object_visible(i) &&
             (selected<0 || i!=static_cast<std::size_t>(selected)))
             continue;
-        auto const& object = scene.objects[i];
         current_pick_entity=object.node.id;
         if(collect_pick && current_pick_entity &&
            !state->pick_entity_actor.emplace(current_pick_entity,
@@ -354,114 +509,55 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         if (!object.node.visible) continue;
         // Detail controls native asset draw distance, never mesh reduction.
         // Cinematic renders the original triangles at all authored distances.
-        if(camera_pose && !gizmo && state->detail_level!="cinematic" &&
-           !scene_pawn::is_local(scene,object)) {
+        if(camera_pose && !gizmo && !view && state->detail_level!="cinematic" &&
+           !localPawn(object)) {
             auto const& asset=object.node.asset;
-            auto const path=asset.substr(0,asset.find('@'));
-            bool const native=path.size()>=4 &&
-                (path.compare(path.size()-4,4,".ydr")==0 ||
-                 path.compare(path.size()-4,4,".ydd")==0);
+            auto const end=asset.find('@');
+            bool const native=end>=4u &&
+                (asset.compare(end-4u,4u,".ydr")==0 ||
+                 asset.compare(end-4u,4u,".ydd")==0);
             if(native) {
                 float const max_distance=state->detail_level=="balanced"?180.f:
                     state->detail_level=="high"?480.f:1200.f;
-                auto const dx=object.position.x-camera_pose->position.x;
-                auto const dy=object.position.y-camera_pose->position.y;
-                auto const dz=object.position.z-camera_pose->position.z;
+                // The attachment's camera distance is measured from its
+                // parent, never from the weapon's obsolete spawn transform.
+                auto const anchor=bone_attached?
+                    skeletal_frame.attachment_anchor(scene,object.node.id)
+                        .value_or(object.position):object.position;
+                auto const dx=anchor.x-camera_pose->position.x;
+                auto const dy=anchor.y-camera_pose->position.y;
+                auto const dz=anchor.z-camera_pose->position.z;
                 if(dx*dx+dy*dy+dz*dz>max_distance*max_distance)continue;
             }
         }
-        if ((fps || (camera_pose && selected==-2)) && scene_pawn::is_local(scene,object)) continue;
-        Vector3 position = object.position;
-        auto const* view=frame_index.first_person(object.node.id);
+        if((fps || (camera_pose && selected==-2)) && !view &&
+           localPawn(object))continue;
         bool const fps_arms=view && camera_pose;
         bool const fps_body=fps_arms && view->full_body;
-        if(fps_arms && !fps_body) {
-            auto const yaw=camera_pose->yaw,pitch=camera_pose->pitch;
-            auto const d=view->forward;
-            // The camera is a separate scene/rig entity. Only the submitted
-            // mesh transform follows its view; the actor remains at its Pawn.
-            position={
-                camera_pose->position.x+std::sin(yaw)*std::cos(pitch)*d,
-                camera_pose->position.y-view->drop+std::sin(pitch)*d,
-                camera_pose->position.z+std::cos(yaw)*std::cos(pitch)*d
-            };
-        }
-        NorthStarRenderCube cube{position.x, position.y, position.z, object.size, object.color,
-            {1.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f}};
-        if (physics) {
-            auto const rotation = physics->orientation(i);
-            for (unsigned axis = 0; axis < 3; ++axis)
-                for (unsigned component = 0; component < 3; ++component)
-                    cube.rotation[axis * 3 + component] = rotation.elements[axis][component];
-        }
-        if (scene.version == 3) {
-            // Dynamic bodies may carry a temporary mesh-only facing yaw.
-            // Physics retains the Jolt capsule transform (no teleport/rotate).
-            if(physics && object.mass>0.f) {
-                auto override=std::find_if(scene.components.begin(),
-                    scene.components.end(),[&](SceneComponentBlob const& item) {
-                        return item.entity_id==object.node.id &&
-                            item.type=="engine.model.visual_yaw" &&
-                            item.version==1 &&
-                            item.payload.size()==sizeof(float);
-                    });
-                if(override!=scene.components.end()) {
-                    float yaw=0.f;
-                    std::memcpy(&yaw,override->payload.data(),sizeof(yaw));
-                    if(std::isfinite(yaw) && std::abs(yaw)<=6.284f) {
-                        auto const sn=std::sin(yaw),cs=std::cos(yaw);
-                        const float basis[9]{
-                            cs,0.f,sn, 0.f,1.f,0.f, -sn,0.f,cs};
-                        std::copy(std::begin(basis),std::end(basis),
-                                  std::begin(cube.rotation));
-                    }
-                }
+        if(visibility_pass && !fps_arms && !bone_attached &&
+           object.mass==0.f && object.node.asset.empty() &&
+           !localPawn(object) &&
+           (selected<0 || i!=static_cast<std::size_t>(selected))) {
+            float radius=std::max(8.f,std::abs(object.size)*2.f);
+            if(editorCulling && scene.version>=3) {
+                const float scale=std::max({std::abs(object.node.scale.x),
+                    std::abs(object.node.scale.y),
+                    std::abs(object.node.scale.z),1.f});
+                // Conservative bounds: never cull a partially visible
+                // rotated, scaled or near-plane-intersecting proxy.
+                radius*=scale;
             }
-            // Static authored transforms use Euler XYZ. Dynamic bodies retain
-            // their provider-authoritative physics orientation.
-            if (!physics || object.mass == 0.f) {
-                constexpr float radians = 0.01745329251994329577f;
-                float const x = object.node.rotation.x * radians;
-                float const y = object.node.rotation.y * radians;
-                float const z = object.node.rotation.z * radians;
-                float const sx = std::sin(x), cx = std::cos(x);
-                float const sy = std::sin(y), cy = std::cos(y);
-                float const sz = std::sin(z), cz = std::cos(z);
-                float const basis[9] = {
-                    cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
-                    sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
-                    -sy, cy * sx, cy * cx
-                };
-                std::copy(std::begin(basis), std::end(basis),
-                          std::begin(cube.rotation));
-            }
-            if(fps_arms && !fps_body) {
-                // Same authored mesh and skeletal animation; only view-space
-                // orientation changes. No second arms asset is loaded.
-                auto const yaw=camera_pose->yaw;
-                auto const pitch=view->arm_pitch*0.01745329251994329577f
-                    -camera_pose->pitch;
-                float const sx=std::sin(pitch),cx=std::cos(pitch);
-                float const sy=std::sin(yaw),cy=std::cos(yaw);
-                float const basis[9]={
-                    cy, sy*sx, sy*cx,
-                    0.f, cx, -sx,
-                    -sy, cy*sx, cy*cx
-                };
-                std::copy(std::begin(basis),std::end(basis),
-                          std::begin(cube.rotation));
-            }
-            float const scale[3] = {object.node.scale.x, object.node.scale.y,
-                                    object.node.scale.z};
-            for (unsigned row = 0; row != 3; ++row)
-                for (unsigned column = 0; column != 3; ++column)
-                    cube.rotation[row * 3 + column] *= scale[column];
+            if(!visibility_pass->visible({
+                object.position.x,object.position.y,object.position.z,radius}))
+                continue;
         }
+        auto cube=viewport_detail::prepare_actor_transform(scene,i,physics,
+            visual_yaw_by_id,view,camera_pose);
+        Vector3 position{cube.x,cube.y,cube.z};
         // Child geometry remains local to its own YDD pivot; the parent hand
         // provides the complete world-space rotation and translation.
-        if(auto it=skeletal_frame.attachments.find(object.node.id);
-           it!=skeletal_frame.attachments.end()) {
-            auto const& a=it->second;
+        if(bone_attached) {
+            auto const& a=binding->second;
             const auto resolved=skeletal_frame.attachment_transform(a,camera_pose);
             if(!resolved)continue;
             auto const& transform=*resolved;
@@ -471,7 +567,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             cube.x=position.x;cube.y=position.y;cube.z=position.z;
             if(object.size<=0.f)continue;
             if(state->reported_socket_attachments.insert(object.node.id).second)
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [engine.scene] bone_attachment=PASS child=%llu parent=%llu joint=%s at=(%.3f,%.3f,%.3f) axis_z=(%.3f,%.3f,%.3f)\n",
                     static_cast<unsigned long long>(object.node.id),
                     static_cast<unsigned long long>(a.parent),
@@ -512,7 +608,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 viewport_detail::append_procedural_geometry(
                     batch,geometry,object,cube,pick_triangles,
                     collect_pick,current_pick_entity,pick_complete);
-                if(static_cast<int>(i)==selected || (selected==-2 && scene_pawn::is_local(scene,object)))
+                if(static_cast<int>(i)==selected || (selected==-2 && localPawn(object)))
                     focus=position;
                 continue;
             }
@@ -537,7 +633,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 auto const& v=mesh_vertices.back();
                 add_pick({v.x,v.y,v.z});
             }
-            if(static_cast<int>(i)==selected || (selected==-2 && scene_pawn::is_local(scene,object)))
+            if(static_cast<int>(i)==selected || (selected==-2 && localPawn(object)))
                 focus=position;
             continue;
         }
@@ -545,7 +641,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         // without an authored model. The Inspector is the source of truth
         // for player geometry, including prefab child nodes. In the editor,
         // an unbound player remains selectable in Outliner but is not a cube.
-        std::string resource_path=object.node.asset;
+        // Borrow the scene's immutable asset name; avoid a heap copy per
+        // visible placement per frame (important for >17k city instances).
+        // A single scene entity renders its slot-composed YDD under a stable
+        // animation identity. The virtual resource uses the normal GPU/CPU
+        // skinned-mesh caching pipeline; only the model key changes on equip.
+        auto const equipped=appearance_paths.find(object.node.id);
+        std::string appearance_path=equipped==appearance_paths.end()?
+            std::string{}:equipped->second;
+        std::string const& resource_path=appearance_path.empty()?
+            object.node.asset:appearance_path;
         if(resource_path.empty() && gizmo &&
            visualized_pawns.count(object.node.id)) {
             if(static_cast<int>(i)==selected)focus=position;
@@ -568,14 +673,18 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             // Renderer extension unavailable or triangle budget exhausted;
             // fall through to the old cube proxy rather than hiding the actor.
             if(state->warned_unbound_players.insert(object.node.id).second)
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WARN] [editor.viewport] Pawn ID %llu has no model asset; "
                     "using fallback proxy (assign a YDD/YDR/OBJ).\n",
                     static_cast<unsigned long long>(object.node.id));
             // Proceed to the fallback proxy.
         }
         auto const selector=resource_path.find('@');
-        auto const extpath=resource_path.substr(0,selector);
+        std::string_view const extpath(resource_path.data(),
+            selector==std::string::npos?resource_path.size():selector);
+        const bool is_native_asset=extpath.size()>4 &&
+            (extpath.compare(extpath.size()-4,4,".ydd")==0 ||
+             extpath.compare(extpath.size()-4,4,".ydr")==0);
         bool const is_scene_mesh=extpath.size()>4 &&
             (extpath.compare(extpath.size()-4,4,".obj")==0 ||
              extpath.compare(extpath.size()-4,4,".ydd")==0 ||
@@ -593,11 +702,19 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             }
             auto found=state->cached_meshes.find(resource_path);
             if (found==state->cached_meshes.end()) {
+                if(!unresolved_native_this_frame.emplace(resource_path).second) {
+                    ++qa_native_pending_skips;
+                    continue;
+                }
+                ++qa_native_unique_checks;
                 try {
-                // Directory-backed projects must not follow symlink/junction
-                // redirections when loading authored mesh assets.
-                if (!state->source_project_root.empty()) {
-                    auto relative=std::filesystem::u8path(extpath);
+                const auto qa_path_start=qa_render_breakdown?
+                    RenderClock::now():RenderClock::time_point{};
+                // Native YDD/YDR paths are validated by the decoder worker
+                // directly before file access. OBJ still retains synchronous
+                // symlink and traversal validation here.
+                if (!is_native_asset && !state->source_project_root.empty()) {
+                    auto relative=std::filesystem::u8path(std::string(extpath));
                     if(relative.is_absolute())
                         throw std::invalid_argument("Invalid absolute scene OBJ reference");
                     auto cursor=state->source_project_root;
@@ -611,6 +728,9 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             throw std::invalid_argument("Redirected OBJ mesh asset");
                     }
                 }
+                if(qa_render_breakdown)
+                    qa_native_path_ms+=std::chrono::duration<double,std::milli>(
+                        RenderClock::now()-qa_path_start).count();
                 if(extpath.compare(extpath.size()-4,4,".ydd")==0 ||
                    extpath.compare(extpath.size()-4,4,".ydr")==0) {
                     auto const t_native=std::chrono::steady_clock::now();
@@ -620,27 +740,36 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     if(!state->native_model_preloader)
                         throw std::runtime_error("Native model preloader unavailable");
                     std::optional<NativeModelResource> decoded;
-                    std::exception_ptr failure;
-                    auto const status=state->native_model_preloader->take(
-                        resource_path,decoded,failure);
-                    if(status==viewport_detail::NativeModelPreloader::Status::missing) {
-                        state->native_model_preloader->enqueue(resource_path,true);
-                        continue;
+                    // Reuse a full original bundle decoded for a future cell.
+                    // Its material images were moved into stable project cache
+                    // before predictive GPU staging began.
+                    auto predicted=state->predictive_models.find(resource_path);
+                    if(predicted!=state->predictive_models.end()) {
+                        decoded.emplace(std::move(predicted->second));
+                        state->predictive_models.erase(predicted);
+                    } else {
+                        std::exception_ptr failure;
+                        auto const status=state->native_model_preloader->take(
+                            resource_path,decoded,failure);
+                        if(status==viewport_detail::NativeModelPreloader::Status::missing) {
+                            state->native_model_preloader->enqueue(resource_path,true);
+                            continue;
+                        }
+                        if(status==viewport_detail::NativeModelPreloader::Status::pending)
+                            continue;
+                        if(status==viewport_detail::NativeModelPreloader::Status::failed)
+                            std::rethrow_exception(failure);
                     }
-                    if(status==viewport_detail::NativeModelPreloader::Status::pending)
-                        continue;
-                    if(status==viewport_detail::NativeModelPreloader::Status::failed)
-                        std::rethrow_exception(failure);
                     if(!decoded)
                         throw std::runtime_error("Empty decoded native model");
                     auto native=std::move(*decoded);
                     auto const native_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now()-t_native).count();
-                    if(native_ms>100)std::fprintf(stderr,
+                    if(native_ms>100)northstarcpp::diagnostics::console::logf(
                         "[PERF] [engine.assets] native_model %s %lld ms\n",
                         resource_path.c_str(),static_cast<long long>(native_ms));
                     if(!native.unresolved_materials.empty())
-                        std::fprintf(stderr,
+                        northstarcpp::diagnostics::console::logf(
                             "[WARN] [engine.assets] Model '%s': %zu unresolved YMAT slots; "
                             "using neutral PBR fallbacks.\\n",
                             resource_path.c_str(),native.unresolved_materials.size());
@@ -670,9 +799,86 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                             bytes.size()));
                                 }
                             }catch(std::exception const& e) {
-                                std::fprintf(stderr,
+                                northstarcpp::diagnostics::console::logf(
                                     "[WARN] [engine.animation] Invalid grip XML %s: %s\n",
                                     profile_path.c_str(),e.what());
+                            }
+                        }
+                        // Optional original woman_base firearm animation.
+                        // Source upper body is layered over physical locomotion.
+                        if(mesh_asset.parent_path().filename()=="models") {
+                            auto const aim_path=(mesh_asset.parent_path().parent_path()/
+                                "animations"/"pistol_aim.ycd").generic_string();
+                            try {
+                                if(state->project_assets->size(aim_path)>0) {
+                                    auto clips=load_skeletal_clips(
+                                        *state->project_assets,aim_path,
+                                        {"pistol_aim"},rig.skeleton);
+                                    if(clips.size()!=1)
+                                        throw std::runtime_error("original pistol aim clip unavailable");
+                                    rig.original_pistol_aim_ref=aim_path+"@pistol_aim";
+                                    rig.clips.emplace(rig.original_pistol_aim_ref,
+                                        std::move(clips.front()));
+                                }
+                            }catch(std::exception const& error) {
+                                northstarcpp::diagnostics::console::logf(
+                                    "[WARN] [engine.animation] pistol stance %s: %s\n",
+                                    aim_path.c_str(),error.what());
+                            }
+                        }
+                        // Original character-side reload, distinct from weapon-only p-reload.
+                        if(mesh_asset.parent_path().filename()=="models") {
+                            auto const reload_path=(mesh_asset.parent_path().parent_path()/
+                                "animations"/"pistol_reload_body.ycd").generic_string();
+                            try {
+                                auto const reload_bytes=state->project_assets->size(reload_path);
+                                northstarcpp::diagnostics::console::logf(
+                                    "[INFO] [engine.animation] body_reload_vfs path=%s bytes=%zu\n",
+                                    reload_path.c_str(),std::size_t(reload_bytes));
+                                if(reload_bytes>0) {
+                                    auto clips=load_skeletal_clips(
+                                        *state->project_assets,reload_path,
+                                        {"pistol_reload_body"},rig.skeleton);
+                                    if(clips.size()!=1)
+                                        throw std::runtime_error(
+                                            "original pistol body reload unavailable");
+                                    rig.original_pistol_reload_ref=
+                                        reload_path+"@pistol_reload_body";
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[INFO] [engine.animation] body_reload_loaded %s\n",
+                                        reload_path.c_str());
+                                    rig.clips.emplace(rig.original_pistol_reload_ref,
+                                        std::move(clips.front()));
+                                }
+                            }catch(std::exception const& error) {
+                                northstarcpp::diagnostics::console::logf(
+                                    "[WARN] [engine.animation] pistol body reload %s: %s\n",
+                                    reload_path.c_str(),error.what());
+                            }
+                        }
+                        // Preserve original RED4 pistol finger curls as an
+                        // independent track. They are applied ONLY to finger
+                        // joints, never wrist, arm, spine or weapon sockets.
+                        if(mesh_asset.parent_path().filename()=="models") {
+                            auto const finger_path=(mesh_asset.parent_path().parent_path()/
+                                "animations"/"pistol_fingers.ycd").generic_string();
+                            try {
+                                if(state->project_assets->size(finger_path)>0) {
+                                    auto clips=load_skeletal_clips(
+                                        *state->project_assets,finger_path,
+                                        {"pistol_fingers"},rig.skeleton);
+                                    if(clips.size()!=1)
+                                        throw std::runtime_error(
+                                            "original pistol finger clip unavailable");
+                                    rig.original_pistol_fingers_ref=
+                                        finger_path+"@pistol_fingers";
+                                    rig.clips.emplace(rig.original_pistol_fingers_ref,
+                                        std::move(clips.front()));
+                                }
+                            }catch(std::exception const& error) {
+                                northstarcpp::diagnostics::console::logf(
+                                    "[WARN] [engine.animation] pistol fingers %s: %s\n",
+                                    finger_path.c_str(),error.what());
                             }
                         }
                         state->cached_native_skins.try_emplace(
@@ -698,10 +904,53 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 continue;
             }
             ++state->asset_stats.native_meshes;
-            if(std::getenv("NORTHSTARCPP_TRACE_ARMAMENT") && camera_pose &&
-               skeletal_frame.attachments.count(object.node.id)) {
+            auto foliage_profile_for=[&](std::string const& ref) -> FoliageWindResponse const* {
+                if(ref.empty())return nullptr;
+                const auto material=state->cached_materials.find(ref);
+                if(material==state->cached_materials.end() ||
+                   !material->second.foliage_wind.active())return nullptr;
+                return &material->second.foliage_wind;
+            };
+            float foliage_bend_margin=0.f;
+            if(state->world_wind.cloud_speed>0. && !bone_attached) {
+                if(has_material) {
+                    if(auto const* response=foliage_profile_for(*material_ref))
+                        foliage_bend_margin=response->max_bend_m;
+                } else {
+                    for(auto const& section:found->second.sections)
+                        if(auto const* response=foliage_profile_for(section.material_reference))
+                            foliage_bend_margin=std::max(foliage_bend_margin,response->max_bend_m);
+                }
+            }
+            // The original geometry is now decoded/cached. Reject unmoving
+            // off-camera sections before animation pose lookup, mesh-specific
+            // preparation, material resolution and GPU submissions. The later
+            // native bounds test remains as a conservative backstop.
+            // Opt-in until full pixel-parity acceptance. Early culling can
+            // alter asset prefetch timing, so keep the proven late path as
+            // the production default even though the bounds test is safe.
+            static const bool enable_early_mesh_cull=[] {
+                auto const* flag=std::getenv(
+                    "NORTHSTARCPP_ENABLE_EARLY_MESH_CULL");
+                return flag && flag[0]=='1';
+            }();
+            if(enable_early_mesh_cull && visibility_pass && !gizmo &&
+               object.mass==0.f && !bone_attached && !view &&
+               !state->cached_native_skins.count(resource_path)) {
+                auto sphere=viewport_detail::native_visibility_sphere(
+                    found->second,cube,position,object.size);
+                sphere.radius+=foliage_bend_margin;
+                if(!visibility_pass->visible(sphere))continue;
+            }
+            auto const* attached_view=bone_attached?
+                frame_index.first_person(binding->second.parent):nullptr;
+            bool const ads_attachment=attached_view && attached_view->aim_down_sights;
+            if(camera_pose && bone_attached &&
+               (qa_weapon_frames || trace_armament ||
+                (trace_ads && ads_attachment))) {
                 static bool reported_frustum=false;
-                if(!reported_frustum) {
+                if(!reported_frustum || qa_weapon_frames ||
+                   (trace_ads && ads_attachment)) {
                     reported_frustum=true;
                     const auto sy=std::sin(camera_pose->yaw);
                     const auto cy=std::cos(camera_pose->yaw);
@@ -726,25 +975,26 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         furthest=std::max(furthest,depth);
                         if(depth<=camera_pose->near_plane)continue;
                         ++ahead;
-                        if(std::abs(dot(d,r))<depth*scale*1.5f &&
+                        if(std::abs(dot(d,r))<depth*scale*camera_aspect &&
                            std::abs(dot(d,u))<depth*scale)++visible;
                     }
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[INFO] [engine.viewport] attached_frustum"
                         " total=%zu ahead=%zu in_view=%zu"
                         " min=%.3f max=%.3f pos=(%.3f,%.3f,%.3f)"
-                        " eye=(%.3f,%.3f,%.3f)\\n",
+                        " eye=(%.3f,%.3f,%.3f) yaw=%.3f pitch=%.3f ads=%u\n",
                         found->second.vertices.size(),ahead,visible,
                         nearest,furthest,position.x,position.y,position.z,
                         camera_pose->position.x,camera_pose->position.y,
-                        camera_pose->position.z);
+                        camera_pose->position.z,camera_pose->yaw,camera_pose->pitch,
+                        unsigned(ads_attachment));
                 }
             }
-            if(std::getenv("NORTHSTARCPP_TRACE_ARMAMENT") &&
+            if(trace_armament &&
                skeletal_frame.attachments.count(object.node.id)) {
                 static unsigned trace_loaded=0;
                 if(trace_loaded++<12u || trace_loaded%45u==0u)
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[INFO] [engine.viewport] attached_mesh_ready"
                         " path='%s' vertices=%zu triangles=%zu\\n",
                         resource_path.c_str(),found->second.vertices.size(),
@@ -752,16 +1002,23 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             }
             // First-person arms are a native scene mesh, not an unsupported
             // Character ABI or a billboard. Keep material UV and YCD skinning.
-            const bool first_person_arm_mesh=(fps_arms && !fps_body) ||
-                object.node.layer=="FirstPersonArms";
-            // ADS keeps the same skinned body/weapon world transform but
-            // renders only distal forearms and hands to clear the sight picture.
-            // FPS draws only forearms and hands, but retains the world-space
-            // body pose and socket (no camera-relative transform).
+            // The armed first-person player's own head and chest must never
+            // depth-occlude the pistol, even immediately after ADS release or
+            // a shot. Crop ONLY the local FPS render to original distal
+            // forearm/hand triangles; keep the full rig/world body unchanged.
+            // Weapon grip is a skeletal IK request, never a request to crop
+            // the entire full-body character down to hands-only geometry.
+            const bool first_person_arm_mesh=
+                viewport_detail::isolate_first_person_arms(
+                    fps_arms,view,object.node.layer=="FirstPersonArms") ||
+                (fps_arms && skeletal_frame.wants_hand_grip(object.node.id));
+            // ADS retains the skinned body/weapon world transform but displays
+            // both complete arms, without rendering the head/torso over the
+            // sight picture. The socket still follows the world-space pose.
             auto arms_skin=state->cached_native_skins.find(resource_path);
             if(first_person_arm_mesh && arms_skin==state->cached_native_skins.end()) {
                 if(state->invalid_meshes.insert(resource_path+"#arms").second)
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [engine.assets] Arm viewmodel has no native YMT skin: %s\n",
                         resource_path.c_str());
                 continue;
@@ -770,59 +1027,13 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                arms_skin->second.first_person_arm_vertices.empty()) {
                 auto& mask=arms_skin->second.first_person_arm_vertices;
                 auto const& rig=arms_skin->second;
-                auto const& joints=rig.skeleton.joints;
-                std::vector<bool> arm_joint(joints.size(),false);
-                for(std::size_t joint_index=0;joint_index<joints.size();++joint_index) {
-                    int ancestor=static_cast<int>(joint_index);
-                    for(std::size_t depth=0;ancestor>=0 && depth<joints.size();++depth) {
-                        auto const& j=joints[ancestor];
-                        if(j.name=="l_elbow" || j.name=="r_elbow" ||
-                           j.name=="l_elbow_helper" ||
-                           j.name=="r_elbow_helper") {
-                            arm_joint[joint_index]=true;break;
-                        }
-                        ancestor=j.parent;
-                    }
-                }
-                // FPS rendering intentionally begins at the elbow, not at the
-                // clavicle. Rendering the torso and shoulders under aggressive
-                // two-hand IK created long, stretched strips across the
-                // screen. Retain complete original forearm/hand triangles.
-                // Only include helper-driven vertices when both driving
-                // sources are distal arm bones; otherwise upper-arm/chest
-                // twist weights leak back into the first-person view.
-                for(std::size_t pass=0;pass<3;++pass) {
-                    for(auto const& [helper,source]:rig.skeleton.mirrored_helpers)
-                        if(helper<arm_joint.size() && source<arm_joint.size() &&
-                           arm_joint[source])arm_joint[helper]=true;
-                    for(auto const& rule:rig.skeleton.secondary_palette_constraints)
-                        if(rule.bone<arm_joint.size() &&
-                           rule.source_a<arm_joint.size() &&
-                           rule.source_b<arm_joint.size() &&
-                           (arm_joint[rule.source_a] && arm_joint[rule.source_b]))
-                            arm_joint[rule.bone]=true;
-                }
-                mask.resize(rig.weights.size());
-                std::size_t selected=0;
-                for(std::size_t vertex=0;vertex<mask.size();++vertex) {
-                    float w=0;
-                    for(unsigned inf=0;inf<8;++inf) {
-                        auto const joint=rig.weights[vertex].joints[inf];
-                        if(joint<arm_joint.size() && arm_joint[joint])
-                            w+=rig.weights[vertex].weights[inf];
-                    }
-                    // Imported Abby forearms include complex twist and finger helpers.
-                    // Viewmodel masking excludes mixed shoulder/chest vertices;
-                    // full model geometry and all eight weights remain intact.
-                    // Simple humanoid rigs retain the ordinary soft mask.
-                    const float min_arm_weight=
-                        rig.skeleton.secondary_palette_constraints.size()>32?
-                            .975f:.48f;
-                    mask[vertex]=w>=min_arm_weight?1u:0u;
-                    selected+=mask[vertex];
-                }
-                std::fprintf(stderr,
-                    "[INFO] [engine.character] Native first-person viewmodel arm vertices=%zu/%zu\n",
+                mask=viewport_detail::first_person_arm_visibility(
+                    rig.skeleton,rig.weights);
+                const auto selected=static_cast<std::size_t>(
+                    std::count(mask.begin(),mask.end(),std::uint8_t{1}));
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.character] Native first-person complete"
+                    " arm vertices=%zu/%zu (clavicle-to-fingertip)\\n",
                     selected,mask.size());
             }
             auto const* fps_skin_mask=first_person_arm_mesh?
@@ -850,9 +1061,126 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 procedural_npc || has_retained_pose) &&
                rig_it!=state->cached_native_skins.end()) {
                 auto& rig=rig_it->second;
+                const bool wants_grip=camera_pose &&
+                    skeletal_frame.wants_hand_grip(object.node.id);
+                viewport_detail::WeaponFingerProfile const* grip_profile=nullptr;
+                if(wants_grip && rig.weapon_grips) {
+                    grip_profile = rig.weapon_grips->find(frame_index.weapon_grip(object.node.id));
+                }
+                auto publish_pose_sockets=[&](SkeletonPose const& pose,bool allow_reframe) {
+                    skeletal_frame.publish_sockets(object.node.id,rig.skeleton,pose,
+                        rig.mesh_to_skeleton,mesh_world);
+                    if(!allow_reframe || !fps_arms || !grip_profile)return;
+                    for(auto const& [child_id,attachment]:skeletal_frame.attachments) {
+                        // Reload uses the real animated wrist socket, but it is still
+                        // a local first-person viewmodel: apply the shared
+                        // render-only position correction to it as well.
+                        if(attachment.parent!=object.node.id ||
+                           (!attachment.camera_forward && !view->weapon_reload))
+                            continue;
+                        auto const* weapon=skeletal_frame.scene_object(scene,child_id);
+                        if(!weapon || !weapon->node.visible)continue;
+                        auto const gun=skeletal_frame.attachment_transform(
+                            attachment,camera_pose);
+                        if(!gun)continue;
+                        auto const sight=grip_profile->rear_sight;
+                        const auto rear=gun->transform_position(sight);
+                        float fit_depth=.11f;
+                        if(auto const mesh=state->cached_meshes.find(weapon->node.asset);
+                           mesh!=state->cached_meshes.end())
+                            fit_depth=viewport_detail::ads_weapon_fit_depth(
+                                *camera_pose,camera_aspect,*gun,sight,
+                                mesh->second.minimum,mesh->second.maximum);
+                        // ADS centres the real iron sights on the optical axis.
+                        // Hip-fire/reload must ALSO stay inside the FPS view:
+                        // otherwise an off-axis camera/head-capsule pose can
+                        // lift the wrist socket above the entire frustum.
+                        // This is a shared render-only translation of Abby's
+                        // skin AND weapon sockets; no camera/physics/ballistic
+                        // transforms are changed.
+                        const bool iron_sights=view->aim_down_sights &&
+                            !view->weapon_reload;
+                        CameraPose render_target=*camera_pose;
+                        if(!iron_sights) {
+                            const auto sy=std::sin(camera_pose->yaw);
+                            const auto cy=std::cos(camera_pose->yaw);
+                            const auto sp=std::sin(camera_pose->pitch);
+                            const auto cp=std::cos(camera_pose->pitch);
+                            const Vector3 right{cy,0.f,-sy};
+                            const Vector3 up{-sy*sp,cp,-cy*sp};
+                            constexpr float hip_right=.12f,hip_down=.11f;
+                            render_target.position=
+                                camera_pose->position+right*hip_right-up*hip_down;
+                            constexpr float half_radians=.008726646259971648f;
+                            const float half_tan=.94f*std::tan(
+                                std::clamp(camera_pose->fov_y_degrees,5.f,170.f)*
+                                half_radians)*std::clamp(camera_aspect,.1f,1.f);
+                            fit_depth+=std::hypot(hip_right,hip_down)/
+                                std::max(half_tan,.01f);
+                        }
+                        const float sight_distance=iron_sights?
+                            grip_profile->sight_eye_distance-view->recoil_back:
+                            .58f-view->recoil_back;
+                        auto const correction=viewport_detail::ads_viewmodel_reframe(
+                            render_target,rear,std::nullopt,sight_distance,fit_depth);
+                        if(correction.magnitude()<=1.e-5f)return;
+                        mesh_world.elements[3][0]+=correction.x;
+                        mesh_world.elements[3][1]+=correction.y;
+                        mesh_world.elements[3][2]+=correction.z;
+                        // CPU skin batches use an explicit origin, separate from the cube basis.
+                        position={mesh_world.elements[3][0],mesh_world.elements[3][1],
+                                  mesh_world.elements[3][2]};
+                        cube.x=position.x;cube.y=position.y;cube.z=position.z;
+                        viewport_detail::synchronize_skeletal_render_cube(
+                            cube,mesh_world,object.size);
+                        skeletal_frame.publish_sockets(object.node.id,rig.skeleton,pose,
+                            rig.mesh_to_skeleton,mesh_world);
+                        return;
+                    }
+                };
+                // CPU XPBD cloth/hair follows native YCD/IK; near-view only.
+                static const bool allow_secondary_motion=[] {
+                    auto const* flag=std::getenv("NORTHSTARCPP_DISABLE_SECONDARY_MOTION");
+                    return !flag ||flag[0]!='1';
+                }();
+                bool const soft_visible=allow_secondary_motion &&
+                    !fps_arms &&camera_pose &&secondary_motion_budget>0 &&
+                    character_secondary_motion_candidate(found->second) &&
+                    (position-camera_pose->position).magnitude()<12.f;
+                if(soft_visible)--secondary_motion_budget;
+                auto& secondary_playback=state->native_playback[object.node.id];
+                auto apply_secondary_motion=[&](float elapsed) {
+                    auto& soft=secondary_playback.secondary_motion;
+                    if(!soft.active()) {
+                        soft.initialize(secondary_playback.cpu_mesh);
+                        if(soft.active()) {
+                            const auto stats=soft.stats();
+                            northstarcpp::diagnostics::console::logf(
+                                "[INFO] [engine.character.softbody] entity=%llu hair=%zu cloth=%zu springs=%zu\n",
+                                static_cast<unsigned long long>(object.node.id),
+                                stats.hair_vertices,stats.cloth_vertices,stats.edges);
+                        }
+                    }
+                    if(!soft.active())return;
+                    Vector3 traveled{0.f,0.f,0.f};
+                    if(secondary_playback.secondary_world_valid)
+                        traveled=position-secondary_playback.secondary_previous_world;
+                    // Pose-matched body colliders are constructed from the
+                    // SAME post-IK mesh-space YCD palette as this garment.
+                    // This prevents physical cloth from passing through a
+                    // torso after the skeleton bends or turns.
+                    auto const capsules=character_animated_body_capsules(
+                        rig.skeleton,secondary_playback.mesh_space_palette,
+                        rig.mesh_to_skeleton);
+                    soft.step(secondary_playback.cpu_mesh,elapsed,traveled,
+                              capsules);
+                    secondary_playback.secondary_previous_world=position;
+                    secondary_playback.secondary_world_valid=true;
+                };
                 // Shared eligibility predicate for the ordinary and retained
                 // skin paths. Never fall back to unskinned YDD triangles.
                 auto gpu_skin_compatible=[&]() {
+                    if(soft_visible)return false;
                     if(std::getenv("NORTHSTARCPP_FORCE_CPU_SKIN"))return false;
                     if(!state->skinned_material_api ||
                        rig.skeleton.joints.size()>NORTHSTARCPP_SKIN_MAX_JOINTS ||
@@ -875,7 +1203,25 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 };
                 auto& play=state->native_playback[object.node.id];
                 if(play.mesh_source!=resource_path) {
+                    // Two appearances sharing the native rig retain the
+                    // same YCD time, AnimationGraph state and IK pose.
+                    bool same_rig_appearance=false;
+                    // The FIRST equip (baseline YDD -> composed YDD) must
+                    // preserve the existing pose too. Compare actual bind
+                    // rigs; virtual path prefixes alone are insufficient.
+                    if(auto previous=state->cached_native_skins.find(
+                           play.mesh_source);
+                       previous!=state->cached_native_skins.end())
+                        same_rig_appearance=compatible_appearance_skeletons(
+                            previous->second.skeleton,
+                            previous->second.mesh_to_skeleton,
+                            rig.skeleton,rig.mesh_to_skeleton);
                     play.mesh_source=resource_path;
+                    play.secondary_motion.reset();
+                    play.secondary_world_valid=false;
+                    play.cpu_mesh=MeshAsset{};
+                    play.mesh_space_palette.clear();
+                    if(!same_rig_appearance) {
                     play.npc_position_valid=false;
                     play.npc_pose_reported=false;
                     play.npc_last_native_clip.clear();
@@ -885,7 +1231,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     play.pose_ready=false;
                     play.base_pose.clear();
                     play.transition_pose.clear();
+                    play.reload_locomotion_reference.clear();
+                    play.reload_locomotion_seconds=0.f;
+                    play.reload_locomotion_snapshot.clear();
+                    play.reload_locomotion_pose.reset();
+                    play.reload_composed_locals.clear();
+                    play.reload_composed_keys.clear();
                     play.transition_seconds=0.f;
+                    play.phase_match_source.clear();
+                    play.phase_match_source_seconds=0.f;
+                    play.phase_match_pending=false;
                     play.mesh_space_palette.clear();
                     play.graph.reset();
                     play.procedural_ik.reset();
@@ -902,6 +1257,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     play.graph_references.clear();
                     play.graph_bound_refs.clear();
                     play.cpu_mesh=MeshAsset{};
+                    }
                 }
                 if(!graph_mode && animation!=animation_bindings.end() &&
                    play.clip_reference!=animation->second) {
@@ -911,6 +1267,23 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         play.transition_pose=play.base_pose;
                     else play.transition_pose.clear();
                     play.transition_seconds=0.f;
+                    // Store the last complete locomotion skeleton for initial
+                    // reloads and transiently unloaded base clips. Never use
+                    // the action's malformed positions as its own fallback.
+                    if(animation->second.find("@p-reload")!=std::string::npos)
+                        play.reload_locomotion_snapshot=play.base_pose;
+                    else play.reload_locomotion_snapshot.clear();
+                    // Preserve the preceding locomotion timeline for upper-body
+                    // reloads. The action clip cannot replace the standing/walking
+                    // lower-body pose or redefine capsule height.
+                    if(!play.clip_reference.empty() &&
+                       play.clip_reference.find("@p-reload")==std::string::npos) {
+                        play.reload_locomotion_reference=play.clip_reference;
+                        play.reload_locomotion_seconds=play.seconds;
+                    }
+                    play.phase_match_source=play.clip_reference;
+                    play.phase_match_source_seconds=play.seconds;
+                    play.phase_match_pending=true;
                     play.clip_reference=std::string(animation->second);
                     play.visual_root_valid=false;
                     play.seconds=0.f;
@@ -953,7 +1326,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             auto const error=rig.graph_loader->error(reference);
                             if(!error.empty() &&
                                rig.invalid_clips.insert(reference).second)
-                                std::fprintf(stderr,
+                                northstarcpp::diagnostics::console::logf(
                                     "[WARN] [engine.animation] async YCD %s: %s\n",
                                     reference.c_str(),error.c_str());
                         }
@@ -981,14 +1354,59 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 auto const elapsed=std::chrono::duration_cast<
                                     std::chrono::milliseconds>(
                                     std::chrono::steady_clock::now()-t_clip).count();
-                                if(elapsed>100)std::fprintf(stderr,
+                                if(elapsed>100)northstarcpp::diagnostics::console::logf(
                                     "[PERF] [engine.animation] ycd %s %lld ms\n",
                                     ref.c_str(),static_cast<long long>(elapsed));
+                                // Import metadata alongside each direct YCD clip.
+                                // Malformed optional contact markup must not
+                                // prevent the actual character from animating.
+                                try {
+                                    viewport_detail::load_foot_contact_sidecar(
+                                        *state->project_assets,ref,loaded.front());
+                                } catch(std::exception const& error) {
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[WARN] [engine.animation.foot] %s: %s\n",
+                                        ref.c_str(),error.what());
+                                }
                                 clip=rig.clips.emplace(
                                     ref,std::move(loaded.front())).first;
                             }
                             selected_clip=&clip->second;
                         }
+                    }
+                    if(!graph_mode &&selected_clip &&
+                       play.phase_match_pending) {
+                        play.phase_match_pending=false;
+                        const auto previous=rig.clips.find(play.phase_match_source);
+                        if(previous!=rig.clips.end() &&previous->second.loop &&
+                           previous->second.sample_rate>1.f &&
+                           previous->second.frames>2 &&
+                           selected_clip->loop &&
+                           viewport_detail::repeating_gait_clip(
+                               play.phase_match_source) &&
+                           viewport_detail::repeating_gait_clip(ref) &&
+                           play.transition_pose.size()==rig.skeleton.joints.size()) {
+                            const float old_period=float(previous->second.frames-1)/
+                                previous->second.sample_rate;
+                            if(std::isfinite(old_period) &&old_period>.001f) {
+                                const float normalized=std::fmod(
+                                    play.phase_match_source_seconds,old_period)/
+                                    old_period;
+                                play.seconds=viewport_detail::matched_locomotion_start(
+                                    rig.skeleton,*selected_clip,
+                                    play.transition_pose,normalized);
+                                if(std::getenv("NORTHSTARCPP_QA_ANIMATION_PHASE"))
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[QA] [engine.animation.phase] entity=%llu"
+                                        " previous=%s next=%s start_s=%.4f"
+                                        " previous_phase=%.4f\n",
+                                        static_cast<unsigned long long>(
+                                            object.node.id),
+                                        play.phase_match_source.c_str(),
+                                        ref.c_str(),play.seconds,normalized);
+                            }
+                        }
+                        play.phase_match_source.clear();
                     }
                     if(graph_mode || selected_clip || procedural_npc) {
                         if(selected_clip && selected_clip->joints.empty())
@@ -1007,25 +1425,92 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         mesh_world.elements[3][2]=position.z;
                         // One authored forward conversion for body, skin and sockets.
                         mesh_world=rig.presentation_basis*mesh_world;
+                        if(play.getup_active) {
+                            // Present the animation at the actual fallen
+                            // position, not the old frozen Pawn location.
+                            // Delta stays invariant under World Origin Rebase.
+                            mesh_world.elements[3][0]+=
+                                play.getup_target_feet.x-play.getup_pawn_origin.x;
+                            mesh_world.elements[3][1]+=
+                                play.getup_target_feet.y-play.getup_pawn_origin.y;
+                            mesh_world.elements[3][2]+=
+                                play.getup_target_feet.z-play.getup_pawn_origin.z;
+                        }
                          // Keep CPU-staged triangles in exactly the same world
                          // basis as GPU skin and published hand sockets.
                          viewport_detail::synchronize_skeletal_render_cube(
                              cube,mesh_world,object.size);
                         std::optional<viewport_detail::GripView> grip;
-                        if(camera_pose && skeletal_frame.wants_hand_grip(object.node.id))
-                            grip=viewport_detail::GripView{camera_pose->yaw,camera_pose->pitch,
+                        // A keyed two-hand reload already animates the grip.
+                        // IK is presentation-only and must never replace its
+                        // authored wrist motion; sockets remain evaluated.
+                        const bool animation_owns_hands=selected_clip &&
+                            viewport_detail::authored_reload_controls_hands(
+                                *selected_clip,rig.skeleton);
+                        // The pistol dictionary has no animated arm joints;
+                        // native two-hand reload IK replaces those bad tracks.
+                        const bool original_reload=selected_clip &&
+                            selected_clip->name=="p-reload" &&
+                            !rig.original_pistol_reload_ref.empty() &&
+                            rig.clips.count(rig.original_pistol_reload_ref)>0;
+                        const bool character_reload=wants_grip && view &&
+                            view->weapon_reload &&
+                            !rig.original_pistol_reload_ref.empty() &&
+                            rig.clips.count(rig.original_pistol_reload_ref)>0;
+                        const bool body_reload=original_reload || character_reload;
+                        if(character_reload) {
+                            if(!play.original_pistol_reload_active) {
+                                play.original_pistol_reload_seconds=0.f;
+                                play.original_pistol_reload_active=true;
+                                northstarcpp::diagnostics::console::logf(
+                                    "[INFO] [engine.animation] character_body_reload entity=%llu"
+                                    " model=%s source=%s\n",
+                                    static_cast<unsigned long long>(object.node.id),
+                                    resource_path.c_str(),
+                                    rig.original_pistol_reload_ref.c_str());
+                            } else
+                                play.original_pistol_reload_seconds+=std::max(0.f,delta);
+                        } else {
+                            play.original_pistol_reload_active=false;
+                            play.original_pistol_reload_seconds=0.f;
+                        }
+                        const bool procedural_reload=selected_clip &&
+                            selected_clip->name=="p-reload" &&
+                            !animation_owns_hands && !body_reload;
+                        if(wants_grip && !animation_owns_hands && !body_reload &&
+                            !procedural_reload) {
+                            // TPS camera orbit must not rotate hand IK independently
+                            // of the Pawn's actual visual body heading.
+                            const float grip_yaw=viewport_detail::grip_facing_yaw(
+                                fps_arms,camera_pose->yaw,mesh_world);
+                            grip=viewport_detail::GripView{
+                                grip_yaw,
+                                fps_arms?camera_pose->pitch:0.f,
                                 fps_arms,camera_pose->position,
                                 fps_body?view->forward:.52f,
                                 fps_body?view->drop:.24f,
                                 fps_body?view->right:.12f};
+                        }
+                        // Original source-keyed pistol pose is authoritative
+                        // for arm/finger placement. Non-ADS and TPS must not
+                        // replace that pose with the old invented two-bone grip.
+                        // ADS may still align sights with the moving camera,
+                        // but must preserve original source finger animation.
+                        const bool original_pistol_stance=wants_grip &&
+                            !rig.original_pistol_aim_ref.empty() &&
+                            !animation_owns_hands && !procedural_reload && !body_reload &&
+                            // Ragdoll bypasses this layer at pose-evaluation time.
+                            rig.clips.count(rig.original_pistol_aim_ref)>0;
+                        if(original_pistol_stance) {
+                            if(grip)grip->preserve_source_fingers=true;
+                            if(!fps_arms || !view)
+                                grip.reset();
+                        }
                         if(grip && rig.weapon_grips) {
                             grip->aim_down_sights=view && view->aim_down_sights;
                             grip->recoil_back=view?view->recoil_back:0.f;
                             grip->recoil_arm=view?view->recoil_arm:0.f;
-                            auto const selected=state->grip_presets.find(object.node.id);
-                            auto const weapon_class=selected==state->grip_presets.end()?
-                                std::string_view("pistol"):selected->second;
-                            grip->finger_profile=rig.weapon_grips->find(weapon_class);
+                            grip->finger_profile=grip_profile;
                         }
                         diagnostics::FrameProfileScope::measure_current(diagnostics::FrameStage::animation,[&] {
                             static SkeletalClip const graph_placeholder{};
@@ -1043,7 +1528,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 play.base_pose=pose.local_transforms();
                                 // Procedural IK runs between graph evaluation and grip IK.
                                 for(auto const& event:play.graph->events())
-                                    std::fprintf(stderr,
+                                    northstarcpp::diagnostics::console::logf(
                                         "[INFO] [engine.animation] entity=%llu event=%s clip=%s\n",
                                         static_cast<unsigned long long>(object.node.id),
                                         event.name.c_str(),event.clip.c_str());
@@ -1070,14 +1555,151 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 play.base_pose=pose.local_transforms();
                             } else {
                                 pose.sample(rig.skeleton,*selected_clip,play.seconds,false);
-                                if(!play.base_pose.empty()) {
-                                    // Retain all unkeyed joints from prior authored animation.
-                                    // Blend keyed joints directly between poses, never via bind.
+                                bool composed_reload=false;
+                                // Overlay the action on the COMPLETE bone hierarchy.
+                                // Imported pistol YCD positions are not authoritative
+                                // bone lengths, even when there is no previous clip.
+                                if(animation_owns_hands || procedural_reload || body_reload) {
+                                    std::vector<JointTransform> const* locomotion=nullptr;
+                                    SkeletalClip const* base_clip=nullptr;
+                                    if(!play.reload_locomotion_reference.empty()) {
+                                        auto base=rig.clips.find(
+                                            play.reload_locomotion_reference);
+                                        if(base!=rig.clips.end()) {
+                                            base_clip=&base->second;
+                                            if(!play.reload_locomotion_pose)
+                                                play.reload_locomotion_pose=
+                                                    std::make_unique<SkeletonPose>(
+                                                        rig.skeleton);
+                                            play.reload_locomotion_seconds+=
+                                                std::max(0.f,delta);
+                                            play.reload_locomotion_pose->sample(
+                                                rig.skeleton,base->second,
+                                                play.reload_locomotion_seconds,true);
+                                            locomotion=&play.reload_locomotion_pose->
+                                                local_transforms();
+                                        }
+                                    }
+                                    if(character_reload && selected_clip) {
+                                        // The humanoid's currently sampled
+                                        // locomotion is the reload base. The
+                                        // weapon entity's clip is independent.
+                                        locomotion=&pose.local_transforms();
+                                        base_clip=selected_clip;
+                                    }
+                                    // Startup / clip streaming: use the last
+                                    // full skeleton, then canonical bind pose.
+                                    if(!locomotion &&
+                                       play.reload_locomotion_snapshot.size()==
+                                           rig.skeleton.joints.size())
+                                        locomotion=&play.reload_locomotion_snapshot;
+                                    if(!locomotion) {
+                                        if(!play.reload_locomotion_pose)
+                                            play.reload_locomotion_pose=
+                                                std::make_unique<SkeletonPose>(
+                                                    rig.skeleton);
+                                        locomotion=&play.reload_locomotion_pose->
+                                            local_transforms();
+                                    }
+                                    if(procedural_reload) {
+                                        if(play.seconds<=delta+1.e-4f && delta>0.f)
+                                            northstarcpp::diagnostics::console::logf(
+                                                "[INFO] [engine.animation] entity=%llu"
+                                                " action=p-reload source=weapon-only"
+                                                " pose=two-hand-ik_fallback\n",
+                                                static_cast<unsigned long long>(
+                                                    object.node.id));
+                                        // Never apply the weapon-only YCD to
+                                        // Abby's chest, shoulders or wrists.
+                                        play.reload_composed_locals=*locomotion;
+                                        play.reload_composed_keys.assign(
+                                            rig.skeleton.joints.size(),0u);
+                                        if(base_clip)
+                                            for(auto id:base_clip->joints)
+                                                play.reload_composed_keys[id]=1u;
+                                        composed_reload=true;
+                                    } else if(body_reload) {
+                                        auto const& body_action=rig.clips.at(
+                                            rig.original_pistol_reload_ref);
+                                        if(!play.original_pistol_reload_pose)
+                                            play.original_pistol_reload_pose=
+                                                std::make_unique<SkeletonPose>(
+                                                    rig.skeleton);
+                                        const float weapon_duration=selected_clip->
+                                            sample_rate>0.f && selected_clip->frames>1?
+                                            float(selected_clip->frames-1)/
+                                            selected_clip->sample_rate:0.f;
+                                        const float body_duration=body_action.sample_rate>0.f &&
+                                            body_action.frames>1?
+                                            float(body_action.frames-1)/
+                                            body_action.sample_rate:0.f;
+                                        const float phase=character_reload?
+                                            std::clamp(play.original_pistol_reload_seconds/
+                                                std::max(.1f,grip_profile?grip_profile->reload_seconds:body_duration),
+                                                0.f,1.f):
+                                            weapon_duration>1.e-4f?
+                                            std::clamp(play.seconds/weapon_duration,0.f,1.f):0.f;
+                                        play.original_pistol_reload_pose->sample(
+                                            rig.skeleton,body_action,phase*body_duration,true);
+                                        if(viewport_detail::compose_upper_body_reload(
+                                            rig.skeleton,*locomotion,
+                                            play.original_pistol_reload_pose->local_transforms(),
+                                            play.reload_composed_locals,
+                                            play.reload_composed_keys,body_action,base_clip))
+                                            composed_reload=true;
+                                    } else if(viewport_detail::compose_upper_body_reload(
+                                        rig.skeleton,*locomotion,
+                                        pose.local_transforms(),
+                                        play.reload_composed_locals,
+                                        play.reload_composed_keys,
+                                        *selected_clip,base_clip))
+                                        composed_reload=true;
+                                }
+                                if(composed_reload) {
+                                    // A complete locomotion+action pose must not
+                                    // pass through preserve_unkeyed_and_blend():
+                                    // that method would freeze every unkeyed leg
+                                    // at the last reload frame.
+                                    if(play.transition_pose.size()==
+                                       play.reload_composed_locals.size()) {
+                                        play.transition_seconds+=std::max(0.f,delta);
+                                        auto const alpha=std::clamp(
+                                            play.transition_seconds/.18f,0.f,1.f);
+                                        if(alpha<1.f)
+                                            for(std::size_t joint=0;
+                                                joint<play.reload_composed_locals.size();
+                                                ++joint) {
+                                                auto& to=play.reload_composed_locals[joint];
+                                                auto const& from=play.transition_pose[joint];
+                                                to.position=from.position+
+                                                    (to.position-from.position)*alpha;
+                                                to.rotation=math::slerp(
+                                                    from.rotation,to.rotation,alpha);
+                                                to.scale=from.scale+
+                                                    (to.scale-from.scale)*alpha;
+                                            }
+                                        else play.transition_pose.clear();
+                                    }
+                                    pose.set_local_transforms(
+                                        rig.skeleton,play.reload_composed_locals,
+                                        play.reload_composed_keys);
+                                    if(procedural_reload)
+                                        (void)viewport_detail::apply_pistol_reload_pose(
+                                            rig.skeleton,pose,play.seconds,
+                                            (selected_clip->frames-1)/
+                                                selected_clip->sample_rate);
+                                } else if(!play.base_pose.empty()) {
+                                    // Ordinary clip transition: retain unkeyed
+                                    // joints and crossfade without bind-pose flicker.
                                     float alpha=1.f;
                                     if(!play.transition_pose.empty()) {
                                         play.transition_seconds+=std::max(0.f,delta);
                                         alpha=std::clamp(
-                                            play.transition_seconds/.18f,0.f,1.f);
+                                            play.transition_seconds/.22f,0.f,1.f);
+                                        // Smooth both velocity endpoints of
+                                        // the transition rather than blending
+                                        // linearly with an abrupt acceleration.
+                                        alpha=alpha*alpha*(3.f-2.f*alpha);
                                     }
                                     pose.preserve_unkeyed_and_blend(rig.skeleton,
                                         play.base_pose,play.transition_pose,alpha);
@@ -1087,6 +1709,18 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 play.base_pose=pose.local_transforms();
                             }
                             if(play.grounded_physics_source!=physics) {
+                                // Scene restart creates a new Jolt world;
+                                // never read physical body IDs from an old one.
+                                play.ragdoll=endorphin::RagdollPoseBridge{};
+                                play.ragdoll_recovery=endorphin::RecoveryController{};
+                                play.ragdoll_skinned_frames=0;
+                                play.ragdoll_missing_getup_reported=false;
+                                play.getup_reference.clear();
+                                play.getup_from_pose.clear();
+                                play.getup_active=false;
+                                play.getup_from_aligned=false;
+                                play.getup_seconds=0.f;
+                                play.ragdoll_chest_valid=false;
                                 play.grounded_physics_source=physics;
                                 play.grounded_ignore_index=static_cast<std::size_t>(-1);
                                 play.grounded.reset();
@@ -1104,25 +1738,91 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             auto const valid_basis=
                                 skeleton_to_mesh.try_invert(rig.mesh_to_skeleton);
                             if(valid_basis)rig_to_world=skeleton_to_mesh*mesh_world;
-                            // Clip-authored stance phase markers; no
-                            // fixed clip names or hardcoded foot naming.
-                            // Newly created IK controllers become eligible
-                            // for phase updates on the following frame.
-                            if(graph_mode &&play.grounded)
-                                for(auto const& event:play.graph->events()) {
-                                    std::string_view const name=event.name;
-                                    if(name.rfind("ik.foot.plant:",0)==0)
-                                        play.grounded->set_foot_phase(
-                                            name.substr(14),true);
-                                    else if(name.rfind("ik.foot.lift:",0)==0)
-                                        play.grounded->set_foot_phase(
-                                            name.substr(13),false);
+                            if(play.getup_active &&valid_basis &&
+                               !play.getup_from_aligned &&
+                               play.getup_from_pose.size()==rig.skeleton.joints.size()) {
+                                // Initial physical pose remains world-stationary
+                                // when visual get-up origin shifts to Jolt floor.
+                                math::float4x4 inverse;
+                                auto const root=rig.skeleton.joint_index("root");
+                                if(root<play.getup_from_pose.size() &&
+                                   inverse.try_invert(rig_to_world)) {
+                                    auto const shift=math::float3{
+                                        play.getup_target_feet.x-play.getup_pawn_origin.x,
+                                        play.getup_target_feet.y-play.getup_pawn_origin.y,
+                                        play.getup_target_feet.z-play.getup_pawn_origin.z};
+                                    play.getup_from_pose[root].position=
+                                        play.getup_from_pose[root].position-
+                                        inverse.transform_direction(shift);
+                                    play.getup_from_aligned=true;
                                 }
+                            }
+                            // Animation -> physics transfer is atomic at
+                            // the render/simulation barrier, after native YCD
+                            // sampling and before any character IK or root motion.
+                            // SkeletalMesh is owned by the *parent* Pawn ID.
+                            const std::uint64_t ragdoll_actor=physics &&
+                                (object.node.id==physics->controlled_entity() ||
+                                 object.node.parent==physics->controlled_entity()) ?
+                                physics->controlled_entity():0u;
+                            const auto ragdoll_pawn_index=physics?
+                                physics->controlled_index():std::nullopt;
+                            bool const can_ragdoll=physics &&valid_basis &&
+                                ragdoll_actor!=0 &&
+                                ragdoll_pawn_index.has_value();
+                            if(can_ragdoll &&physics->ragdoll_requested(ragdoll_actor)
+                               &&!play.ragdoll.active()) {
+                                auto bones=endorphin_humanoid(rig.skeleton);
+                                if(bones.empty()) {
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[WARN] [engine.endorphin] entity=%llu"
+                                        " ragdoll rejected: rig lacks validated humanoid bones\n",
+                                        static_cast<unsigned long long>(object.node.id));
+                                    physics->clear_ragdoll_request(ragdoll_actor);
+                                } else {
+                                    try {
+                                        if(play.ragdoll.start(*physics,ragdoll_actor,
+                                                rig.skeleton,pose,rig_to_world,bones) &&
+                                           physics->suspend_ragdoll_motor(
+                                                ragdoll_actor,*ragdoll_pawn_index)) {
+                                            play.ragdoll_recovery.begin_ragdoll();
+                                            play.ragdoll_missing_getup_reported=false;
+                                            if(play.grounded)play.grounded->reset();
+                                            play.visual_root_valid=false;
+                                            northstarcpp::diagnostics::console::logf(
+                                                "[INFO] [engine.endorphin] entity=%llu"
+                                                " phase=ragdoll bodies=%zu physics=Jolt\n",
+                                                static_cast<unsigned long long>(object.node.id),
+                                                bones.size());
+                                        } else {
+                                            if(play.ragdoll.active())
+                                                play.ragdoll.stop(*physics);
+                                            physics->clear_ragdoll_request(ragdoll_actor);
+                                        }
+                                    }catch(std::exception const& error) {
+                                        if(play.ragdoll.active()) {
+                                            try{play.ragdoll.stop(*physics);}catch(...){}
+                                        }
+                                        physics->clear_ragdoll_request(ragdoll_actor);
+                                        northstarcpp::diagnostics::console::logf(
+                                            "[WARN] [engine.endorphin] entity=%llu"
+                                            " ragdoll start failed: %s\n",
+                                            static_cast<unsigned long long>(object.node.id),
+                                            error.what());
+                                    }
+                                }
+                            }
+                            const bool physical_ragdoll=can_ragdoll &&
+                                play.ragdoll.active() &&
+                                physics->ragdoll_motor_suspended(ragdoll_actor);
+                            #include "viewport_endorphin_lifecycle.inc"
+                            // Graph + direct clip foot markers are dispatched
+                            // in apply_procedural_ik, after controller creation.
                             // The physics Pawn is authoritative for world
                             // movement. Opt-in in-place sampling prevents
                             // clip root translation from double-moving the
                             // visible skeleton relative to its collision body.
-                            if(physics &&play.grounded_ignore_index!=
+                            if(!physical_ragdoll &&physics &&play.grounded_ignore_index!=
                                 static_cast<std::size_t>(-1)) {
                                 auto const root=skeletal_frame.root_motion_policies.find(
                                     object.node.id);
@@ -1149,25 +1849,125 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                     } else play.visual_root_valid=false;
                                 } else play.visual_root_valid=false;
                             } else play.visual_root_valid=false;
+                            if(!physical_ragdoll) {
                             viewport_detail::apply_procedural_ik(skeletal_frame,
                                 object.node.id,rig.skeleton,pose,
                                 play.procedural_ik,play.procedural_ik_definitions,delta,
                                 physics,valid_basis?&rig_to_world:nullptr,
                                 &play.grounded,&play.grounded_foot_cache,
-                                &play.grounded_body_cache,play.grounded_ignore_index);
+                                &play.grounded_body_cache,play.grounded_ignore_index,
+                                graph_mode?nullptr:selected_clip,
+                                play.seconds,
+                                play.seconds==0.f?0.f:std::max(0.f,play.seconds-
+                                    delta*(state->script_animation_overrides.count(object.node.id)?
+                                        state->script_animation_overrides.at(object.node.id).playback_rate:1.f)),
+                                play.seconds==0.f,
+                                graph_mode?play.graph.get():nullptr);
+                            if(original_pistol_stance) {
+                                // Blend authentic RED4 pistol arms/fingers
+                                // over the active physical locomotion pose.
+                                // Preserve native bind offsets, pelvis and feet.
+                                auto const& pistol=rig.clips.at(
+                                    rig.original_pistol_aim_ref);
+                                if(!play.original_pistol_pose)
+                                    play.original_pistol_pose=
+                                        std::make_unique<SkeletonPose>(rig.skeleton);
+                                float const duration=pistol.sample_rate>0.f?
+                                    float(pistol.frames-1)/pistol.sample_rate:0.f;
+                                float const time=duration>.001f?
+                                    std::fmod(std::max(0.f,play.seconds),duration):
+                                    0.f;
+                                play.original_pistol_pose->sample(
+                                    rig.skeleton,pistol,time,true);
+                                auto const* pistol_action_locals=
+                                    &play.original_pistol_pose->local_transforms();
+                                if(!rig.original_pistol_fingers_ref.empty()) {
+                                    auto const it=rig.clips.find(
+                                        rig.original_pistol_fingers_ref);
+                                    if(it!=rig.clips.end()) {
+                                        auto const& clip=it->second;
+                                        if(!play.original_pistol_fingers_pose)
+                                            play.original_pistol_fingers_pose=
+                                                std::make_unique<SkeletonPose>(
+                                                    rig.skeleton);
+                                        // Static finger curl; preserve authored
+                                        // weapon, wrist and elbow transforms.
+                                        play.original_pistol_fingers_pose->sample(
+                                            rig.skeleton,clip,0.f,true);
+                                        play.original_pistol_fingered_locals=
+                                            *pistol_action_locals;
+                                        auto const& fingers=play.original_pistol_fingers_pose->
+                                            local_transforms();
+                                        for(auto const id:clip.joints) {
+                                            if(id>=rig.skeleton.joints.size() ||
+                                               id>=fingers.size())continue;
+                                            auto const name=std::string_view(
+                                                rig.skeleton.joints[id].name);
+                                            auto const prefix=[&](std::string_view v) {
+                                                return name.rfind(v,0)==0;
+                                            };
+                                            if((prefix("LeftHand") ||
+                                                prefix("RightHand") ||
+                                                prefix("LeftInHand") ||
+                                                prefix("RightInHand")) &&
+                                               name!="LeftHand" &&
+                                               name!="RightHand")
+                                                play.original_pistol_fingered_locals[id].
+                                                    rotation=fingers[id].rotation;
+                                        }
+                                        pistol_action_locals=
+                                            &play.original_pistol_fingered_locals;
+                                    }
+                                }
+                                if(!viewport_detail::compose_upper_body_reload(
+                                    rig.skeleton,pose.local_transforms(),
+                                    *pistol_action_locals,
+                                    play.original_pistol_locals,
+                                    play.original_pistol_keyed,
+                                    pistol,graph_mode?nullptr:selected_clip,1.f))
+                                    throw std::runtime_error(
+                                        "Original pistol YCD incompatible with rig");
+                                pose.set_local_transforms(
+                                    rig.skeleton,play.original_pistol_locals,
+                                    play.original_pistol_keyed);
+                            }
                             if(valid_basis)
                                 viewport_detail::apply_distributed_lookat(
                                     skeletal_frame,object.node.id,rig.skeleton,
                                     pose,rig_to_world,delta,play.lookat,
-                                    play.lookat_cache);
+                                    play.lookat_cache,viewport_detail::skeletal_look_forward_in_rig(
+                                        rig.mesh_to_skeleton,rig.presentation_basis));
                             results=viewport_detail::evaluate_prepared_pose(input,pose);
-                            skeletal_frame.publish_sockets(object.node.id,rig.skeleton,pose,
-                                rig.mesh_to_skeleton,mesh_world);
+                            } else if(play.getup_active &&
+                                      play.getup_from_aligned) {
+                                #include "viewport_endorphin_play_getup.inc"
+                            } else {
+                                // The final physical skeleton pose bypasses
+                                // animator IK, ADS grip and camera look-at.
+                                if(!play.ragdoll.sample(*physics,rig.skeleton,
+                                        pose,rig_to_world,1.f))
+                                    throw std::runtime_error(
+                                        "Endorphin Jolt ragdoll pose unavailable");
+                                ++play.ragdoll_skinned_frames;
+                                if(play.ragdoll_skinned_frames==1)
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[INFO] [engine.endorphin] entity=%llu"
+                                        " phase=physical_skinning bones=%zu\n",
+                                        static_cast<unsigned long long>(object.node.id),
+                                        rig.skeleton.joints.size());
+                            }
+                            // Reload wrists follow their authored YCD motion.
+                            // Only the local FPS complete-arm viewmodel is drawn here;
+                            // the Pawn and physics transforms stay untouched.
+                            // Reframing must remain active even when the weapon
+                            // switches from camera_forward to an animated socket,
+                            // otherwise upward camera pitch can hide it entirely.
+                            publish_pose_sockets(pose,fps_arms && wants_grip);
                             for(std::size_t hand=0;hand<results.size();++hand) {
                                 if(!results[hand] || !state->reported_grip_attachments.insert(
                                         object.node.id*2+hand).second)continue;
                                 auto const& [target,actual,solved]=*results[hand];
-                                std::fprintf(stderr,
+                                northstarcpp::diagnostics::console::logf(
                                     "[INFO] [engine.character] %s_grip=%s"
                                     " target=(%.3f,%.3f,%.3f) wrist=(%.3f,%.3f,%.3f)"
                                     " residual=%.3f\n",
@@ -1194,6 +1994,11 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             skin_native_mesh_cpu_into(play.cpu_mesh,found->second,
                                 rig.skeleton,rig.weights,play.mesh_space_palette,
                                 fps_skin_mask);
+                            if(soft_visible)apply_secondary_motion(delta);
+                            else {
+                                play.secondary_motion.reset();
+                                play.secondary_world_valid=false;
+                            }
                             selected_mesh=&play.cpu_mesh;
                         }
                         if(selected_clip && std::getenv("NORTHSTARCPP_TRACE_NPC_POSE")) {
@@ -1201,7 +2006,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             if((++inspected%8)==0 && inspected<240) {
                                 auto ankle=rig.skeleton.joint_index("r_ankle");
                                 auto const& locals=pose.local_transforms();
-                                std::fprintf(stderr,
+                                northstarcpp::diagnostics::console::logf(
                                     "[QA.NPC] entity=%llu clip=%s seconds=%.4f delta=%.4f "
                                     "ankle=(%.3f,%.3f,%.3f,%.3f) cpu=%d\n",
                                     static_cast<unsigned long long>(object.node.id),
@@ -1217,7 +2022,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         if(selected_clip &&
                            skeletal_frame.procedural_humanoids.count(object.node.id) &&
                            play.npc_last_native_clip!=play.clip_reference) {
-                            std::fprintf(stderr,
+                            northstarcpp::diagnostics::console::logf(
                                 "[INFO] [engine.npc.animation] entity=%llu YCD=%s tracks=%zu frames=%u skin=%s\\n",
                                 static_cast<unsigned long long>(object.node.id),
                                 play.clip_reference.c_str(),selected_clip->joints.size(),
@@ -1225,7 +2030,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             play.npc_last_native_clip=play.clip_reference;
                         }
                         if(procedural_npc && !play.npc_pose_reported) {
-                            std::fprintf(stderr,
+                            northstarcpp::diagnostics::console::logf(
                                 "[INFO] [engine.npc.animation] entity=%llu rig_joints=%zu pose=PROCEDURAL_SKINNED\n",
                                 static_cast<unsigned long long>(object.node.id),
                                 rig.skeleton.joints.size());
@@ -1254,6 +2059,19 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     mesh_world=rig.presentation_basis*mesh_world;
                     viewport_detail::synchronize_skeletal_render_cube(
                         cube,mesh_world,object.size);
+                    // Retaining an animated mesh without publishing its
+                    // matching sockets would hide attached weapons for the
+                    // entire frame during asynchronous YCD transitions.
+                    if(play.pose) {
+                        try {
+                            publish_pose_sockets(*play.pose,true);
+                        } catch(std::exception const& error) {
+                            if(rig.invalid_clips.insert(resource_path+
+                                    "#retained-sockets").second)
+                                state->warn_asset("retained sockets",
+                                    resource_path,error);
+                        }
+                    }
                     if(gpu_skin_compatible())
                         gpu_skin_pose=&play.mesh_space_palette;
                     else {
@@ -1261,6 +2079,11 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             skin_native_mesh_cpu_into(play.cpu_mesh,found->second,
                                 rig.skeleton,rig.weights,play.mesh_space_palette,
                                 fps_skin_mask);
+                            if(soft_visible)apply_secondary_motion(delta);
+                            else {
+                                play.secondary_motion.reset();
+                                play.secondary_world_valid=false;
+                            }
                             selected_mesh=&play.cpu_mesh;
                         } catch(std::exception const& error) {
                             if(rig.invalid_clips.insert(resource_path+"#skin-fallback").second)
@@ -1278,6 +2101,23 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                rig_it==state->cached_native_skins.end())
                 continue;
             auto const& mesh=*selected_mesh;
+            // Native static YDR/YDD: reject only if the COMPLETE transformed
+            // local AABB sphere lies outside the conservative view. Hardware
+            // clipping still handles all near-plane intersections.
+            static const bool disable_native_frustum=[] {
+                auto const* flag=std::getenv(
+                    "NORTHSTARCPP_DISABLE_NATIVE_FRUSTUM_CULL");
+                return flag && flag[0]=='1';
+            }();
+            if(!disable_native_frustum && visibility_pass && !gizmo &&
+               object.mass==0.f && !bone_attached && !view &&
+               !gpu_skin_pose && selected_mesh==&found->second &&
+               !state->cached_native_skins.count(resource_path)) {
+                auto sphere=viewport_detail::native_visibility_sphere(
+                    mesh,cube,position,object.size);
+                sphere.radius+=foliage_bend_margin;
+                if(!visibility_pass->visible(sphere))continue;
+            }
             // Preserve each native MeshPart's YMAT slot and UV topology.
             // The explicit scene material (if any) overrides every part.
             auto arm_triangle=[&](std::size_t k) -> bool {
@@ -1290,6 +2130,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 }
                 return true;
             };
+            std::optional<SkyWindSample> foliage_wind;
             auto submit_range=[&](std::size_t begin,std::size_t count,
                                   std::string const& material,std::size_t section_index) {
                 if(begin>mesh.indices.size() || count>mesh.indices.size()-begin ||
@@ -1309,7 +2150,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                     {mesh,rig.weights,fps_skin_mask,provider,version},
                                     state->skin_cache_dir);
                                 if(!state->skin_cache_dir.empty())
-                                    std::fprintf(stderr,"[INFO] [engine.assets] ydd_gpu_ddc=%s variant=%s %s\n",
+                                    northstarcpp::diagnostics::console::logf("[INFO] [engine.assets] ydd_gpu_ddc=%s variant=%s %s\n",
                                         prepared.cache_hit?"hit":"miss",
                                         first_person_arm_mesh?"arms":"full",resource_path.c_str());
                                 cached=std::move(prepared.sections);
@@ -1364,95 +2205,21 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 // frame. Never register that scratch mesh as immutable GPU
                 // geometry: doing so freezes the first sampled pose, making
                 // locomoting NPCs slide even though YCD advances correctly.
-                if(state->rigid_api && selected_mesh==&found->second &&
-                   !gpu_skin_pose && !fps_skin_mask &&
-                   !collect_pick && !gizmo && !material.empty() &&
-                   mesh.indices.size()<=NORTHSTARCPP_RIGID_MAX_MESH_INDICES &&
-                   mesh.vertices.size()<=NORTHSTARCPP_RIGID_MAX_MESH_VERTICES &&
-                   !state->rejected_rigid_meshes.count(resource_path)) {
-                    auto mat=state->cached_materials.find(material);
-                    if(mat!=state->cached_materials.end()) {
-                        auto const& pbr=mat->second;
-                        // Imported alpha materials with fully opaque
-                        // texels use immutable indexed GPU meshes safely.
-                        auto [eligibility,firstCheck]=
-                            state->rigid_opaque_materials.try_emplace(material,false);
-                        if(firstCheck) {
-                            bool opaque=pbr.base_color[3]>=.999f &&
-                                pbr.opacity>=.999f;
-                            auto const& albedo=pbr.textures[0];
-                            if(opaque && !albedo.rgba8.empty()) {
-                                opaque=albedo.rgba8.size()%4==0;
-                                for(std::size_t pixel=3;opaque &&
-                                    pixel<albedo.rgba8.size();pixel+=4)
-                                    opaque=albedo.rgba8[pixel]==255;
-                            } else if(opaque && (albedo.width || albedo.height))
-                                opaque=false;
-                            eligibility->second=opaque;
-                        }
-                        if(eligibility->second &&
-                           pbr.graph_shader_defines.empty() &&
-                           pbr.vertex_shader_asset.empty() &&
-                           pbr.fragment_shader_asset.empty() &&
-                           pbr.gbuffer_shader_asset.empty() &&
-                           pbr.vertex_hlsl_asset.empty() &&
-                           pbr.fragment_hlsl_asset.empty() &&
-                           pbr.gbuffer_hlsl_asset.empty()) {
-                            auto const mesh_key=std::uint64_t(
-                                std::hash<std::string>{}(resource_path))|1ull;
-                            bool uploaded=state->uploaded_rigid_meshes.count(resource_path)>0;
-                            if(!uploaded) {
-                                try {
-                                    auto& src=state->rigid_upload_vertices;
-                                    src.clear();
-                                    src.reserve(mesh.vertices.size());
-                                    for(auto const& vertex:mesh.vertices)
-                                        src.push_back({vertex.position.x,
-                                            vertex.position.y,vertex.position.z,
-                                            vertex.normal.x,vertex.normal.y,
-                                            vertex.normal.z,vertex.u,vertex.v});
-                                    NorthStarRigidMesh gpu{
-                                        mesh_key,src.data(),
-                                        static_cast<std::uint32_t>(src.size()),
-                                        mesh.indices.data(),
-                                        static_cast<std::uint32_t>(mesh.indices.size())};
-                                    uploaded=state->rigid_api->upload_mesh(
-                                        state->renderer,&gpu)!=0;
-                                    if(uploaded)state->uploaded_rigid_meshes.insert(resource_path);
-                                }catch(std::exception const& e) {
-                                    state->warn_asset("GPU rigid mesh",resource_path,e);
-                                }
-                                if(!uploaded) {
-                                    state->rejected_rigid_meshes.insert(resource_path);
-                                    std::fprintf(stderr,
-                                        "[WARN] [engine.render] Rigid GPU upload rejected %s;"
-                                        " retaining full-detail CPU renderer\n",
-                                        resource_path.c_str());
-                                }
-                            }
-                            if(uploaded) {
-                                NorthStarRigidInstance instance{};
-                                instance.mesh_key=mesh_key;
-                                instance.entity_id=object.node.id;
-                                instance.first_index=static_cast<std::uint32_t>(begin);
-                                instance.index_count=static_cast<std::uint32_t>(count);
-                                instance.world[15]=1.f;
-                                for(unsigned row=0;row<3;++row)
-                                    for(unsigned col=0;col<3;++col)
-                                        instance.world[col*4+row]=
-                                            cube.rotation[row*3+col]*object.size;
-                                instance.world[12]=position.x;
-                                instance.world[13]=position.y;
-                                instance.world[14]=position.z;
-                                instance.material=viewport_detail::material_batch(pbr);
-                                rigid_draws.push_back(instance);
-                                // Source UVs/normals and indices are read by
-                                // shader directly from the resident mesh.
-                                return;
-                            }
-                        }
+                render::weather::FoliageWindDeformer foliage;
+                if(state->world_wind.cloud_speed>0. && !bone_attached &&
+                   rig_it==state->cached_native_skins.end()) {
+                    if(auto const* response=foliage_profile_for(material)) {
+                        if(!foliage_wind)foliage_wind=state->world_wind.at(position.x,position.y,position.z);
+                        foliage=render::weather::make_foliage_wind_deformer(
+                            *response,*foliage_wind,state->world_wind.seconds,mesh,cube,position);
                     }
                 }
+                const bool moving_foliage=foliage.inverse_height>0.f;
+                if(!moving_foliage && selected_mesh==&found->second &&
+                   !gpu_skin_pose && !fps_skin_mask && !collect_pick && !gizmo &&
+                   state->try_stage_rigid_section(resource_path,mesh,material,begin,count,
+                       object.node.id,cube,position,object.size))
+                    return;
                 if(!material.empty()) {
                     if(!state->material_api && !state->material_api_v2)
                         throw std::runtime_error(
@@ -1462,8 +2229,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     // may reuse transformed CPU stream vertices between
                     // camera-only frames. The original indexed geometry is
                     // never decimated or altered.
-                    bool const can_cache=state->preview_static_cache_enabled &&
-                        !gpu_skin_pose && !fps_skin_mask && !collect_pick &&
+                    // Runtime Player should reuse unchanged static transformed vertices
+                    // just like Qt Editor. Explicit QA opt-out supports A/B.
+                    static const bool disable_runtime_static_cache=[] {
+                        auto const* value=std::getenv(
+                            "NORTHSTARCPP_DISABLE_STATIC_MESH_CPU_CACHE");
+                        return value && value[0]=='1';
+                    }();
+                    bool const can_cache=(state->preview_static_cache_enabled ||
+                        (!gizmo && !disable_runtime_static_cache)) &&
+                        !moving_foliage && !gpu_skin_pose && !fps_skin_mask &&
                         !state->cached_native_skins.count(resource_path) &&
                         !skeletal_frame.attachments.count(object.node.id);
                     if(can_cache && count &&
@@ -1473,9 +2248,10 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             world[axis]=cube.rotation[axis];
                         world[9]=position.x;world[10]=position.y;
                         world[11]=position.z;world[12]=object.size;
-                        auto cache_key=resource_path+"|"+
-                            std::to_string(object.node.id)+"|"+
-                            std::to_string(begin)+"|"+material;
+                        // Unique scene-index/section-offset pair: no per-frame
+                        // heap allocation for path and material names.
+                        const std::uint64_t cache_key=
+                            (std::uint64_t(i)<<32)|std::uint64_t(begin);
                         auto& cache=state->preview_material_cache;
                         auto found=cache.find(cache_key);
                         if(found!=cache.end() &&
@@ -1487,6 +2263,12 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 vertices.size())
                                 throw std::runtime_error("Material mesh vertex limit exceeded");
                             batch.insert(batch.end(),vertices.begin(),vertices.end());
+                            // Keep exact GPU actor picking: cached mesh
+                            // positions still contribute to per-frame ID
+                            // triangles even when transforms are reused.
+                            if(collect_pick)
+                                for(auto const& v:vertices)
+                                    add_pick({v.x,v.y,v.z});
                             ++state->preview_frame_hits;
                             state->preview_frame_vertices+=vertices.size();
                             return;
@@ -1495,6 +2277,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             state->preview_cache_vertices-=found->second.vertices.size();
                             cache.erase(found);
                         }
+                        // CPU-only cache remains strictly bounded; 256 MiB showed no
+                        // stable benefit in the real Cyberpunk A/B profile.
                         constexpr std::size_t limit=2500000u; // <=80 MiB
                         if(count<=limit-state->preview_cache_vertices) {
                             State::PreviewMaterialCacheEntry entry;
@@ -1517,18 +2301,22 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 throw std::runtime_error("Material mesh vertex limit exceeded");
                             batch.insert(batch.end(),
                                 entry.vertices.begin(),entry.vertices.end());
+                            if(collect_pick)
+                                for(auto const& v:entry.vertices)
+                                    add_pick({v.x,v.y,v.z});
                             state->preview_cache_vertices+=entry.vertices.size();
-                            cache.emplace(std::move(cache_key),std::move(entry));
+                            cache.emplace(cache_key,std::move(entry));
                             return;
                         }
                     }
                     for(std::size_t k=begin;k<begin+count;++k) {
                         if(!arm_triangle(begin+((k-begin)/3)*3))continue;
                         auto const& v=mesh.vertices.at(mesh.indices[k]);
-                        auto const point=transformed({
+                        auto point=transformed({
                             v.position.x*object.size,v.position.y*object.size,
                             v.position.z*object.size},cube,position);
-                        auto const normal=normal_direction(v.normal,cube);
+                        auto normal=normal_direction(v.normal,cube);
+                        if(moving_foliage)foliage.apply(v.position.y,point,normal);
                         push_material(batch,point,normal,v.u,v.v);
                     }
                 } else {
@@ -1557,7 +2345,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 submit_range(0,mesh.indices.size(),
                     has_material ? *material_ref : std::string{},0);
             }
-            if (static_cast<int>(i)==selected || (selected==-2 && scene_pawn::is_local(scene,object)))
+            if (static_cast<int>(i)==selected || (selected==-2 && localPawn(object)))
                 focus=position;
             continue;
         }
@@ -1593,13 +2381,13 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 }
             }
             if(static_cast<int>(i)==selected ||
-               (selected==-2 && scene_pawn::is_local(scene,object)))focus=position;
+               (selected==-2 && localPawn(object)))focus=position;
             continue;
         }
         if (static_cast<int>(i) == selected) {
             selected_render_index = static_cast<int>(cubes.size());
             focus = position;
-        } else if (selected == -2 && scene_pawn::is_local(scene,object)) {
+        } else if (selected == -2 && localPawn(object)) {
             focus = position;
         }
         if(state->world_surfaces_ready) {
@@ -1617,56 +2405,15 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         ++state->asset_stats.cube_proxies;
     }
 
+    const auto qa_r2=qa_render_breakdown?RenderClock::now():qa_r1;
     if (fps) focus = fps->eye(scene);
     if (camera_pose) focus = camera_pose->position;
 
-    // Native HLOD source meshes are decoded on the existing worker and
-    // materialized here only after decoding completes. Never synchronously
-    // decode a cold YDD/YDR while rendering a distant sector.
-    std::size_t hlod_preload_budget=8;
-    if(streaming && state->native_model_preloader) {
-        for(auto const& proxy:scene_world->hlod_proxies()) {
-            for(auto const i:proxy.members) {
-                if(i>=scene.objects.size())continue;
-                auto const& ref=scene.objects[i].node.asset;
-                if(state->cached_meshes.count(ref) ||
-                   state->hlod_unbakeable_assets.count(ref))continue;
-                auto const path=ref.substr(0,ref.find('@'));
-                bool const native=path.size()>4 &&
-                    (path.compare(path.size()-4,4,".ydr")==0 ||
-                     path.compare(path.size()-4,4,".ydd")==0);
-                if(!native)continue;
-                try {
-                    std::optional<NativeModelResource> decoded;
-                    std::exception_ptr failure;
-                    auto const result=state->native_model_preloader->take(
-                        ref,decoded,failure);
-                    if(result==viewport_detail::NativeModelPreloader::Status::missing) {
-                        if(hlod_preload_budget &&
-                           state->native_model_preloader->enqueue(ref,true))
-                            --hlod_preload_budget;
-                    } else if(result==viewport_detail::NativeModelPreloader::Status::ready &&
-                              decoded) {
-                        if(decoded->has_skin()) {
-                            state->hlod_unbakeable_assets.insert(ref);
-                            continue; // preserve original skinned semantics
-                        }
-                        for(auto& entry:decoded->materials)
-                            state->cached_materials.try_emplace(
-                                entry.first,std::move(entry.second));
-                        state->cached_meshes.try_emplace(
-                            ref,std::move(decoded->mesh));
-                    } else if(result==viewport_detail::NativeModelPreloader::Status::failed) {
-                        if(failure)std::rethrow_exception(failure);
-                        throw std::runtime_error("Native HLOD decode failed");
-                    }
-                }catch(std::exception const& e) {
-                    if(state->hlod_unbakeable_assets.insert(ref).second)
-                        state->warn_asset("HLOD source",ref,e);
-                }
-            }
-        }
-    }
+    auto const hlod_preload=preload_hlod_sources(scene,scene_world,streaming);
+    const auto qa_hlod_preload_done=qa_render_breakdown?
+        RenderClock::now():qa_r2;
+    diagnostics::FrameProfileScope::record_hlod_current(
+        hlod_preload.started,hlod_preload.deferred);
     // Two-level runtime HLOD prefers cached merged static geometry; unresolved
     // source assets retain the old conservative AABB. ECS/physics stay intact.
     if (streaming) {
@@ -1736,6 +2483,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             cubes.push_back(lod);
         }
     }
+    const auto qa_hlod_complete=qa_render_breakdown?RenderClock::now():qa_r2;
     // In-editor streaming visualization. Render 3D cell AABB edges through
     // the same GPU provider, without exposing debug-specific ABI pointers.
     // Limit work and draw distances to protect the frame budget.
@@ -1956,97 +2704,44 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         }
     }
 
+    const auto qa_pre_terrain=qa_render_breakdown?RenderClock::now():qa_hlod_complete;
     #include "viewport_procedural_terrain_batches.inc"
-    // The host resolves material resources through VFS; GPU plugins only
-    // see copied UV geometry, factors and bounded RGBA8 textures.
+    const auto qa_post_terrain=qa_render_breakdown?RenderClock::now():qa_pre_terrain;
+    auto const scene_materials = state->prepare_scene_materials(pick_complete);
+    auto material_vertex_total = scene_materials.vertex_count;
+    bool needs_material_v2 = scene_materials.requires_v2;
     auto& gpu_materials=state->frame_scratch.gpu_materials;
     auto& gpu_materials_v2=state->frame_scratch.gpu_materials_v2;
     auto& material_keys=state->frame_scratch.material_keys;
-    auto const active_materials=state->frame_scratch.active_material_draws;
-    gpu_materials.reserve(active_materials);
-    gpu_materials_v2.reserve(active_materials);
-    material_keys.reserve(active_materials);
-    bool needs_material_v2=false;
-    // Share one YTD decode cache across all newly loaded character materials.
-    // Private streaming dictionaries contain hundreds of source mip chains.
-    std::unique_ptr<MaterialLoadSession> material_loading_session;
-    std::size_t material_vertex_total=0;
-    for(std::size_t material_index=0;material_index<active_materials;++material_index) {
-        auto const& entry=material_draws[material_index];
-        auto const& reference=entry.first;
-        auto const& geometry=entry.second;
-        if(geometry.empty())continue;
-        if(state->invalid_materials.count(reference)) {
-            pick_complete=false; // rejected material must not leave pick-only geometry
-            continue;
-        }
-        if(!state->project_assets) {
-            pick_complete=false;
-            if(state->invalid_materials.insert(reference).second)
-                std::fprintf(stderr,
-                    "[WARN] [engine.assets] Skipping material '%s': no VFS sources mounted\n",
-                    reference.c_str());
-            continue;
-        }
-        auto found=state->cached_materials.find(reference);
-        if(found==state->cached_materials.end()) {
-            try {
-                if(!material_loading_session)
-                    material_loading_session=std::make_unique<MaterialLoadSession>(
-                        *state->project_assets);
-                auto value=material_loading_session->load(reference);
-                found=state->cached_materials.emplace(reference,std::move(value)).first;
-            } catch(std::exception const& error) {
-                pick_complete=false;
-                if(state->invalid_materials.insert(reference).second)
-                    state->warn_asset("material",reference,error);
-                continue; // No placeholder material: skip only this batch.
-            }
-        }
-        material_vertex_total+=geometry.size();
-        if(material_vertex_total>NORTHSTARCPP_RENDER_MATERIAL_MAX_VERTICES)
-            throw std::runtime_error("Material geometry exceeds GPU batch budget");
-        auto const& material=found->second;
-        // A color-only ID pass cannot honor alpha-cutout textures or blended
-        // fragments yet. Use exact geometry raycast for such scenes.
-        if(material.blend_mode!=0 || material.opacity<0.999f)
-            pick_complete=false;
-        auto batch=viewport_detail::material_batch(material);
-        batch.vertices=geometry.data();
-        batch.vertex_count=static_cast<std::uint32_t>(geometry.size());
-        gpu_materials.push_back(batch);
-        ++state->asset_stats.material_batches;
-        for(auto const& texture:material.textures)
-            if(!texture.rgba8.empty()) {
-                ++state->asset_stats.textured_material_batches;
-                break;
-            }
-        NorthStarMaterialBatchV2 variant{};
-        variant.material=batch;
-        variant.graph_hlsl_defines=material.graph_shader_defines.empty()?nullptr:
-            material.graph_shader_defines.c_str();
-        variant.graph_hlsl_bytes=static_cast<std::uint32_t>(
-            material.graph_shader_defines.size());
-        variant.blend_mode=material.blend_mode;
-        variant.alpha_cutoff=material.alpha_cutoff;
-        variant.opacity=material.opacity;
-        needs_material_v2|=(variant.graph_hlsl_bytes!=0 ||
-            variant.blend_mode!=0 || variant.opacity!=1.f);
-        gpu_materials_v2.push_back(variant);
-        // The material name belongs to the host's current draw scratch and
-        // is stable until submit returns. Avoid duplicating it per frame.
-        material_keys.push_back(reference.c_str());
-    }
+    const auto qa_post_materials=qa_render_breakdown?RenderClock::now():qa_post_terrain;
     #include "viewport_world_ui_batches.inc"
     auto const& gpu_skinned_batches=skin_batches.build();
     // Short-lived shot visuals never enter the physics scene or allocate a
     // rigid body. All GPU providers receive the same bounded proxy geometry.
-    if(weapon_fx && camera_pose && state->material_api_v2) {
+    // Scripted non-FPS scenes have no explicit CameraPose override, but
+    // still need real alpha weather sprites, not opaque debug cubes.
+    CameraPose weather_camera{};
+    if(!camera_pose) {
+        auto const observer=state->sky_environment.observer();
+        weather_camera.position={float(observer.x),float(observer.y),float(observer.z)};
+        weather_camera.yaw=fps?fps->yaw():0.f;
+        weather_camera.pitch=fps?fps->pitch():0.f;
+    }
+    if(weapon_fx && state->material_api_v2) {
+        // Project impacts onto real world/material triangles when present.
+        // The bounded projector uses the same provider-neutral blended
+        // materials as weapon sprites; unsupported geometry retains its
+        // existing transient contact-mark fallback.
+        if(viewport_detail::append_projected_impact_decals(
+            *weapon_fx,state->frame_scratch,gpu_materials,
+            gpu_materials_v2,material_keys)>0)
+            needs_material_v2=true;
         // Smooth, alpha-textured VFX using the same D3D12/D3D11 Materials V2
         // path as world materials. No per-effect opaque debug cubes.
         if(viewport_detail::append_weapon_sprites(
-            *weapon_fx,*camera_pose,state->frame_scratch,
-            gpu_materials,gpu_materials_v2,material_keys)>0)
+            *weapon_fx,camera_pose?*camera_pose:weather_camera,
+            state->frame_scratch,gpu_materials,gpu_materials_v2,material_keys,
+            state->project_assets?&*state->project_assets:nullptr)>0)
             needs_material_v2=true;
     } else if(weapon_fx) {
         // Legacy external providers lacking blended material ABI only.
@@ -2064,6 +2759,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             cubes.push_back(cube);
         }
     }
+    #include "viewport_weapon_axis_debug.inc"
     state->cube_actor_map.resize(cubes.size(),-1);
     NorthStarRenderFrame const frame{cubes.data(), static_cast<uint32_t>(cubes.size()),
         fps ? -1 : selected_render_index,
@@ -2108,12 +2804,34 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         if(!state->editor_grid_api->set_grid(state->renderer,&settings))
             throw state->module->error("Cannot configure analytic editor grid");
     }
-    auto scene_lights=northstarcpp::render::scene_render_lights(scene);
+    // Viewpoint-dependent environment is evaluated after the final camera
+    // pose (including collision correction). Qt Editor and Player consume
+    // the same profile. Uniforms update without sky-atlas re-upload.
+    if(camera_pose && state->sky_environment.settings().enabled &&
+       state->sky_environment.volumes().size()) {
+        auto& environment=state->sky_environment;
+        SkyWorldPoint const point{camera_pose->position.x,
+                                  camera_pose->position.y,
+                                  camera_pose->position.z};
+        auto const previous=environment.observer();
+        const auto dx=point.x-previous.x;
+        const auto dy=point.y-previous.y;
+        const auto dz=point.z-previous.z;
+        if(dx*dx+dy*dy+dz*dz>0.0025) {
+            environment.set_observer(point);
+            if(supports_gpu_sky())set_sky_environment(environment);
+        }
+    }
+    const auto qa_pre_lights=qa_render_breakdown?RenderClock::now():qa_post_materials;
+    auto scene_lights=northstarcpp::render::scene_render_lights(
+        scene,std::getenv("NORTHSTARCPP_QA_DISABLE_LIGHT_DECODE_CACHE")?
+            nullptr:&state->light_decode_cache);
+    const auto qa_after_light_decode=qa_render_breakdown?
+        RenderClock::now():qa_pre_lights;
     // The common engine.sky clock controls world illumination as well as
     // celestial texture placement. Shader providers see the same directional
     // sun and ambient sky tags; individual games may still author local lights.
-    if(state->sky_environment.settings().enabled &&
-       scene_lights.size()+3u<=NORTHSTARCPP_RENDER_MAX_DYNAMIC_LIGHTS) {
+    if(state->sky_environment.settings().enabled) {
         auto const sky=state->sky_environment.snapshot();
         if(sky.settings.sun && sky.sun_direction.y>-.06f) {
             NorthStarRenderLight sunlight{};
@@ -2145,6 +2863,21 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             moonlight.direction_cone[3]=NORTHSTARCPP_LIGHT_DIRECTIONAL_TAG;
             scene_lights.push_back(moonlight);
         }
+        // The same weather flash drives cloud radiance and the scene light
+        // buffer. No second lightning clock exists in render providers.
+        if(sky.lightning_flash>.005) {
+            NorthStarRenderLight flash{};
+            flash.position_range[3]=1.f;
+            flash.color_intensity[0]=.68f;
+            flash.color_intensity[1]=.81f;
+            flash.color_intensity[2]=1.f;
+            flash.color_intensity[3]=float(sky.lightning_flash*4.6);
+            flash.direction_cone[0]=-.25f;
+            flash.direction_cone[1]=- .95f;
+            flash.direction_cone[2]=-.20f;
+            flash.direction_cone[3]=NORTHSTARCPP_LIGHT_DIRECTIONAL_TAG;
+            scene_lights.push_back(flash);
+        }
         NorthStarRenderLight ambient{};
         ambient.position_range[3]=1.f;
         ambient.color_intensity[0]=float(.05+.27*sky.daylight);
@@ -2155,6 +2888,14 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         ambient.direction_cone[3]=NORTHSTARCPP_LIGHT_SKY_TAG;
         scene_lights.push_back(ambient);
     }
+    viewport_detail::filter_preview_lights(scene_lights,state->preview_settings);
+    // Flash light joins authored and sky lighting through the same provider
+    // contract, with a strict budget and no scene-object side effects.
+    if(weapon_fx && state->lights_api)
+        viewport_detail::append_weapon_flash_lights(
+            scene_lights,weapon_fx->visuals());
+    viewport_detail::apply_legacy_d3d11_light_budget(
+        scene_lights,focus,state->module->provider()=="d3d11");
     if(collect_pick) {
         pick_cube_entities.resize(cubes.size(),0); // debug/HLOD/gizmo are not actors
         if(pick_triangles.size()%3 ||
@@ -2162,74 +2903,77 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
            state->asset_stats.invalid_meshes)
             pick_complete=false;
     }
-    auto submit=[&] {
-        auto* counters=diagnostics::frame_memory::counters;
-        const auto* memory_api=counters?state->module->query_extension<NorthStarRenderFrameMemoryApi>(
-            NORTHSTARCPP_RENDER_FRAME_MEMORY_MODULE_ABI):nullptr;
-        const diagnostics::frame_memory::Scope memory_scope(counters,memory_api);
-        if(state->pick_v2_api) {
-            if(!viewport_detail::submit_pick_streams(state->renderer,
-                state->pick_v2_api,collect_pick,pick_complete,
-                pick_triangles,pick_cube_entities))
-                throw state->module->error("Cannot submit entity ID picking streams");
-            state->pick_scene_complete=collect_pick && pick_complete;
+    const auto qa_r3=qa_render_breakdown?RenderClock::now():qa_r2;
+    if(qa_render_breakdown) {
+        static unsigned qa_hlod_frames=0;
+        if(++qa_hlod_frames<=3u || qa_hlod_frames%30u==0) {
+            const auto elapsed=[](auto a,auto b) {
+                return std::chrono::duration<double,std::milli>(b-a).count();
+            };
+            std::fprintf(stderr,
+                "[QA] [render.world_subphases] frame=%u hlod=%.3f"
+                " hlod_preload=%.3f hlod_draw=%.3f post_hlod=%.3f\n",
+                qa_hlod_frames,elapsed(qa_r2,qa_hlod_complete),
+                elapsed(qa_r2,qa_hlod_preload_done),
+                elapsed(qa_hlod_preload_done,qa_hlod_complete),
+                elapsed(qa_hlod_complete,qa_r3));
+            std::fprintf(stderr,
+                "[QA] [render.world_detail] frame=%u overlays=%.3f terrain=%.3f"
+                " materials=%.3f world_ui=%.3f lights=%.3f\n",
+                qa_hlod_frames,elapsed(qa_hlod_complete,qa_pre_terrain),
+                elapsed(qa_pre_terrain,qa_post_terrain),
+                elapsed(qa_post_terrain,qa_post_materials),
+                elapsed(qa_post_materials,qa_pre_lights),
+                elapsed(qa_pre_lights,qa_r3));
+            std::fprintf(stderr,
+                "[QA] [render.light_detail] frame=%u decode=%.3f"
+                " modifiers=%.3f count=%zu\n",
+                qa_hlod_frames,elapsed(qa_pre_lights,qa_after_light_decode),
+                elapsed(qa_after_light_decode,qa_r3),scene_lights.size());
         }
-        if(state->lights_api) {
-            if(!state->lights_api->set_lights(state->renderer,
-                scene_lights.empty()?nullptr:scene_lights.data(),
-                static_cast<std::uint32_t>(scene_lights.size())))
-                throw state->module->error("Cannot submit dynamic scene lights");
-        } else if(!scene_lights.empty()&&!state->warned_missing_light_provider) {
-            std::fprintf(stderr,"[WARN] [engine.render] %zu scene lights ignored: "
-                "render provider lacks optional dynamic-light ABI\n",scene_lights.size());
-            state->warned_missing_light_provider=true;
-        }
-        if(state->surface_api && state->world_surfaces_ready) {
-            surface_ids.resize(cubes.size(),0u); // debug/HLOD/gizmo neutral
-            if(!state->surface_api->set_cube_surfaces(state->renderer,
-                surface_ids.data(),static_cast<std::uint32_t>(surface_ids.size())))
-                throw state->module->error("Cannot submit world surface selectors");
-        }
-        if(state->triangle_api &&
-           !state->triangle_api->set_triangles(state->renderer,
-               mesh_vertices.empty()?nullptr:mesh_vertices.data(),
-               static_cast<std::uint32_t>(mesh_vertices.size())))
-            throw state->module->error("Cannot submit scene mesh triangles");
-        if(state->skinned_material_api &&
-           !state->skinned_material_api->set_batches(state->renderer,
-               gpu_skinned_batches.empty()?nullptr:gpu_skinned_batches.data(),
-               static_cast<std::uint32_t>(gpu_skinned_batches.size())))
-            throw state->module->error("Cannot upload native GPU skin batches");
-        using MaterialStatus=viewport_detail::MaterialSubmitStatus;
-        switch(viewport_detail::submit_material_streams(state->renderer,
-            state->material_api,state->material_api_v2,
-            state->shader_reload_api,state->shader_reload_v2,
-            needs_material_v2,gpu_materials,gpu_materials_v2,material_keys)) {
-        case MaterialStatus::ok:
-            break;
-        case MaterialStatus::missing_graph_provider:
-            throw std::runtime_error("Render provider has no Material Graph/Instance ABI v2");
-        case MaterialStatus::graph_upload_failed:
-            throw state->module->error("Cannot upload authored Material Graph batches");
-        case MaterialStatus::material_upload_failed:
-            throw state->module->error("Cannot upload authored GPU materials");
-        case MaterialStatus::shader_references_failed:
-            throw state->module->error("Cannot bind material keys for shader reload");
-        }
-        if(state->rigid_api &&
-           !state->rigid_api->set_instances(state->renderer,
-               rigid_draws.empty()?nullptr:rigid_draws.data(),
-               static_cast<std::uint32_t>(rigid_draws.size())))
-            throw state->module->error("Cannot submit GPU rigid instances");
-        state->prepare_ui_overlay(fps!=nullptr || !state->ui_document.nodes.empty());
-        return state->api->draw(state->renderer,&frame)!=0;
-    };
-    if(!submit()) {
+    }
+    FrameContext frame_context{scene_lights,surface_ids,gpu_skinned_batches,frame,
+        collect_pick,pick_complete,needs_material_v2,fps!=nullptr};
+    if(!submit_gpu_frame(frame_context)) {
         if(state->module->provider()!="d3d12")
             throw state->module->error("Cannot render frame");
         state->fallback_to_d3d11();
-        if(!submit())throw state->module->error("Cannot render frame after D3D12 fallback");
+        if(!submit_gpu_frame(frame_context))throw state->module->error("Cannot render frame after D3D12 fallback");
     }
+    if(qa_render_breakdown) {
+        static unsigned frame_count=0;
+        const auto finished=RenderClock::now();
+        const auto ms=[](auto a,auto b) {
+            return std::chrono::duration<double,std::milli>(b-a).count();
+        };
+        // A periodic log misses the exact streaming frames which cause
+        // 1% low spikes; record every anomalously slow render submission.
+        if(++frame_count<=3 || frame_count%30==0 ||
+           ms(qa_r0,finished)>50.0) {
+            std::fprintf(stderr,
+                "[QA] [render.breakdown] frame=%u objects=%zu setup=%.3f"
+                " object_loop=%.3f world_pass=%.3f submit=%.3f\n",
+                frame_count,scene.objects.size(),ms(qa_r0,qa_r1),
+                ms(qa_r1,qa_r2),ms(qa_r2,qa_r3),ms(qa_r3,finished));
+            std::fprintf(stderr,
+                "[QA] [render.pending_meshes] frame=%u unique_checks=%zu"
+                " duplicate_skips=%zu fs_security_ms=%.3f"
+                " resident_cache_entries=%zu\n",
+                frame_count,qa_native_unique_checks,qa_native_pending_skips,
+                qa_native_path_ms,state->cached_meshes.size());
+            std::fprintf(stderr,
+                "[QA] [render.geometry] frame=%u rigid_draws=%zu"
+                " cpu_material_vertices=%zu material_batches=%zu"
+                " cpu_cache_hits=%zu cpu_cache_vertices=%zu\n",
+                frame_count,rigid_draws.size(),material_vertex_total,
+                gpu_materials.size(),state->preview_frame_hits,
+                state->preview_frame_vertices);
+        }
+    }
+    const auto qa_after_submit=qa_render_breakdown?
+        RenderClock::now():RenderClock::time_point{};
+    double qa_rigid_retire_ms=0.;
+    std::size_t qa_rigid_retire_count=0;
     // Evict obsolete immutable D3D12 VBs/IBs after the current GPU frame
     // was submitted. The provider checks current draws and waits for its
     // queue fence once per batch before releasing GPU allocations.
@@ -2259,19 +3003,43 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             if(stale_keys.size()>=32)break; // bounded retirement per frame
         }
         if(!stale_keys.empty()) {
-            if(state->rigid_residency_api->release_meshes(state->renderer,
-                stale_keys.data(),std::uint32_t(stale_keys.size()))) {
+            const auto qa_retire_start=qa_render_breakdown?
+                RenderClock::now():RenderClock::time_point{};
+            qa_rigid_retire_count=stale_keys.size();
+            const bool released=state->rigid_residency_api->release_meshes(
+                state->renderer,stale_keys.data(),std::uint32_t(stale_keys.size()));
+            if(qa_render_breakdown)
+                qa_rigid_retire_ms=std::chrono::duration<double,std::milli>(
+                    RenderClock::now()-qa_retire_start).count();
+            if(released) {
                 for(auto const& path:stale_paths) {
                     state->uploaded_rigid_meshes.erase(path);
                     state->rigid_inactive_frames.erase(path);
                 }
             } else {
-                std::fprintf(stderr,"[WARN] [scene.gpu] D3D12 mesh retirement rejected: %s\n",
+                northstarcpp::diagnostics::console::logf("[WARN] [scene.gpu] D3D12 mesh retirement rejected: %s\n",
                              state->module->error("GPU residency").what());
             }
         }
     }
     state->active_mesh_residency.clear();
+    if(qa_render_breakdown) {
+        static unsigned qa_post_frame=0;
+        if(++qa_post_frame<=3 || qa_post_frame%30==0)
+            std::fprintf(stderr,
+                "[QA] [render.post_submit] frame=%u post_ms=%.3f"
+                " retired=%zu gpu_retire_wait_ms=%.3f gpu_meshes=%zu\n",
+                qa_post_frame,
+                std::chrono::duration<double,std::milli>(
+                    RenderClock::now()-qa_after_submit).count(),
+                qa_rigid_retire_count,qa_rigid_retire_ms,
+                state->uploaded_rigid_meshes.size());
+    }
+    if(visibility_pass) {
+        auto const counters=visibility_pass->counters();
+        diagnostics::FrameProfileScope::record_visibility_current(
+            counters.tested,counters.culled);
+    }
     // Profiling is explicitly opt-in: the stable timing ABI waits for GPU
     // completion and would otherwise stall every production frame.
     static bool const gpu_profile_enabled=[] {
@@ -2292,7 +3060,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         }catch(std::exception const& e) {
             static bool warned=false;
             if(!warned) {
-                std::fprintf(stderr,"[WARN] [scene.profiler] GPU sample: %s\n",e.what());
+                northstarcpp::diagnostics::console::logf("[WARN] [scene.profiler] GPU sample: %s\n",e.what());
                 warned=true;
             }
         }

@@ -45,13 +45,16 @@ struct AudioEngine::State {
     Module module;
     NorthStarAudioApi const& api;
     NorthStarAudioVoicesApi const* voices;
+    NorthStarAudioEnvironmentApi const* environment;
     void* audio = nullptr;
 
     explicit State(std::string preferred_provider)
         : module(NORTHSTARCPP_CAPABILITY_AUDIO, std::move(preferred_provider)),
           api(*module.query<NorthStarAudioApi>(NORTHSTARCPP_AUDIO_ABI)),
           voices(module.query_extension<NorthStarAudioVoicesApi>(
-              NORTHSTARCPP_AUDIO_VOICES_ABI))
+              NORTHSTARCPP_AUDIO_VOICES_ABI)),
+          environment(module.query_extension<NorthStarAudioEnvironmentApi>(
+              NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI))
     {
         // ABI-2 is required by runtime audio: single-stream providers would
         // cut gunshots, shell impacts and overlapping music.
@@ -72,6 +75,17 @@ AudioEngine::~AudioEngine() = default;
 
 std::string AudioEngine::provider_name() const { return state->module.provider(); }
 bool AudioEngine::supports_voices() const noexcept { return state->voices != nullptr; }
+bool AudioEngine::supports_environment_filter() const noexcept {
+    return state->environment != nullptr;
+}
+bool AudioEngine::set_underwater(float wet) {
+    if(!std::isfinite(wet) || wet<0.f || wet>1.f)
+        throw std::invalid_argument("Underwater wet must be within [0,1]");
+    if(!state->environment)return false;
+    if(!state->environment->set_underwater(state->audio,wet))
+        throw state->module.error("Cannot update underwater audio filter");
+    return true;
+}
 
 void AudioEngine::play(NorthStarPcm16 const& pcm)
 {

@@ -5,6 +5,7 @@
 #include <northstarcpp/scene_world.hpp>
 #include "scene_portal_polygon.hpp"
 #include <northstarcpp/scene_pawn.hpp>
+#include <northstarcpp/scene_sectors.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -293,15 +294,56 @@ std::vector<std::size_t> SceneSpatialIndex::query_sphere(Vector3 center, float r
     return candidates;
 }
 
+bool SceneWorld::authored_pawn(std::size_t index) const noexcept {
+    if(scene_.version<3)return scene_pawn::is_pawn(scene_,scene_.objects[index]);
+    return pawn_mask_[index]!=0u;
+}
+
 SceneWorld::SceneWorld(Scene scene)
     : scene_(std::move(scene)), spatial_(scene_)
 {
     validate_scene(scene_);
+    cell_bounds_index_=std::make_shared<SceneSectorSpatialIndex>(scene_.cells);
+    constexpr auto invalid=std::numeric_limits<std::size_t>::max();
+    nearby_cells_.reserve(std::min<std::size_t>(scene_.cells.size(),64));
+    loaded_active_.reserve(scene_.cells.size());
+    active_slots_.assign(scene_.cells.size(),invalid);
+    selection_marks_.assign(scene_.cells.size(),0);
+    always_cells_.reserve(scene_.cells.size());
+    for(std::size_t i=0;i<scene_.cells.size();++i)
+        if(scene_.cells[i].always_loaded)always_cells_.push_back(i);
+    cell_lookup_.reserve(scene_.cells.size());
+    id_lookup_.reserve(scene_.objects.size());
+    portals_by_room_.reserve(scene_.portals.size()*2);
+    layer_visibility_.reserve(scene_.layers.size()+1);
+    layer_visibility_.emplace("Default",true);
+    for (auto const& layer:scene_.layers)
+        layer_visibility_[layer.name]=layer.visible;
+    // Stable scratch/candidate capacities avoid repeated large-world growth.
+    resident_indices_.reserve(scene_.objects.size());
+    visible_indices_.reserve(scene_.objects.size());
+    hierarchy_state_.reserve(scene_.objects.size());
+    cell_loads_.reserve(scene_.cells.size());
+    cell_unloads_.reserve(scene_.cells.size());
+    transitions_.reserve(scene_.cells.size());
     for (size_t i=0;i<scene_.cells.size();++i)
         cell_lookup_.emplace(scene_.cells[i].name,i);
     for (size_t i=0;i<scene_.objects.size();++i)
         if (scene_.objects[i].node.id != 0)
             id_lookup_.emplace(scene_.objects[i].node.id,i);
+    // Authored Pawn metadata never changes during a SceneWorld's lifetime.
+    // Resolve it once by stable ID; the hot residency loop is O(objects)
+    // instead of O(objects * components). Legacy scenes keep old semantics.
+    pawn_mask_.assign(scene_.objects.size(),0u);
+    if(scene_.version>=3)
+        for(auto const& component:scene_.components)
+            if(component.type==player_character::pawn_type &&
+               component.version==player_character::version &&
+               player_character::detail::pawn_valid(nullptr,component.version,
+                   component.payload.data(),component.payload.size())) {
+                const auto found=id_lookup_.find(component.entity_id);
+                if(found!=id_lookup_.end())pawn_mask_[found->second]=1u;
+            }
     // Authored convex portal outlines ride within existing NEF8 scene-level
     // XML component blobs. Invalid optional geometry fails open to the AABB.
     for(auto const& component:scene_.components) {
@@ -361,7 +403,7 @@ SceneWorld::SceneWorld(Scene scene)
         std::map<Key,std::vector<std::size_t>> groups;
         for (std::size_t i=0;i<scene_.objects.size();++i) {
             auto const& o=scene_.objects[i];
-            if (scene_pawn::is_pawn(scene_,o) || o.mass>0.f || !o.node.visible)
+            if (authored_pawn(i) || o.mass>0.f || !o.node.visible)
                 continue;
             for (int level=1;level<=2;++level) {
                 float const width=level==1 ? 64.f : 256.f;
@@ -414,6 +456,11 @@ SceneWorld::SceneWorld(Scene scene)
                 return a.level>b.level;
             });
     }
+    // Reserve a small initial pool; grow to the observed active high-water
+    // mark rather than preallocating every possible cluster in a huge world.
+    auto const initial_hlod=std::min<std::size_t>(hlod_clusters_.size(),64);
+    hlod_proxies_.reserve(initial_hlod);
+    hlod_spares_.reserve(initial_hlod);
 }
 
 void SceneWorld::update_cell_selection(Vector3 position,Vector3 predicted)
@@ -428,36 +475,64 @@ void SceneWorld::update_cell_selection(Vector3 position,Vector3 predicted)
         cell_loads_.clear();
         cell_unloads_.clear();
         next_load_=next_unload_=0;
-        for (std::size_t i=0;i<scene_.cells.size();++i) {
-            auto const& cell=scene_.cells[i];
-            auto const loaded=loaded_cells_[i]!=0;
-            auto const range=loaded ? scene_.streaming.unload_radius :
-                                       scene_.streaming.load_radius;
-            auto const range_sq=range*range;
-            auto const distance_current=cell_distance_sq(position,cell);
-            auto const distance_predicted=cell_distance_sq(predicted,cell);
-            auto const forced=cell.always_loaded || pinned_.count(cell.name)!=0;
-            bool const needed=forced || distance_current<=range_sq ||
-                distance_predicted<=range_sq;
-            if (needed && !loaded) {
-                // Higher priority wins. A nearby cell always outranks a lookahead
-                // cell at the same distance, even when speed is very high.
-                float const now_priority=distance_current<=range_sq ?
-                    100000.f / (1.f+std::sqrt(distance_current)) : 0.f;
-                float const ahead_priority=distance_predicted<=range_sq ?
-                    30000.f / (1.f+std::sqrt(distance_predicted)) : 0.f;
-                cell_loads_.push_back({i,forced ? 1000000.f :
-                    now_priority+ahead_priority,forced});
-            } else if (!needed && loaded) {
-                // Evict farthest first, retaining nearer scene collision/visual
-                // placeholders as long as the current budget allows.
-                cell_unloads_.push_back({i,std::sqrt(std::min(distance_current,distance_predicted)),false});
-            }
+        nearby_cells_.clear();
+        if(cell_bounds_index_) {
+            cell_bounds_index_->query_sphere_into(
+                position,scene_.streaming.load_radius,nearby_cells_);
+            cell_bounds_index_->query_sphere_into(
+                predicted,scene_.streaming.load_radius,nearby_cells_);
         }
+        std::sort(nearby_cells_.begin(),nearby_cells_.end());
+        nearby_cells_.erase(
+            std::unique(nearby_cells_.begin(),nearby_cells_.end()),
+            nearby_cells_.end());
+        // Generation stamps avoid O(N) clears and temporary hash sets.
+        if(++selection_stamp_==0) {
+            std::fill(selection_marks_.begin(),selection_marks_.end(),0);
+            selection_stamp_=1;
+        }
+        auto const stamp=selection_stamp_;
+        auto const load_sq=scene_.streaming.load_radius*
+                           scene_.streaming.load_radius;
+        auto const unload_sq=scene_.streaming.unload_radius*
+                             scene_.streaming.unload_radius;
+        auto schedule_load=[&](std::size_t index,bool forced) {
+            if(loaded_cells_[index] || selection_marks_[index]==stamp)return;
+            auto const& cell=scene_.cells[index];
+            auto const current=cell_distance_sq(position,cell);
+            auto const ahead=cell_distance_sq(predicted,cell);
+            if(!forced && current>load_sq && ahead>load_sq)return;
+            float const near_priority=current<=load_sq ?
+                100000.f/(1.f+std::sqrt(current)):0.f;
+            float const lookahead_priority=ahead<=load_sq ?
+                30000.f/(1.f+std::sqrt(ahead)):0.f;
+            selection_marks_[index]=stamp;
+            cell_loads_.push_back({index,forced?1000000.f:
+                                   near_priority+lookahead_priority,forced});
+        };
+        for(auto const index:always_cells_)schedule_load(index,true);
+        for(auto const& name:pinned_) {
+            auto found=cell_lookup_.find(name);
+            if(found!=cell_lookup_.end())schedule_load(found->second,true);
+        }
+        for(auto const index:nearby_cells_)
+            schedule_load(index,scene_.cells[index].always_loaded ||
+                                pinned_.count(scene_.cells[index].name)!=0);
+        // Only loaded cells can require an unload transition.
+        for(auto const index:loaded_active_) {
+            auto const& cell=scene_.cells[index];
+            if(cell.always_loaded || pinned_.count(cell.name)!=0)continue;
+            auto const current=cell_distance_sq(position,cell);
+            auto const ahead=cell_distance_sq(predicted,cell);
+            if(current>unload_sq && ahead>unload_sq)
+                cell_unloads_.push_back({
+                    index,std::sqrt(std::min(current,ahead)),false});
+        }
+        diagnostics_.cell_bounds_candidates=nearby_cells_.size()+
+            loaded_active_.size()+always_cells_.size()+pinned_.size();
         auto priority_order=[](CellCandidate const& lhs,CellCandidate const& rhs) {
-            if (lhs.priority != rhs.priority)
-                return lhs.priority > rhs.priority;
-            return lhs.index < rhs.index;
+            if(lhs.priority!=rhs.priority)return lhs.priority>rhs.priority;
+            return lhs.index<rhs.index;
         };
         std::sort(cell_loads_.begin(),cell_loads_.end(),priority_order);
         std::sort(cell_unloads_.begin(),cell_unloads_.end(),priority_order);
@@ -467,26 +542,41 @@ void SceneWorld::update_cell_selection(Vector3 position,Vector3 predicted)
         ++diagnostics_.cell_selection_passes;
     }
 
-    // For stationary sources, keep the sorted work until its budgets drain.
-    // Load/unload hysteresis guarantees a completed transition cannot
-    // create an opposite candidate until the position or pin set changes.
-    const auto unloads=std::min<std::size_t>(scene_.streaming.max_cell_unloads_per_update,
-                                            cell_unloads_.size()-next_unload_);
+    // Stationary viewpoints drain sorted worklists without rescanning.
+    constexpr auto invalid=std::numeric_limits<std::size_t>::max();
+    const auto unloads=std::min<std::size_t>(
+        scene_.streaming.max_cell_unloads_per_update,
+        cell_unloads_.size()-next_unload_);
     for(std::size_t i=0;i<unloads;++i) {
         const auto& entry=cell_unloads_[next_unload_];
-        transitions_.push_back({scene_.cells[entry.index].name,false,false,entry.priority});
+        transitions_.push_back({
+            scene_.cells[entry.index].name,false,false,entry.priority});
         loaded_cells_[entry.index]=0;
         --diagnostics_.loaded_cells;
+        const auto slot=active_slots_[entry.index];
+        if(slot==invalid || loaded_active_.empty())
+            throw std::runtime_error("SceneWorld loaded cell index mismatch");
+        auto const tail=loaded_active_.back();
+        loaded_active_[slot]=tail;
+        active_slots_[tail]=slot;
+        loaded_active_.pop_back();
+        active_slots_[entry.index]=invalid;
         ++next_unload_;
     }
     std::size_t regular_loads=0;
     while(next_load_<cell_loads_.size()) {
         const auto& entry=cell_loads_[next_load_];
-        if(!entry.forced && regular_loads>=scene_.streaming.max_cell_loads_per_update)
+        if(!entry.forced &&
+           regular_loads>=scene_.streaming.max_cell_loads_per_update)
             break;
-        transitions_.push_back({scene_.cells[entry.index].name,true,entry.forced,entry.priority});
+        transitions_.push_back({
+            scene_.cells[entry.index].name,true,entry.forced,entry.priority});
         loaded_cells_[entry.index]=1;
         ++diagnostics_.loaded_cells;
+        if(active_slots_[entry.index]!=invalid)
+            throw std::runtime_error("SceneWorld duplicate cell residency");
+        active_slots_[entry.index]=loaded_active_.size();
+        loaded_active_.push_back(entry.index);
         if(!entry.forced)++regular_loads;
         ++next_load_;
     }
@@ -496,6 +586,13 @@ void SceneWorld::update_cell_selection(Vector3 position,Vector3 predicted)
 
 void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
                         std::string current_room, Scene const* live_scene)
+{
+    update(camera_position,camera_velocity,std::move(current_room),live_scene,{});
+}
+
+void SceneWorld::update(Vector3 camera_position,Vector3 camera_velocity,
+                        std::string current_room,Scene const* live_scene,
+                        std::function<void(SceneWorld&)> const& poll_cell_payloads)
 {
     auto const update_started=std::chrono::steady_clock::now();
     diagnostics_.portals_frustum_rejected=0;
@@ -514,7 +611,7 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
             bool const moved=position.x!=previous.x || position.y!=previous.y ||
                              position.z!=previous.z;
             last_live_positions_[i]=position;
-            if (!moved || scene_pawn::is_pawn(scene_,object) || object.node.cell.empty())
+            if (!moved || authored_pawn(i) || object.node.cell.empty())
                 continue;
             auto index=effective_cell_indices_[i];
             if (index!=npos &&
@@ -540,6 +637,7 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
         scaled(camera_velocity,scene_.streaming.lookahead_seconds));
 
     update_cell_selection(camera_position,predicted);
+    if(poll_cell_payloads)poll_cell_payloads(*this);
 
     // Interior visibility is a graph traversal over open portals. Explicit
     // current_room selects a connected component; empty means no restriction.
@@ -621,10 +719,6 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
         if(!overflow)accessible=std::move(clipped_rooms);
     }
 
-    std::unordered_map<std::string,bool> layer_visibility{{"Default",true}};
-    for (auto const& layer:scene_.layers)
-        layer_visibility[layer.name]=layer.visible;
-
     resident_indices_.clear();
     visible_indices_.clear();
     std::fill(visible_mask_.begin(),visible_mask_.end(),0);
@@ -636,7 +730,7 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
         // WorldPartition's desired logical cell state is not evidence of a
         // successfully read NEF8 payload. Static entities wait for decoded
         // data; player and dynamic traffic must not be evicted mid-simulation.
-        bool const resident=scene_pawn::is_pawn(scene_,object) || object.mass>0.f ||
+        bool const resident=authored_pawn(i) || object.mass>0.f ||
             owner==std::numeric_limits<std::size_t>::max() ||
             (loaded_cells_[owner]!=0 &&
              (!payload_gate_ || payload_ready_[owner]!=0));
@@ -650,9 +744,9 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
         auto const& position=live_scene ? live_scene->objects[i].position :
                                         object.position;
         auto const distance=std::sqrt(distance_sq(position,camera_position));
-        auto const layer=layer_visibility.find(node.layer);
-        bool const visible=scene_pawn::is_pawn(scene_,object) || (node.visible &&
-            (layer==layer_visibility.end() || layer->second) &&
+        auto const layer=layer_visibility_.find(node.layer);
+        bool const visible=authored_pawn(i) || (node.visible &&
+            (layer==layer_visibility_.end() || layer->second) &&
             room_allowed && distance>=node.lod_near && distance<=node.lod_far);
         local[i]=static_cast<std::uint8_t>(visible);
     }
@@ -682,6 +776,10 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
     // Select the first (coarsest) distant HLOD cluster with all members
     // visible and resident. Never merge player/dynamic bodies; the original
     // collision geometry is unchanged by HLOD selection.
+    // Keep member-vector allocations at their high-water mark instead of
+    // deep-copying and freeing thousands of HLOD member lists every frame.
+    for(auto& proxy:hlod_proxies_)
+        hlod_spares_.push_back(std::move(proxy));
     hlod_proxies_.clear();
     for (auto const& cluster:hlod_clusters_) {
         float const threshold=cluster.level==2 ? 350.f : 90.f;
@@ -696,7 +794,18 @@ void SceneWorld::update(Vector3 camera_position, Vector3 camera_velocity,
         }
         if (!eligible)
             continue;
-        hlod_proxies_.push_back(cluster);
+        if(hlod_spares_.empty()) {
+            hlod_proxies_.push_back(cluster);
+        } else {
+            auto& slot=hlod_proxies_.emplace_back(std::move(hlod_spares_.back()));
+            hlod_spares_.pop_back();
+            slot.center=cluster.center;
+            slot.half_extent=cluster.half_extent;
+            slot.color=cluster.color;
+            slot.level=cluster.level;
+            slot.member_count=cluster.member_count;
+            slot.members.assign(cluster.members.begin(),cluster.members.end());
+        }
         for (auto const member:cluster.members)
             visible_mask_[member]=0;
     }
@@ -752,11 +861,13 @@ void SceneWorld::set_layer_visible(std::string const& name, bool value)
     for (auto& layer:scene_.layers) {
         if (layer.name==name) {
             layer.visible=value;
+            layer_visibility_[name]=value;
             return;
         }
     }
     if (name=="Default") {
         scene_.layers.push_back({"Default",value});
+        layer_visibility_["Default"]=value;
         return;
     }
     throw std::invalid_argument("Unknown scene layer");

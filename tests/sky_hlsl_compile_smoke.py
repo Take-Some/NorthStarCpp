@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Compile the ACTUAL D3D11/D3D12 Sky HLSL literals with Windows D3DCompile.
+"""Compile the canonical D3D11/D3D12 Sky HLSL with Windows D3DCompile.
 
 This compiles shader bytecode but does not claim a rendered GPU screenshot.
 """
-import ctypes, re, sys
+import ctypes, sys
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
+from builtin_shaders import shader_path
+
 LIB=ctypes.WinDLL("d3dcompiler_47.dll")
 
 COMPILE=LIB.D3DCompile
@@ -34,19 +37,16 @@ def release(ptr):
 
 def main():
     for provider in ("d3d11","d3d12"):
-        path=ROOT/f"engine/northstarcpp/modules/render/{provider}/shader_compiler.cpp"
-        cpp=path.read_text("utf8")
         if provider=="d3d12":
+            path=ROOT/"engine/northstarcpp/modules/render/d3d12/systems/materials/shader_compiler.cpp"
+            cpp=path.read_text("utf8")
             # D3D12 owns a compile-time embedded copy of the shared root
             # shader rather than a second, divergent string literal.
             assert "sky_atmosphere_hlsl" in cpp, (
                 "D3D12 must compile the canonical engine root Sky shader")
             source=(ROOT/"engine/northstarcpp/resources/sharedAssets/shaders/sky/atmosphere.hlsl").read_bytes()
         else:
-            match=re.search(r'constexpr char sky_shader_code\[\]\s*=\s*R"\((.*?)\)";',
-                            cpp,re.DOTALL)
-            assert match,f"Sky shader literal missing in {provider}"
-            source=match.group(1).encode("utf8")
+            source=shader_path("sky.hlsl","d3d11").read_bytes()
         assert b"sky_texture.Sample" in source
         assert b"p.uv" in source
         assert b"sky_noise" not in source, "Obsolete procedural-only sky shader still present"

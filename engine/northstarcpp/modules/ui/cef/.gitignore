@@ -1,0 +1,10 @@
+*.bak-*
+cef_runtime/
+CMakeFiles/
+CMakeCache.txt
+# Superseded experimental MSVC C++-wrapper prototype, not built.
+cef_provider.cpp
+cef_bridge.hpp
+cef_subprocess.cpp
+# Local scratch file from tool diagnostics.
+notes.tmp

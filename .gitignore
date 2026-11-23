@@ -9,7 +9,7 @@ __pycache__/
 # Reproducible release artifacts
 dist/
 distributable/
-Projects/
+# Game projects live outside this repository, at ../Projects.
 
 # Locally downloaded V8 SDK/source artifacts (large, unaudited for release).
 # Versions, source URLs and SHA256 hashes are documented in docs/.
@@ -18,3 +18,6 @@ Projects/
 
 # Local QA build directories (not source assets)
 /_qa_*/
+
+# Local third-party game audio (GTA V). Never commit or redistribute without rights.
+/engine/northstarcpp/resources/sharedAssets/audio/weather/*.nac

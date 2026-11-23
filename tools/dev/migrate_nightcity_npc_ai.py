@@ -18,7 +18,7 @@ from tools.dev.scene_binary import (
     pack_listfile,read_nef8_scene_records,validate_nef8_scene
 )
 
-SCRIPT=ROOT/"Projects/KaylaNightCity/assets/scripts/main.js"
+SCRIPT=ROOT.parent/"Projects/KaylaNightCity/assets/scripts/main.js"
 NPCS={"NPC Ellie":1.20,"NPC Isaac":1.05}
 PAWN="northstar.gameplay.pawn"
 MOTOR="northstar.gameplay.character_motor"

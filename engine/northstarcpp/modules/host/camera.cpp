@@ -1,5 +1,6 @@
 // NorthStarCpp — independent native camera director.
 #include <northstarcpp/camera.hpp>
+#include "../shared/console_diagnostics.hpp"
 #include <northstarcpp/camera_owner_clearance.hpp>
 #include <cstdlib>
 #include <northstarcpp/scene_pawn.hpp>
@@ -58,7 +59,7 @@ Vector3 bounded(Vector3 v,float max_distance) noexcept {
 void ensure(bool condition, char const* message) {
     if (!condition) throw std::invalid_argument(message);
 }
-void check_pose(CameraPose const& p) {
+void check_pose(CameraPose const& p, bool allow_full_pitch=false) {
     if(!(finite(p.position) && finite(p.yaw) && finite(p.pitch) &&
          finite(p.roll) && finite(p.fov_y_degrees) &&
          finite(p.near_plane) && finite(p.far_plane))) {
@@ -70,7 +71,8 @@ void check_pose(CameraPose const& p) {
                <<" near="<<p.near_plane<<" far="<<p.far_plane;
         throw std::invalid_argument(message.str());
     }
-    ensure(std::abs(p.pitch) < pi*.5f && p.fov_y_degrees>=25.f &&
+    ensure((allow_full_pitch ? std::abs(p.pitch)<=pi+1.e-5f :
+            std::abs(p.pitch)<pi*.5f) && p.fov_y_degrees>=25.f &&
            p.fov_y_degrees<=120.f && p.near_plane>=0.01f &&
            p.near_plane<=2.f && p.far_plane>p.near_plane+1.f &&
            p.far_plane<=10000.f, "Invalid camera projection");
@@ -123,7 +125,9 @@ CameraPose blend(CameraPose const& a, CameraPose const& b, float t) {
     CameraPose out=b;
     out.position=lerp(a.position,b.position,t);
     out.yaw=angular_lerp(a.yaw,b.yaw,t);
-    out.pitch=lerp(a.pitch,b.pitch,t);
+    // Pitch is periodic for full vertical third-person orbits. Interpolating
+    // raw [-pi,+pi] values would spin the camera through zero at the seam.
+    out.pitch=angular_lerp(a.pitch,b.pitch,t);
     out.roll=angular_lerp(a.roll,b.roll,t);
     out.fov_y_degrees=lerp(a.fov_y_degrees,b.fov_y_degrees,t);
     out.near_plane=lerp(a.near_plane,b.near_plane,t);
@@ -394,12 +398,22 @@ CameraPose CameraDirector::desired(CameraTarget const& t, float dt) {
     CameraPose p;
     p.position=t.eye;
     p.yaw=wrap(t.yaw);
-    p.pitch=std::clamp(t.pitch,-1.50f,1.50f);
+    // Third-person view supports unrestricted vertical orbit; other modes
+    // retain their existing safe pitch limits.
+    // Full orbit is useful for free third-person inspection, but the
+    // sighted weapon camera must stay over the shoulder and cannot cross
+    // the vertical pole into the opposite side of the character.
+    p.pitch=mode_==CameraMode::third_person && zoom_<.5f ? wrap(t.pitch) :
+        std::clamp(t.pitch,mode_==CameraMode::third_person?
+            -1.10f:-1.50f,mode_==CameraMode::third_person?1.10f:1.50f);
     if (t.attachment.enabled && mode_!=CameraMode::vehicle_chase) {
         float const w=t.attachment.weight;
         p.position=lerp(p.position,t.attachment.world_position,w);
         p.yaw=angular_lerp(p.yaw,t.attachment.yaw,w);
-        p.pitch=lerp(p.pitch,t.attachment.pitch,w);
+        // In third person the attachment supplies the orbit pivot, not the
+        // view direction: mouse/controller pitch must remain authoritative.
+        if (mode_!=CameraMode::third_person)
+            p.pitch=lerp(p.pitch,t.attachment.pitch,w);
         p.roll=angular_lerp(0.f,t.attachment.roll,w);
     }
     p.near_plane=settings_.near_plane;
@@ -431,6 +445,10 @@ CameraPose CameraDirector::desired(CameraTarget const& t, float dt) {
                          std::min(6.f,vehicle_speed*settings_.vehicle_distance_per_speed))
         : mode_==CameraMode::orbit ? settings_.orbit_distance
         : settings_.third_person_distance;
+    // ADS stays behind the shoulder on a short, collision-tested boom.
+    // Never inherit the free-orbit 4 m radius at a steep aim pitch.
+    if(mode_==CameraMode::third_person && zoom_>=.5f)
+        radius=std::min(radius,1.85f);
     if (vehicle && t.reversing)
         heading=wrap(heading+pi);
     if (mode_==CameraMode::orbit) {
@@ -470,13 +488,25 @@ CameraPose CameraDirector::desired(CameraTarget const& t, float dt) {
             settings_.vehicle_roll_degrees*(pi/180.f);
     }
     float const sn=std::sin(heading), cs=std::cos(heading);
-    p.position={anchor.x-radius*sn + settings_.shoulder_offset*cs,
-                anchor.y+(mode_==CameraMode::vehicle_chase
-                             ? settings_.vehicle_height
-                             : settings_.third_person_height),
-                anchor.z-radius*cs - settings_.shoulder_offset*sn};
-    look_at(p,anchor);
-    p.pitch=std::clamp(p.pitch,-1.50f,1.50f);
+    if (mode_==CameraMode::third_person) {
+        // Orbit the framing pivot on both axes. Keep yaw independent at
+        // the poles: look_at() loses heading when the arm becomes vertical.
+        float const pitch=zoom_>=.5f?std::clamp(t.pitch,-1.10f,1.10f):wrap(t.pitch);
+        float const horizontal=std::cos(pitch);
+        p.position={anchor.x-radius*sn*horizontal + settings_.shoulder_offset*cs,
+                    anchor.y+settings_.third_person_height-radius*std::sin(pitch),
+                    anchor.z-radius*cs*horizontal - settings_.shoulder_offset*sn};
+        p.yaw=wrap(heading);
+        p.pitch=pitch;
+    } else {
+        p.position={anchor.x-radius*sn + settings_.shoulder_offset*cs,
+                    anchor.y+(mode_==CameraMode::vehicle_chase
+                                 ? settings_.vehicle_height
+                                 : settings_.third_person_height),
+                    anchor.z-radius*cs - settings_.shoulder_offset*sn};
+        look_at(p,anchor);
+        p.pitch=std::clamp(p.pitch,-1.50f,1.50f);
+    }
     return p;
 }
 
@@ -635,7 +665,8 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
             wanted.yaw=wrap(wanted.yaw+cutscene_anchor_yaw_);
         }
     } else wanted=desired(t,dt);
-    try {check_pose(wanted);}
+    try {check_pose(wanted,mode_==CameraMode::third_person &&
+        !selectedShot && !cutscene_);}
     catch(std::invalid_argument const& error) {
         throw std::invalid_argument(
             std::string("Camera pre-collision pose: ")+error.what());
@@ -698,7 +729,8 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
                              pivot.z+(requested.z-pivot.z)*ratio};
         }
     } else collision_limit_=-1.f;
-    try {check_pose(wanted);}
+    try {check_pose(wanted,mode_==CameraMode::third_person &&
+        !selectedShot && !cutscene_);}
     catch(std::invalid_argument const& error) {
         throw std::invalid_argument(std::string("Camera desired pose: ")+error.what());
     }
@@ -812,6 +844,7 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
                 for(auto const& component:world->components)
                     if(component.entity_id==visual.node.id &&
                        (component.type=="northstar.gameplay.skeletal_mesh" ||
+                        component.type=="northstar.scene.visual_prefab" ||
                         component.type=="northstar.editor.visual_prefab")) {
                         has_owner_mesh=true;break;
                     }
@@ -848,7 +881,7 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
     if(std::getenv("NORTHSTARCPP_CAMERA_CLEARANCE_TRACE")) {
         static unsigned trace_count=0;
         if(trace_count++<16u || trace_count%45u==0u)
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[INFO] [engine.camera] owner_clearance mode=%u"
                 " eye=(%.3f,%.3f,%.3f) before=(%.3f,%.3f,%.3f)"
                 " after=(%.3f,%.3f,%.3f)\\n",
@@ -883,7 +916,13 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
     // Camera shake can shift the final eye back inside the head even when
     // the blended gameplay camera was clear. Clamp the final render pose too.
     render.position=avoid_owned_character(render.position);
-    try {check_pose(render);}
+    render.director_mode=(selectedShot || cutscene_)?CameraMode::cinematic:mode_;
+    // During a third-person orbit (or the blend back to first person),
+    // a pitch beyond +/-90 degrees is a valid camera orientation.
+    bool const inverted_orbit=mode_==CameraMode::third_person ||
+        (transition_seconds_>0.f &&
+         transition_source_mode_==CameraMode::third_person);
+    try {check_pose(render,inverted_orbit);}
     catch(std::invalid_argument const& error) {
         throw std::invalid_argument(std::string("Camera render pose: ")+error.what());
     }

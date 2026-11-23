@@ -56,6 +56,28 @@ typedef struct NorthStarRenderUiShadersApi {
     int (*set_spirv)(void* renderer,const uint32_t* words,uint32_t count);
 } NorthStarRenderUiShadersApi;
 
+// Optional parameterized GPU UI materials; ABI 1 stays binary compatible.
+// One fullscreen GPU draw; a project SPIR-V fragment chooses effect per
+// validated rectangle. Parameters may change every frame without PSO rebuild.
+#define NORTHSTARCPP_RENDER_UI_MATERIALS_ABI 1u
+#define NORTHSTARCPP_RENDER_UI_MATERIALS_MODULE_ABI 0x52554D01u
+#define NORTHSTARCPP_RENDER_UI_MAX_MATERIALS 12u
+typedef struct NorthStarRenderUiMaterial {
+    // Normalized viewport rect: left/top/width/height.
+    float x, y, width, height;
+    // 0=disabled, 1=glow, 2=scan, 3=phosphor. Strength/radius in [0,1].
+    float effect, strength, radius, reserved;
+    // Linear GPU RGB tint, alpha is optional tint mix factor [0,1].
+    float r, g, b, a;
+} NorthStarRenderUiMaterial;
+typedef struct NorthStarRenderUiMaterialsApi {
+    uint32_t abi_version;
+    uint32_t struct_size;
+    // Copies params immediately; NULL + 0 clears. Changes do NOT rebuild PSO.
+    int (*set_materials)(void* renderer,
+        const NorthStarRenderUiMaterial* materials,uint32_t count);
+} NorthStarRenderUiMaterialsApi;
+
 #ifdef __cplusplus
 }
 #endif

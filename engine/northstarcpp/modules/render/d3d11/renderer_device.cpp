@@ -226,6 +226,15 @@ RendererState::RendererState(HWND target, bool software) : window(target){
         rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
         check(device->CreateBlendState(&blend,material_alpha_blend.put()),
               "Create material alpha blend state");
+        rt.DestBlend=D3D11_BLEND_ONE;
+        rt.SrcBlendAlpha=D3D11_BLEND_ZERO;
+        rt.DestBlendAlpha=D3D11_BLEND_ONE;
+        check(device->CreateBlendState(&blend,material_additive_blend.put()),
+              "Create material additive blend state");
+        rt.SrcBlend=D3D11_BLEND_ZERO;
+        rt.DestBlend=D3D11_BLEND_SRC_COLOR;
+        check(device->CreateBlendState(&blend,material_modulate_blend.put()),
+              "Create material modulate blend state");
         D3D11_DEPTH_STENCIL_DESC transparent{};
         transparent.DepthEnable=TRUE;
         transparent.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;

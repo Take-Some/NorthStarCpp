@@ -1,0 +1,153 @@
+{
+  "schema": "northstar.engine-api-script-contracts.v1",
+  "module": "@northstar/engine/editor-api",
+  "methods": [
+    {
+      "namespace": "engine.registry",
+      "method": "listServices",
+      "returns": "EngineServiceDescriptor[]",
+      "context": "runtime",
+      "description": "List visible registered services; no implementation pointers are exposed."
+    },
+    {
+      "namespace": "engine.registry",
+      "method": "listMethods",
+      "returns": "EngineScriptMethodDescriptor[]",
+      "context": "runtime",
+      "description": "Discover public method signatures and permissions for the caller's granted Engine API surface."
+    },
+    {
+      "namespace": "engine.editor.assets.project",
+      "method": "listPage",
+      "params": [{"name":"pageIndex","type":"number"}],
+      "returns": "EditorAssetMetadata[]",
+      "context": "editor",
+      "description": "Read page of up to 128 indexed project assets with virtual paths and metadata; no filesystem handles."
+    },
+    {
+      "namespace": "engine.editor.assets.project",
+      "method": "count",
+      "returns": "number",
+      "context": "editor",
+      "description": "Read the indexed project asset count."
+    },
+    {
+      "namespace": "engine.editor.assets.shared",
+      "method": "listPage",
+      "params": [{"name":"pageIndex","type":"number"}],
+      "returns": "EditorAssetMetadata[]",
+      "context": "editor",
+      "description": "Read page of up to 128 indexed shared assets; no filesystem handles."
+    },
+    {
+      "namespace": "engine.editor.assets.shared",
+      "method": "count",
+      "returns": "number",
+      "context": "editor",
+      "description": "Read the indexed shared engine asset count."
+    },
+    {
+      "namespace": "engine.editor.reflection.components",
+      "method": "listSchemas",
+      "returns": "SceneComponentSchema[]",
+      "context": "editor",
+      "description": "Read existing component schema metadata; does not return native callbacks."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "listObjects",
+      "returns": "EditorSceneObject[]",
+      "context": "editor",
+      "description": "Read stable scene object IDs, names and visibility. Requires scene read grant."
+    },
+    {
+      "namespace": "engine.editor.vehicles",
+      "method": "describe",
+      "params": [{"name":"id","type":"string"}],
+      "returns": "EditorVehicleAuthoringState",
+      "context": "editor",
+      "description": "Read authored scene vehicle proxy mass, collision and relevant component type metadata; not runtime rig state."
+    },
+    {
+      "namespace": "engine.editor.materials",
+      "method": "getAssigned",
+      "params": [{"name":"id","type":"string"}],
+      "returns": "string",
+      "context": "editor",
+      "description": "Read the assigned virtual YMAT reference for an authored scene object; no physical files."
+    },
+    {
+      "namespace": "engine.editor.runtime",
+      "method": "listProviders",
+      "returns": "EngineRuntimeProvider[]",
+      "context": "editor",
+      "description": "Read sanitized capability/provider ABI resolution diagnostics; not active device instances."
+    },
+    {
+      "namespace": "engine.editor.commands",
+      "method": "getRevision",
+      "returns": "string",
+      "context": "editor",
+      "description": "Read current authoring revision as decimal uint64 string; requires metadata read."
+    },
+    {
+      "namespace": "engine.editor.commands",
+      "method": "execute",
+      "params": [{"name":"commands","type":"EditorCommandOperation[]"},{"name":"expectedRevision","type":"string"}],
+      "returns": "EditorCommandBatchReceipt",
+      "context": "editor",
+      "permission": "editor.entity.write",
+      "description": "Atomic, one-Undo batch of rename/transform/visibility/parent/layer and resource-scoped, versioned componentField scalar edits; requires nonzero revision, allowlisted entity, and exact component type/field grant. Actor creation/deletion/duplication and opaque component replacement are native-only."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "getSummary",
+      "returns": "EditorSceneSummary",
+      "context": "editor",
+      "description": "Read live authored scene name, version, counts, primary selection and dirty state."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "getObject",
+      "params": [{"name":"id","type":"string"}],
+      "returns": "EditorSceneObjectDetails",
+      "nullable": true,
+      "context": "editor",
+      "description": "Read position, transform, authored asset references and collision for a stable scene ID; returns null when absent."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "listComponents",
+      "params": [{"name":"id","type":"string"}],
+      "returns": "EditorSceneComponentDetails[]",
+      "context": "editor",
+      "description": "Read type/version/size of authored components on a stable object, or scene-level components for id zero. No binary payload."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "listObjectsPage",
+      "params": [{"name":"pageIndex","type":"number"},{"name":"expectedRevision","type":"string"}],
+      "returns": "EditorSceneObjectPage",
+      "context": "editor",
+      "description": "Read up to 128 authored scene objects per page. Require the exact authoring revision, retry on conflict; no arbitrary 4096-object ceiling."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "getComponentFields",
+      "params": [{"name":"id","type":"string"},{"name":"type","type":"string"},{"name":"expectedRevision","type":"string"}],
+      "returns": "EditorComponentFields",
+      "nullable": true,
+      "context": "editor",
+      "description": "Read only registered, validated UInt32/Float32 Reflection field values for one component. No native pointers or opaque bytes; null for missing/opaque."
+    },
+    {
+      "namespace": "engine.editor.scene",
+      "method": "renameObject",
+      "params": [{"name":"id","type":"string"},{"name":"name","type":"string"}],
+      "returns": "EditorCommandReceipt",
+      "context": "editor",
+      "permission": "editor.entity.write",
+      "description": "Rename exactly one allowlisted stable scene object through a validated Undo/Redo transaction."
+    }
+  ]
+}

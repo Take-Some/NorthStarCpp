@@ -15,7 +15,10 @@
         get Audio() { return Audio; }
         get AudioVoice() { return AudioVoice; }
         get Character() { return Character; }
+        get Endorphin() { return Endorphin; }
+        get PlayerCharacterVisual() { return PlayerCharacterVisual; }
         get Player() { return Player; }
+        get PlayerInventory() { return PlayerInventory; }
         get Vehicle() { return Vehicle; }
         get Script() { return Script; }
         get PlayerScript() { return PlayerScript; }
@@ -24,9 +27,20 @@
         get Physics() { return Physics; }
         get Collision() { return Collision; }
         get Particles() { return Particles; }
+        get VFX() { return VFX; }
         get WeaponBallistics() { return WeaponBallistics; }
+        get WeaponDamage() { return WeaponDamage; }
+        get WeaponExplosions() { return WeaponExplosions; }
+        get WeaponAccessories() { return WeaponAccessories; }
         get WeaponEffects() { return WeaponEffects; }
         get WeaponController() { return WeaponController; }
+        get Weapon() { return Weapon; }
+        get WeaponInventory() { return WeaponInventory; }
+        get PickupInventory() { return PickupInventory; }
+        get PickupSystem() { return PickupSystem; }
+        get WeaponProjectiles() { return WeaponProjectiles; }
+        get WeaponReplication() { return WeaponReplication; }
+        get Engine() { return Engine; }
         get Session() { return Session; }
         get UI() { return UI; }
         get Logger() { return Logger; }
@@ -38,12 +52,15 @@
         get Scheduler() { return Scheduler; }
         get ScheduledTask() { return ScheduledTask; }
         get ECS() { return ECS; }
+        get Navigation() { return Navigation; }
         get Assets() { return Assets; }
         get Capabilities() { return Capabilities; }
         get EngineCapabilityError() { return EngineCapabilityError; }
         get Storage() { return Storage; }
         get Render() { return Render; }
         get RenderProvider() { return RenderProvider; }
+        get Sky() { return Sky; }
+        get SkyWeatherAudio() { return SkyWeatherAudio; }
         get RenderSky() { return Sky; }
         get RenderShaders() { return RenderShaders; }
         get RenderShadows() { return RenderShadows; }
@@ -83,4 +100,7 @@
         value: new NorthStarSDK(),
         writable: false, configurable: false, enumerable: false
     });
+    // Default engine-level weather sound follows SkyEnvironment in every game.
+    // Missing private/local audio is handled gracefully by SkyWeatherAudio.
+    SkyWeatherAudio.install();
 })();

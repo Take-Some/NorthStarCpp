@@ -7,6 +7,7 @@
 #include "asset_team_collections.hpp"
 #include <northstarcpp/scene.hpp>
 #include <northstarcpp/sky_project_config.hpp>
+#include "qt_sky_timecycle_editor.hpp"
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
@@ -131,6 +132,42 @@ void QtContentBrowser::editSceneSky(QString const& selectedDrawable) {
         setup("Aerial fog density",fog,.25,.005,
             sky.contains("fogDensity")?settings.fog_density:.035,4);
 
+        QPushButton timeline("Edit TimeCycle / Environment Volumes",&dialog);
+        timeline.setObjectName("sceneSkyTimeCycle");
+        form.addRow("TimeCycle profile",&timeline);
+        connect(&timeline,&QPushButton::clicked,&dialog,[&] {
+            try {
+                QString reference=sky.value("timeCycleProfile").toString();
+                if(reference.isEmpty()) {
+                    QString stem=QFileInfo(scene).completeBaseName();
+                    for(int i=0;i<stem.size();++i) {
+                        auto const u=stem[i].unicode();
+                        if(!(u>='A'&&u<='Z') && !(u>='a'&&u<='z') &&
+                           !(u>='0'&&u<='9') && u!='_' && u!='-')
+                            stem[i]='_';
+                    }
+                    if(stem.isEmpty())stem="scene";
+                    reference="timecycles/"+stem+"_timecycle.xml";
+                }
+                // Validate with the same safe VFS asset path as Player.
+                auto check=QJsonDocument(QJsonObject{{"sky",
+                    QJsonObject{{"mode","procedural"},{"timeCycleProfile",reference}}}})
+                    .toJson(QJsonDocument::Compact).toStdString();
+                (void)project_sky::parse(check);
+                auto const physical=root/"assets"/
+                    std::filesystem::u8path(reference.toUtf8().toStdString());
+                const bool saved=sky_timeline::edit(&dialog,qt(physical),time.value(),
+                    [this](double hour){emit sceneSkyPreviewTime(hour);});
+                // Never leak a transient scrub into subsequent authored play.
+                emit sceneSkyChanged();
+                if(saved) {
+                    sky["timeCycleProfile"]=reference;
+                    timeline.setText("Edit TimeCycle / Environment Volumes (linked)");
+                }
+            } catch(std::exception const& error) {
+                QMessageBox::warning(&dialog,"TimeCycle",QString::fromUtf8(error.what()));
+            }
+        });
         QDialogButtonBox buttons(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
         auto* reveal=buttons.addButton("Reveal Dome",QDialogButtonBox::ActionRole);
         form.addRow(&buttons);
@@ -376,11 +413,30 @@ void QtContentBrowser::toggleFavoriteSelected() {
     populateTree();
 }
 
+AssetRecord const* QtContentBrowser::selectedSceneAsset() const {
+    if(!editor_dock_mode_)return nullptr;
+    auto const* asset=activeCatalog().find(selectedPath().toUtf8().toStdString());
+    if(!asset || asset->embedded_engine_api ||
+       (asset->directory && !asset->is_list_file()))return nullptr;
+    auto const kind=asset->is_list_file()?
+        kind_from_extension(fs::u8path(asset->container_path)):asset->kind;
+    switch(kind) {
+    case AssetKind::mesh:
+    case AssetKind::material:
+    case AssetKind::script:
+    case AssetKind::prefab:
+        return asset;
+    default:
+        return nullptr;
+    }
+}
+
 void QtContentBrowser::showMenu(QPoint point) {
     QMenu menu(this);
     auto selected=selectedPath();
     auto* open=menu.addAction("Preview / Browse");
     auto* insert=menu.addAction("Add to Scene");
+    if(selectedSceneAsset())menu.addAction(selectActorsUsingAsset_);
     auto* copy=menu.addAction("Copy Asset Reference");
     auto* skySettings=menu.addAction("Scene Sky...");
     auto selection=selectedPaths();
@@ -463,8 +519,11 @@ void QtContentBrowser::showMenu(QPoint point) {
             menu.insertAction(skySettings,setSky);
         } catch(std::invalid_argument const&) {}
     }
-    insert->setEnabled(chosen && !chosen->directory &&
-        (chosen->kind==AssetKind::mesh || chosen->kind==AssetKind::prefab));
+    bool const canInsert=chosen && !chosen->directory &&
+        (chosen->kind==AssetKind::mesh || chosen->kind==AssetKind::prefab);
+    auto const insertReference=canInsert?
+        QString::fromUtf8(chosen->asset_reference().c_str()):QString{};
+    insert->setEnabled(canInsert);
     if(chosen && chosen->kind==AssetKind::prefab)
         insert->setText("Instantiate Prefab in Scene");
     copy->setEnabled(!selected.isEmpty()&&!selectedIsDirectory());
@@ -498,9 +557,7 @@ void QtContentBrowser::showMenu(QPoint point) {
         if(selectedIsDirectory())openFolder(selected);
         else if(!selected.isEmpty())openAssetPreview(selected);
     } else if(selectedAction==insert) {
-        if(chosen && (chosen->kind==AssetKind::mesh ||
-                      chosen->kind==AssetKind::prefab))
-            emit assetActivated(QString::fromUtf8(chosen->asset_reference().c_str()));
+        if(!insertReference.isEmpty())emit assetActivated(insertReference);
     } else if(setSky && selectedAction==setSky)editSceneSky(skyReference);
     else if(selectedAction==skySettings)editSceneSky();
     else if(selectedAction==copy)copyReference();

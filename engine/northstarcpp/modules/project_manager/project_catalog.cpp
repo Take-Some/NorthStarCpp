@@ -390,14 +390,18 @@ fs::path default_projects_directory()
     // assuming the working directory is the repository root.
     auto directory = exe;
     for (int level = 0; level != 6; ++level) {
-        if (fs::is_regular_file(directory / "CMakeLists.txt") &&
-            fs::is_directory(directory / "Projects")) {
+        if (fs::is_regular_file(directory / "CMakeLists.txt")) {
             std::ifstream cmake(directory / "CMakeLists.txt");
             std::string beginning(2048, '\0');
             cmake.read(beginning.data(), static_cast<std::streamsize>(beginning.size()));
             beginning.resize(static_cast<size_t>(cmake.gcount()));
-            if (beginning.find("project(NorthStarCpp") != std::string::npos)
-                return directory / "Projects";
+            if (beginning.find("project(NorthStarCpp") != std::string::npos) {
+                auto const sibling=directory.parent_path() / "Projects";
+                if (fs::is_directory(sibling))
+                    return sibling;
+                if (fs::is_directory(directory / "Projects"))
+                    return directory / "Projects";
+            }
         }
         if (directory == directory.parent_path())
             break;

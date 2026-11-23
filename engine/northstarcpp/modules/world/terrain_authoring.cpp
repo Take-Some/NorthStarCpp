@@ -1294,7 +1294,7 @@ void TerrainEditDocument::save(std::filesystem::path const& file) const {
     root.put("<xmlattr>.version",layers_.empty() && visibility_.empty() && offsets_.empty()?1:2);
     document.add_child("NorthStarTerrain",root);
     // Deterministic C++17 XML source. No hidden JSON/editor-only database.
-    auto options=boost::property_tree::xml_writer_make_settings<char>(' ',2);
+    auto options=boost::property_tree::xml_writer_make_settings<std::string>(' ',2);
     std::ofstream stream(file,std::ios::binary|std::ios::trunc);
     if(!stream)throw std::runtime_error("Cannot open terrain asset for writing");
     stream<<std::setprecision(17);

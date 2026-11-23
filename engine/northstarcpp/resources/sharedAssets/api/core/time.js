@@ -9,18 +9,31 @@
         static #clients = 0;
 
         static attach() {
-            Time.#clients++;
-            if (Time.#disposeUpdate) return;
-            if (typeof engine.on !== "function")
+            if (!Events.available())
                 throw new Error("Game update event provider unavailable");
-            Time.#disposeUpdate = Events.on("update", dt => {
+            if (Time.#disposeUpdate) {
+                Time.#clients++;
+                return;
+            }
+            // Register both native subscriptions before publishing ownership.
+            // A failure to register "stop" must not leak "update" or clients.
+            const update = Events.on("update", dt => {
                 if (typeof dt !== "number" || !Number.isFinite(dt) || dt < 0)
                     return;
                 Time.#delta = dt;
                 Time.#elapsed += dt;
                 Time.#frame++;
             });
-            Time.#disposeStop = Events.on("stop", () => Time.detach());
+            let stop;
+            try {
+                stop = Events.on("stop", () => Time.detach());
+            } catch (error) {
+                update();
+                throw error;
+            }
+            Time.#disposeUpdate = update;
+            Time.#disposeStop = stop;
+            Time.#clients++;
         }
         static release() {
             if (Time.#clients>0)Time.#clients--;

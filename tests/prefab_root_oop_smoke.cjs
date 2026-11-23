@@ -63,6 +63,33 @@ const physical=Prefab.instantiate("prefabs/weapon/pistol.nprefab");
 assert.equal(created.at(-1).mass,.65,"world gun retains authored mass");
 assert.equal(created.at(-1).collision,true);
 assert.equal(physical.destroy(),1);
+// Same shared, visual-only rifle definition becomes a physical pickup
+// through one per-instance mass override. No separate world prefab.
+definitions=[entity("1","0","Mini-14 Rifle",0)];
+definitions[0].mass=0;
+definitions[0].collision=false;
+const riflePickup=Prefab.instantiate("prefabs/weapon/rifle_mini14.nprefab",{
+    position:{x:3,y:1,z:4},physics:"authored",mass:3.8,collision:true
+});
+assert.equal(created.at(-1).mass,3.8);
+assert.equal(created.at(-1).collision,true);
+assert.equal(riflePickup.root.snapshot.mass,3.8);
+assert.equal(riflePickup.destroy(),1);
+const rifleEquipped=Prefab.instantiate("prefabs/weapon/rifle_mini14.nprefab",{
+    physics:"visual"
+});
+assert.equal(created.at(-1).mass,0);
+assert.equal(created.at(-1).collision,false);
+assert.equal(rifleEquipped.destroy(),1);
+assert.throws(()=>Prefab.instantiate("prefabs/weapon/rifle_mini14.nprefab",{
+    physics:"visual",mass:3.8
+}),/valid anchor and physics options/);
+assert.throws(()=>Prefab.instantiate("prefabs/weapon/rifle_mini14.nprefab",{
+    physics:"authored",mass:-5
+}),/valid anchor and physics options/);
+definitions=[entity("1","0","Pistol",0)];
+definitions[0].mass=0.65;
+definitions[0].collision=true;
 const equipped=Prefab.instantiate("prefabs/weapon/pistol.nprefab",{
     position:{x:0,y:1.6,z:0},physics:"visual"
 });

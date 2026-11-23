@@ -1,6 +1,7 @@
 // NorthStarCpp engine.scripting ABI 2: V8 d8 developer worker (NOT release approved).
 // Official Google V8 15.8.62 executes in a separate process, avoiding Qt/CRT collisions.
 #include <northstarcpp/scripting_plugin.h>
+#include <northstarcpp/scripting_heap_api.h>
 #include "module_provider.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -8,6 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <algorithm>
+#include <charconv>
 #include <atomic>
 #include <limits>
 #include <cstdint>
@@ -496,6 +498,40 @@ northstar_module_query(std::uint32_t host,char const* cap,std::uint32_t abi) {
 // with GetProcAddress; caller guarantees context is not being destroyed.
 extern "C" __declspec(dllexport) int northstar_v8_sidecar_cancel(void* context) {
     return cancel(context);
+}
+// Explicit, opt-in QA read. The sidecar exposes V8's estimated JS memory
+// across the d8 worker's realms, never the exact Isolate heap used bytes.
+extern "C" NORTHSTARCPP_MODULE_EXPORT int northstar_scripting_heap_read(
+    void* raw,NorthStarScriptHeapStats* result) {
+    return guarded([&] {
+        require(raw && result && result->struct_size==sizeof(*result),
+                "Invalid scripting heap diagnostics request");
+        auto& context=*static_cast<Context*>(raw);
+        std::lock_guard lock(context.mutex);
+        require(context.worker && context.worker->alive(),
+                "V8 worker has not started");
+        ResetEvent(context.cancellation.h);
+        auto deadline=GetTickCount64()+4000;
+        context.worker->send("HEAP",deadline);
+        auto parts=split(context.worker->receive(deadline));
+        require(parts.size()==4 && parts[0]=="HEAP",
+                "Malformed JS memory statistics frame");
+        std::uint64_t values[3]{};
+        for(std::size_t i=0;i<3;++i) {
+            auto const field=parts[i+1];
+            auto const parsed=std::from_chars(field.data(),field.data()+field.size(),values[i]);
+            require(parsed.ec==std::errc{} && parsed.ptr==field.data()+field.size(),
+                    "Invalid JS memory estimate number");
+        }
+        require(values[0]>0 && values[1]<=values[0] && values[0]<=values[2],
+                "V8 JS memory estimate range invalid");
+        *result=NorthStarScriptHeapStats{};
+        result->struct_size=sizeof(*result);
+        result->kind=NORTHSTARCPP_SCRIPT_HEAP_JS_ESTIMATE;
+        result->js_estimate_bytes=values[0];
+        result->js_range_low_bytes=values[1];
+        result->js_range_high_bytes=values[2];
+    });
 }
 // Diagnostic only; returns 0 for a lazily created, not yet evaluated context.
 extern "C" __declspec(dllexport) unsigned long

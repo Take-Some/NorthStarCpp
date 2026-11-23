@@ -12,10 +12,11 @@ from blake3 import blake3
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
+from shared_asset_locations import ISAAC_SOURCE
 from native_ytd import validate_ytd
 
 BASE=ROOT/"engine/northstarcpp/resources/sharedAssets/characters/isaac"
-manifest=json.loads((BASE/"source/native-isaac-report.json").read_text("utf8"))
+manifest=json.loads((ISAAC_SOURCE/"native-isaac-report.json").read_text("utf8"))
 
 def raw_nef(path,kind):
     packed=path.read_bytes()
@@ -50,7 +51,7 @@ assert manifest["skeletons"]["main"]["inferred_helpers"]["unresolved_identity"]=
 packed,_=raw_nef(BASE/"textures/isaac.ytd",1)
 tv=validate_ytd(packed,157)
 assert tv["textures"]==157 and tv["mip_levels"]==1569
-fullres=json.loads((BASE/"source/fullres-texture-report.json").read_text("utf8"))
+fullres=json.loads((ISAAC_SOURCE/"fullres-texture-report.json").read_text("utf8"))
 assert fullres["count"]==157 and fullres["stats"]["upgraded"]==152
 assert fullres["stats"]["matching_source_local_mips"]==1109
 assert fullres["stats"]["original_streamed_mip_levels"]==1569
@@ -58,7 +59,7 @@ assert fullres["native"]["sha256"]==hashlib.sha256(packed).hexdigest()
 assert hashlib.sha256(packed).hexdigest()==manifest["textures"]["sha256"]
 available={
     "tex_"+x["hash64"] for source in json.loads(
-        (BASE/"source/native_vram/vram.manifest.json").read_text("utf8")
+        (ISAAC_SOURCE/"native_vram/vram.manifest.json").read_text("utf8")
     )["sources"] for x in source["entries"]
 }
 assert len(available)==157

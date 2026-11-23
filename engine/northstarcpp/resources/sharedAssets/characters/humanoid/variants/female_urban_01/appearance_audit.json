@@ -1,0 +1,187 @@
+{
+  "schema": "northstar.character.hd-material-audit.v1",
+  "original_source_albedo": true,
+  "skin_and_face_original_normal_z_reconstructed": true,
+  "garment_original_global_normals_z_reconstructed": true,
+  "garment_base_textures": "RED4 original MLTemplate colorTexture sampled with source tint",
+  "full_REDEngine_MLSetup_MLMask_material_parity": false,
+  "cloth_uv_tile_count_calibrated": true,
+  "hair_material": "original alpha-card map and source black_carbon hair profile",
+  "hair_alpha_cutoff": 0.2,
+  "texture_count": 18,
+  "garment_source_tints": {
+    "sweater": {
+      "source_colorScale": "ee7a81_null",
+      "original_rgb": [
+        1.0,
+        0.0,
+        0.893400013
+      ],
+      "original_matTile": 1.5,
+      "baked_repeats": 8,
+      "selected_layer": 0
+    },
+    "vest": {
+      "source_colorScale": "1a99c8_69039f",
+      "original_rgb": [
+        0.0402100012,
+        0.103799999,
+        0.2755
+      ],
+      "original_matTile": 5,
+      "baked_repeats": 5,
+      "selected_layer": 0
+    },
+    "jeans": {
+      "source_colorScale": "b286fa_a1b637",
+      "original_rgb": [
+        0.148900002,
+        0.2042,
+        0.314999998
+      ],
+      "original_matTile": 1,
+      "baked_repeats": 4,
+      "selected_layer": 5
+    },
+    "shoes": {
+      "source_colorScale": "3eaf77_a1b637",
+      "original_rgb": [
+        0.0302600004,
+        0.0302600004,
+        0.0302600004
+      ],
+      "original_matTile": 7,
+      "baked_repeats": 7,
+      "selected_layer": 0
+    }
+  },
+  "entries": {
+    "body_albedo": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": false
+    },
+    "body_normal": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": true
+    },
+    "body_roughness": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": true
+    },
+    "face_albedo": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": false
+    },
+    "face_normal": {
+      "resolution": [
+        512,
+        512
+      ],
+      "linear": true
+    },
+    "face_roughness": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": true
+    },
+    "hair_albedo": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": false
+    },
+    "sweater_albedo": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": false
+    },
+    "sweater_normal": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": true
+    },
+    "sweater_roughness": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": true
+    },
+    "vest_albedo": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "linear": false
+    },
+    "vest_normal": {
+      "resolution": [
+        512,
+        512
+      ],
+      "linear": true
+    },
+    "vest_roughness": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "linear": true
+    },
+    "jeans_albedo": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "linear": false
+    },
+    "jeans_normal": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": true
+    },
+    "jeans_roughness": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "linear": true
+    },
+    "shoes_albedo": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "linear": false
+    },
+    "shoes_normal": {
+      "resolution": [
+        512,
+        512
+      ],
+      "linear": true
+    }
+  },
+  "gpu_visual_verified": false
+}

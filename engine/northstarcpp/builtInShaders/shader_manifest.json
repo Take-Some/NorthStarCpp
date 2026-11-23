@@ -1,0 +1,334 @@
+{
+  "version": 1,
+  "policy": "Authored built-in renderer shaders only; generated C++ SPIR-V headers remain in modules/render/vulkan.",
+  "sources": [
+    {
+      "api": "vulkan",
+      "system": "core",
+      "legacy": "modules/render/vulkan/basic.vert",
+      "path": "vulkan/core/basic.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "core",
+      "legacy": "modules/render/vulkan/basic.frag",
+      "path": "vulkan/core/basic.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "picking",
+      "legacy": "modules/render/vulkan/pick_id.frag",
+      "path": "vulkan/picking/pick_id.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "world",
+      "legacy": "modules/render/vulkan/world.vert",
+      "path": "vulkan/world/world.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "world",
+      "legacy": "modules/render/vulkan/world.frag",
+      "path": "vulkan/world/world.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "legacy": "modules/render/vulkan/material.vert",
+      "path": "vulkan/materials/material.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "path": "vulkan/materials/material_rigid.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "legacy": "modules/render/vulkan/material.frag",
+      "path": "vulkan/materials/material.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "legacy": "modules/render/vulkan/material_skin.comp",
+      "path": "vulkan/materials/material_skin.comp",
+      "stage": "comp"
+    },
+    {
+      "api": "vulkan",
+      "system": "deferred",
+      "legacy": "modules/render/vulkan/deferred_primitive.vert",
+      "path": "vulkan/deferred/deferred_primitive.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "deferred",
+      "legacy": "modules/render/vulkan/deferred_gbuffer.frag",
+      "path": "vulkan/deferred/deferred_gbuffer.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "deferred",
+      "legacy": "modules/render/vulkan/deferred_resolve.vert",
+      "path": "vulkan/deferred/deferred_resolve.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "deferred",
+      "legacy": "modules/render/vulkan/deferred_resolve.frag",
+      "path": "vulkan/deferred/deferred_resolve.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "shadows",
+      "legacy": "modules/render/vulkan/deferred_shadow.vert",
+      "path": "vulkan/shadows/deferred_shadow.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "shadows",
+      "legacy": "modules/render/vulkan/shadow_pcss_filter.glsl",
+      "path": "vulkan/shadows/shadow_pcss_filter.glsl",
+      "stage": "glsl"
+    },
+    {
+      "api": "vulkan",
+      "system": "ssao",
+      "legacy": "modules/render/vulkan/deferred_ssao.frag",
+      "path": "vulkan/ssao/deferred_ssao.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "postfx",
+      "legacy": "modules/render/vulkan/deferred_bloom.frag",
+      "path": "vulkan/postfx/deferred_bloom.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "postfx",
+      "legacy": "modules/render/vulkan/deferred_composite.frag",
+      "path": "vulkan/postfx/deferred_composite.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "postfx",
+      "legacy": "modules/render/vulkan/deferred_luminance.frag",
+      "path": "vulkan/postfx/deferred_luminance.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "temporal",
+      "legacy": "modules/render/vulkan/deferred_velocity.frag",
+      "path": "vulkan/temporal/deferred_velocity.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "ui",
+      "legacy": "modules/render/vulkan/ui_overlay.vert",
+      "path": "vulkan/ui/ui_overlay.vert",
+      "stage": "vert"
+    },
+    {
+      "api": "vulkan",
+      "system": "ui",
+      "legacy": "modules/render/vulkan/ui_overlay.frag",
+      "path": "vulkan/ui/ui_overlay.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "occlusion",
+      "legacy": "modules/render/shared/hiz_reduce.comp",
+      "path": "vulkan/occlusion/hiz_reduce.comp",
+      "stage": "comp"
+    },
+    {
+      "api": "vulkan",
+      "system": "vfx",
+      "legacy": "modules/render/shared/vfx_particles_compute.comp",
+      "path": "vulkan/vfx/vfx_particles_compute.comp",
+      "stage": "comp"
+    },
+    {
+      "api": "vulkan",
+      "system": "vfx",
+      "legacy": "modules/render/shared/vfx_particles_depth_collision.comp",
+      "path": "vulkan/vfx/vfx_particles_depth_collision.comp",
+      "stage": "comp"
+    },
+    {
+      "api": "d3d12",
+      "system": "occlusion",
+      "legacy": "modules/render/shared/hiz_reduce.hlsl",
+      "path": "d3d12/occlusion/hiz_reduce.hlsl",
+      "stage": "hlsl",
+      "generated_array_symbol": "d3d12_hiz_reduce_hlsl",
+      "inline_source_file": "modules/render/d3d12/systems/occlusion/renderer_hiz.cpp"
+    },
+    {
+      "api": "d3d12",
+      "system": "vfx",
+      "legacy": "modules/render/shared/vfx_particles_compute.hlsl",
+      "path": "d3d12/vfx/vfx_particles_compute.hlsl",
+      "stage": "hlsl"
+    },
+    {
+      "api": "d3d12",
+      "system": "vfx",
+      "legacy": "modules/render/shared/vfx_particles_depth_collision.hlsl",
+      "path": "d3d12/vfx/vfx_particles_depth_collision.hlsl",
+      "stage": "hlsl"
+    },
+    {
+      "api": "d3d12",
+      "system": "deferred",
+      "path": "d3d12/deferred/deferred_light.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/deferred/deferred_hlsl.hpp",
+      "embedded_symbol": "deferred_light_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "materials",
+      "path": "d3d12/materials/authored_material.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/materials/material_hlsl.hpp",
+      "embedded_symbol": "authored_material_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "shadows",
+      "path": "d3d12/shadows/directional_shadow.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/shadows/shadow_hlsl.hpp",
+      "embedded_symbol": "directional_shadow_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "temporal",
+      "path": "d3d12/temporal/camera_motion.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/temporal/motion_hlsl.hpp",
+      "embedded_symbol": "camera_motion_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "postfx",
+      "path": "d3d12/postfx/scene_bloom.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/postfx/postfx_bloom_hlsl.hpp",
+      "embedded_symbol": "scene_bloom_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "postfx",
+      "path": "d3d12/postfx/scene_hdr.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/postfx/postfx_hdr_hlsl.hpp",
+      "embedded_symbol": "scene_hdr_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "postfx",
+      "path": "d3d12/postfx/scene_fxaa.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/postfx/postfx_hlsl.hpp",
+      "embedded_symbol": "scene_fxaa_shader",
+      "raw_delimiter": ""
+    },
+    {
+      "api": "d3d12",
+      "system": "editor",
+      "path": "d3d12/editor/analytic_editor_grid.hlsl",
+      "stage": "hlsl",
+      "generated_header": "modules/render/shared/editor/editor_grid_hlsl.hpp",
+      "embedded_symbol": "analytic_editor_grid_hlsl",
+      "raw_delimiter": "HLSL"
+    },
+    {
+      "api": "d3d12",
+      "system": "core",
+      "path": "d3d12/core/primitive.hlsl",
+      "stage": "hlsl",
+      "inline_source_file": "modules/render/d3d12/systems/materials/shader_compiler.cpp",
+      "inline_variable": "code",
+      "generated_array_symbol": "d3d12_primitive_hlsl"
+    },
+    {
+      "api": "d3d12",
+      "system": "ui",
+      "path": "d3d12/ui/ui_compositor.hlsl",
+      "stage": "hlsl",
+      "inline_source_file": "modules/render/d3d12/systems/ui/renderer_ui.cpp",
+      "inline_variable": "source",
+      "generated_array_symbol": "d3d12_ui_compositor_hlsl"
+    },
+    {
+      "api": "d3d11",
+      "system": "core",
+      "path": "d3d11/core/primitive.hlsl",
+      "stage": "hlsl",
+      "inline_source_file": "modules/render/d3d11/systems/materials/shader_compiler.cpp",
+      "inline_variable": "shader_code",
+      "generated_array_symbol": "d3d11_primitive_hlsl"
+    },
+    {
+      "api": "d3d11",
+      "system": "sky",
+      "path": "d3d11/sky/sky.hlsl",
+      "stage": "hlsl",
+      "inline_source_file": "modules/render/d3d11/systems/materials/shader_compiler.cpp",
+      "inline_variable": "sky_shader_code",
+      "generated_array_symbol": "d3d11_sky_hlsl"
+    },
+    {
+      "api": "d3d11",
+      "system": "characters",
+      "path": "d3d11/characters/character.hlsl",
+      "stage": "hlsl",
+      "inline_source_file": "modules/render/d3d11/systems/materials/shader_compiler.cpp",
+      "inline_variable": "character_shader_code",
+      "generated_array_symbol": "d3d11_character_hlsl"
+    },
+    {
+      "api": "vulkan",
+      "system": "occlusion",
+      "path": "vulkan/occlusion/hiz_cull.comp",
+      "stage": "comp"
+    },
+    {
+      "api": "d3d12",
+      "system": "occlusion",
+      "path": "d3d12/occlusion/hiz_cull.hlsl",
+      "stage": "hlsl",
+      "generated_array_symbol": "d3d12_hiz_cull_hlsl",
+      "inline_source_file": "modules/render/d3d12/systems/occlusion/renderer_hiz_cull.cpp"
+    }
+  ]
+}

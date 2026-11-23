@@ -36,11 +36,13 @@ void SkeletalSceneFrame::prepare(Scene const& scene)
     ground_bodies.clear();
     look_joints.clear();
     look_targets.clear();
+    look_directions.clear();
     vehicle_seat_poses.clear();
     vehicle_reaches.clear();
     root_motion_policies.clear();
     attachments.clear();
     requests_.clear();
+    previous_sockets_.swap(sockets_);
     sockets_.clear();
     self_collisions_.clear();
     indices_.clear();
@@ -94,6 +96,9 @@ void SkeletalSceneFrame::prepare(Scene const& scene)
         if(component.type=="engine.model.look_target" &&
            !component.payload.empty() &&component.payload.size()<=120)
             look_targets[component.entity_id]=component.payload;
+        if(component.type=="engine.model.look_direction" &&
+           component.version==1 && !component.payload.empty() && component.payload.size()<=120)
+            look_directions[component.entity_id]=component.payload;
         if(component.type=="engine.model.vehicle_seat_pose" &&
            !component.payload.empty() &&component.payload.size()<=160)
             vehicle_seat_poses[component.entity_id]=component.payload;
@@ -128,6 +133,9 @@ void SkeletalSceneFrame::prepare(Scene const& scene)
             bones.push_back(attachment.bone);
         attachments.emplace(component.entity_id,std::move(attachment));
     }
+    for(auto it=last_valid_sockets_.begin();it!=last_valid_sockets_.end();)
+        if(requests_.find(it->first)==requests_.end())it=last_valid_sockets_.erase(it);
+        else ++it;
     if(attachments.empty()) {
         diagnostics::frame_memory::resize(order,scene.objects.size());
         std::iota(order.begin(),order.end(),std::size_t{0});
@@ -141,8 +149,7 @@ void SkeletalSceneFrame::prepare(Scene const& scene)
     for(auto const& [child,attachment]:attachments) {
         auto parent=indices_.find(attachment.parent);
         auto dependent=indices_.find(child);
-        if(parent==indices_.end() || dependent==indices_.end() ||
-           parent->second==dependent->second)continue;
+        if(parent==indices_.end() || dependent==indices_.end())continue;
         auto& chain=links_[parent->second];
         if(chain.first==missing)chain.first=dependent->second;
         else links_[chain.last].next=dependent->second;
@@ -158,17 +165,37 @@ void SkeletalSceneFrame::prepare(Scene const& scene)
             order.push_back(child);
         }
     has_cycles=order.size()!=scene.objects.size();
-    if(has_cycles)
-        for(std::size_t i=0;i<links_.size();++i)
-            if(links_[i].pending)order.push_back(i);
+    if(has_cycles) {
+        for(std::size_t i=0;i<links_.size();++i) {
+            if(!links_[i].pending)continue;
+            const auto id=scene.objects[i].node.id;
+            previous_sockets_.erase(id);
+            last_valid_sockets_.erase(id);
+            order.push_back(i);
+        }
+    }
 }
 
 bool SkeletalSceneFrame::wants_hand_grip(std::uint64_t id) const
 {
     const auto request=requests_.find(id);
-    return request!=requests_.end() &&
-        std::find(request->second.begin(),request->second.end(),
-                  "r_hand_prop_attachment")!=request->second.end();
+    if(request==requests_.end())return false;
+    auto const& joints=request->second;
+    return std::find(joints.begin(),joints.end(),"r_hand_prop_attachment")!=joints.end() ||
+           std::find(joints.begin(),joints.end(),"WeaponRight")!=joints.end();
+}
+
+std::optional<Vector3> SkeletalSceneFrame::attachment_anchor(
+    Scene const& scene,std::uint64_t child) const
+{
+    auto const attached=attachments.find(child);
+    if(attached==attachments.end())return {};
+    auto const index=indices_.find(attached->second.parent);
+    if(index==indices_.end() || index->second>=scene.objects.size())
+        return {};
+    auto const& parent=scene.objects[index->second];
+    if(parent.node.id!=attached->second.parent)return {};
+    return parent.position;
 }
 
 GripResults evaluate_pose(PoseInput const& input, SkeletonPose& output)
@@ -281,7 +308,7 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
         canonical_wrist_rotation(1,support_basis):
         math::quaternion(support_basis).normalize();
     auto canonical_name=[&](char const* name)->char const* {
-        if(!input.grip->first_person || !humanoid.valid)return name;
+        if(!humanoid.valid)return name;
         std::size_t index=CanonicalHumanoidSkeleton::missing;
         std::string_view const requested{name};
         if(requested=="r_shoulder")index=humanoid.r_upperarm;
@@ -292,6 +319,10 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
         else if(requested=="l_wrist")index=humanoid.l_hand;
         else if(requested=="r_hand_prop_attachment")index=humanoid.r_hand_prop;
         else if(requested=="l_hand_prop_attachment")index=humanoid.l_hand_prop;
+        else if(requested=="pelvis")index=humanoid.pelvis;
+        else if(requested=="spineb")index=humanoid.spine;
+        else if(requested=="spined")index=humanoid.chest;
+        else if(requested=="headb")index=humanoid.head;
         if(humanoid.side_repaired!=switch_sides) {
             if(requested=="r_shoulder")index=humanoid.l_upperarm;
             else if(requested=="l_shoulder")index=humanoid.r_upperarm;
@@ -540,7 +571,9 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
         // This preserves bone lengths and updates the correct rig helpers.
         auto const desired=math::create_rotation(grip.wrist_rotation)*
             world_to_skeleton;
-        const bool oriented=output.orient_wrist(input.skeleton,
+        // Preserve the native wrist frame with source-keyed finger animation.
+        const bool oriented=!input.grip->preserve_source_fingers &&
+            output.orient_wrist(input.skeleton,
             canonical_name(wrist),desired,fps?2.05f:1.65f);
         if(auto const actual=joint_world(wrist))
             results[hand]=GripResult{goal,*actual,solved||oriented};
@@ -565,6 +598,29 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
             auto const dot=[](Vector3 a,Vector3 b) {
                 return a.x*b.x+a.y*b.y+a.z*b.z;
             };
+            // The original source pose already encodes a physically matched
+            // two-hand grip. Capture the left-wrist delta from its actual
+            // animated right-hand weapon socket BEFORE the primary IK moves
+            // that socket into the camera sightline. Fixed offsets cannot
+            // reproduce authored support-hand contact on imported rigs.
+            std::optional<Vector3> source_support_delta;
+            if(input.grip->preserve_source_fingers) {
+                const auto source_wrist=joint_world("l_wrist");
+                const auto source_socket=joint_world("r_hand_prop_attachment");
+                if(source_wrist && source_socket) {
+                    const Vector3 relative=*source_wrist-*source_socket;
+                    if(relative.valid() && relative.magnitude()>.015f &&
+                       relative.magnitude()<.45f) {
+                        const Vector3 body_forward{
+                            std::sin(yaw),0.f,std::cos(yaw)};
+                        const Vector3 body_up{0.f,1.f,0.f};
+                        source_support_delta=
+                            arm_right*dot(relative,arm_right)+
+                            up*dot(relative,body_up)+
+                            forward*dot(relative,body_forward);
+                    }
+                }
+            }
             // Calibrated WeaponLab pistol offsets: independent wrist joints
             // around the same firearm grip/support, not arbitrary point gaps.
             const float gun_drop=input.grip->anchor_drop;
@@ -621,23 +677,31 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
                 const bool aiming=input.grip->aim_down_sights;
                 const Vector3 pole_right=*shoulder_right+
                     arm_right*(aiming?(authored?
-                        authored->ads_elbow_outward_bias:.39f):.24f)+
+                        authored->ads_elbow_outward_bias:.25f):.24f)+
                     body_forward*.15f-
                     body_up*(aiming?(authored?
-                        authored->ads_elbow_drop_bias:.40f):.33f)-
+                        authored->ads_elbow_drop_bias:.30f):.33f)-
                     body_up*(input.grip->recoil_arm*.020f);
                 const Vector3 pole_left=*shoulder_left-
                     arm_right*(aiming?(authored?
-                        authored->ads_elbow_outward_bias*.95f:.37f):
+                        authored->ads_elbow_outward_bias*.95f:.24f):
                         (authored?.30f:.24f))+
                     body_forward*.16f-
                     body_up*(aiming?(authored?
-                        authored->ads_elbow_drop_bias*.975f:.39f):.31f)-
+                        authored->ads_elbow_drop_bias*.975f:.29f):.31f)-
                     body_up*(input.grip->recoil_arm*.018f);
                 const auto primary=anchor+right_offset;
                 // Check the grip, midpoint and muzzle against torso/head.
-                const float clearance=self_collision.weapon_correction(
-                    primary,forward,.24f,.048f);
+                // At steep downward ADS the optical ray cuts through the
+                // invisible FPS torso. A body-volume push here moves the
+                // real wrist socket sideways, taking the gun out of view.
+                // Distal arms are rendered separately in ADS: keep the
+                // sight alignment authoritative instead of correcting it
+                // against body triangles that are not being drawn.
+                const bool downward_ads=aiming && input.grip->pitch<-.78f;
+                const float clearance=downward_ads?0.f:
+                    self_collision.weapon_correction(
+                        primary,forward,.24f,.048f);
                 auto safe_primary=primary+self_collision.forward*clearance;
                 aim(0,"r_shoulder","r_elbow","r_wrist",
                     GripSolveTarget{safe_primary,grip_rotation,pole_right});
@@ -659,7 +723,7 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
                         if(residual<.004f)break;
                         if(!std::isfinite(residual) || residual>.35f)break;
                         safe_primary=safe_primary+correction;
-                        if(self_collision.active)
+                        if(self_collision.active && !downward_ads)
                             safe_primary=self_collision.outside(safe_primary,.035f);
                         aim(0,"r_shoulder","r_elbow","r_wrist",
                             GripSolveTarget{safe_primary,grip_rotation,pole_right});
@@ -674,8 +738,11 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
                 // the SAME firearm grip, not an unrelated camera-space point.
                 // The child bone socket and its exact imported basis are
                 // already resolved by the right-hand IK stage above.
-                const auto support_delta=authored && authored->has_support_grip?
-                    weapon_offset(authored->support_grip-authored->primary_grip):
+                const auto support_delta=source_support_delta?
+                    *source_support_delta:
+                    authored && authored->has_support_grip?
+                    weapon_offset(authored->support_grip-authored->primary_grip-
+                        authored->socket_offset[1]):
                     authored?weapon_offset(authored->wrist_offset[1]+
                         authored->support_offset-authored->socket_offset[0]):
                         -arm_right*.055f-up*.025f+forward*.02f;
@@ -689,7 +756,10 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
                     lateral.y*arm_right.y+lateral.z*arm_right.z;
                 if(lateral_gap>-.052f)
                     support_goal=support_goal-arm_right*(lateral_gap+.052f);
-                const auto safe_support=self_collision.active?
+                // The invisible ADS torso must not push the supporting wrist away
+                // from the real pistol socket at steep downward pitch.
+                const auto safe_support=self_collision.active && !downward_ads &&
+                    !source_support_delta?
                     self_collision.outside(support_goal,.040f):support_goal;
                 aim(1,"l_shoulder","l_elbow","l_wrist",
                     GripSolveTarget{safe_support,support_rotation,pole_left});
@@ -721,7 +791,8 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
                 // Keep the legacy stance only for assets without sockets.
                 const auto socket=joint_world("r_hand_prop_attachment");
                 Vector3 support=authored && authored->has_support_grip && socket?
-                    *socket+weapon_offset(authored->support_grip-authored->primary_grip):
+                    *socket+weapon_offset(authored->support_grip-authored->primary_grip-
+                        authored->socket_offset[1]):
                     *wrist-arm_right*.120f+forward*.075f-up*.025f;
                 const auto lateral=support-*wrist;
                 const float separation=lateral.x*arm_right.x+
@@ -740,7 +811,13 @@ GripResults evaluate_prepared_pose(PoseInput const& input,SkeletonPose& output)
     // already IK-positioned wrists. SkeletonPose updates mirrored helpers
     // and the cached secondary palette constraints in the same pass.
     // All thirty retargeted joints must exist; otherwise no partial curl.
-    if(authored)output.apply_finger_bends(input.skeleton,authored->bends,1.f);
+    // Preserve the source finger clip as the base and apply a bounded
+    // asset-authored closing delta in first person. The original clips
+    // alone leave several phalanges visibly splayed away from the grip.
+    if(authored && (!input.grip->preserve_source_fingers ||
+                   input.grip->first_person))
+        output.apply_finger_bends(input.skeleton,authored->bends,
+            input.grip->preserve_source_fingers?.55f:1.f);
     return results;
 }
 
@@ -749,7 +826,9 @@ void SkeletalSceneFrame::publish_sockets(std::uint64_t id, Skeleton const& skele
     math::float4x4 const& mesh_world)
 {
     const auto request=requests_.find(id);
-    if(request==requests_.end())return;
+    const auto parent=indices_.find(id);
+    if(request==requests_.end() || parent==indices_.end() ||
+       links_[parent->second].pending)return;
     math::float4x4 skeleton_to_mesh;
     if(!skeleton_to_mesh.try_invert(mesh_to_skeleton))
         throw std::runtime_error("Non-invertible skeletal mesh basis");
@@ -758,15 +837,19 @@ void SkeletalSceneFrame::publish_sockets(std::uint64_t id, Skeleton const& skele
         auto const joint=find_joint(skeleton,bone);
         if(joint==skeleton.joints.end())continue;
         auto const index=static_cast<std::size_t>(joint-skeleton.joints.begin());
-        joints.emplace(bone,(evaluated.joints_world().at(index)*skeleton_to_mesh)*mesh_world);
+        joints.insert_or_assign(bone,(evaluated.joints_world().at(index)*skeleton_to_mesh)*mesh_world);
         // Prepublish the opposite physical socket only for opt-in FPS
         // attachment resolution. Authored third-person sockets remain intact.
         auto const mirror=bone=="r_hand_prop_attachment"?
             skeleton.joint_index("l_hand_prop_attachment"):
             bone=="l_hand_prop_attachment"?
-            skeleton.joint_index("r_hand_prop_attachment"):skeleton.joints.size();
+            skeleton.joint_index("r_hand_prop_attachment"):
+            bone=="WeaponRight"?
+            skeleton.joint_index("WeaponLeft"):
+            bone=="WeaponLeft"?
+            skeleton.joint_index("WeaponRight"):skeleton.joints.size();
         if(mirror<skeleton.joints.size())
-            joints.emplace("__mirrored_"+bone,
+            joints.insert_or_assign("__mirrored_"+bone,
                 (evaluated.joints_world().at(mirror)*skeleton_to_mesh)*mesh_world);
     }
     // Publish both shoulder positions, allowing camera-aligned attachments
@@ -775,7 +858,7 @@ void SkeletalSceneFrame::publish_sockets(std::uint64_t id, Skeleton const& skele
     for(auto const* name:{"r_shoulder","l_shoulder"}) {
         auto const index=skeleton.joint_index(name);
         if(index<skeleton.joints.size())
-            joints.emplace(std::string("__named_")+name,
+            joints.insert_or_assign(std::string("__named_")+name,
                 (evaluated.joints_world()[index]*skeleton_to_mesh)*mesh_world);
     }
     // Preserve a body/head proximity proxy for socket-driven attachments.
@@ -797,19 +880,41 @@ void SkeletalSceneFrame::publish_sockets(std::uint64_t id, Skeleton const& skele
         self_collisions_[id]=make_character_self_collision(
             *pelvis,*chest,*neck,*head,*right_shoulder,*left_shoulder,
             *eye-*head);
+    // Overwrite the retained pose, including a second ADS reframe in the
+    // same frame. Never retain a partially published socket set.
+    last_valid_sockets_[id]=joints;
 }
 
 std::optional<math::float4x4> SkeletalSceneFrame::attachment_transform(
     BoneAttachment const& attachment, CameraPose const* camera) const
 {
+    const auto parent=indices_.find(attachment.parent);
+    if(parent==indices_.end() || links_[parent->second].pending)
+        return {};
     auto const origin=sockets_.find(attachment.parent);
-    if(origin==sockets_.end())return {};
-    auto joint=origin->second.find(attachment.bone);
+    auto const* joints=origin==sockets_.end()?nullptr:&origin->second;
+    if(!joints || joints->find(attachment.bone)==joints->end()) {
+        // Use only the previous frame's socket if an animation
+        // transition failed before publishing this frame.
+        auto const previous=previous_sockets_.find(attachment.parent);
+        if(previous!=previous_sockets_.end() &&
+           previous->second.find(attachment.bone)!=previous->second.end())
+            joints=&previous->second;
+        else {
+            // Animation transitions must not make an equipped gun disappear.
+            const auto retained=last_valid_sockets_.find(attachment.parent);
+            if(retained==last_valid_sockets_.end() ||
+               retained->second.find(attachment.bone)==retained->second.end())
+                return {};
+            joints=&retained->second;
+        }
+    }
+    auto joint=joints->find(attachment.bone);
     if(attachment.camera_forward && camera) {
-        auto const shoulder_r=origin->second.find("__named_r_shoulder");
-        auto const shoulder_l=origin->second.find("__named_l_shoulder");
-        if(shoulder_r!=origin->second.end() &&
-           shoulder_l!=origin->second.end()) {
+        auto const shoulder_r=joints->find("__named_r_shoulder");
+        auto const shoulder_l=joints->find("__named_l_shoulder");
+        if(shoulder_r!=joints->end() &&
+           shoulder_l!=joints->end()) {
             auto const r=shoulder_r->second.transform_position({0,0,0});
             auto const l=shoulder_l->second.transform_position({0,0,0});
             const Vector3 camera_right{std::cos(camera->yaw),0.f,
@@ -818,13 +923,13 @@ std::optional<math::float4x4> SkeletalSceneFrame::attachment_transform(
             float const lateral=delta.x*camera_right.x+
                 delta.y*camera_right.y+delta.z*camera_right.z;
             if(lateral<-.14f) {
-                auto const mirrored=origin->second.find(
+                auto const mirrored=joints->find(
                     "__mirrored_"+attachment.bone);
-                if(mirrored!=origin->second.end())joint=mirrored;
+                if(mirrored!=joints->end())joint=mirrored;
             }
         }
     }
-    if(joint==origin->second.end())return {};
+    if(joint==joints->end())return {};
     constexpr float radians=0.01745329251994329577f;
     auto const rotation=math::create_rotation_x(attachment.rotation.x*radians) *
         math::create_rotation_y(attachment.rotation.y*radians) *
@@ -838,37 +943,12 @@ std::optional<math::float4x4> SkeletalSceneFrame::attachment_transform(
             for(unsigned col=0;col<3;++col)
                 transform.elements[row][col]=rotation.elements[row][0]*basis[0][col]+
                     rotation.elements[row][1]*basis[1][col]+rotation.elements[row][2]*basis[2][col];
-        // Last-resort guard for camera-aligned attachments (e.g. equipped
-        // firearms). Prevent the *actual* published socket transform from
-        // placing its proximal mesh or barrel inside the owner body.
-        // Ordinary 'socket' attachments are not automatically moved: holsters
-        // and clothing can legitimately overlap the torso.
-        if(const auto entry=self_collisions_.find(attachment.parent);
-           entry!=self_collisions_.end() && entry->second.active) {
-            const Vector3 origin{
-                transform.elements[3][0],transform.elements[3][1],
-                transform.elements[3][2]};
-            auto direction=transform.transform_direction({0.f,0.f,1.f});
-            const float length=direction.magnitude();
-            if(std::isfinite(length) && length>.01f) {
-                direction=direction/length;
-                // The imported eye/head bone offset is not a reliable body
-                // facing axis: some YMT rigs report a backwards diagonal.
-                // For camera-aligned weapons use the real sight direction
-                // to resolve body clearance. Otherwise an already aligned
-                // rear sight is pushed sideways and *behind* the camera.
-                auto clearance=entry->second;
-                Vector3 planar{direction.x,0.f,direction.z};
-                const float planar_length=planar.magnitude();
-                if(planar_length>.02f)
-                    clearance.forward=planar/planar_length;
-                const float shift=clearance.weapon_correction(
-                    origin,direction,.24f,.048f);
-                transform.elements[3][0]+=clearance.forward.x*shift;
-                transform.elements[3][1]+=clearance.forward.y*shift;
-                transform.elements[3][2]+=clearance.forward.z*shift;
-            }
-        }
+        // Important: this translation is the animated prop socket itself.
+        // Grip IK has already solved body clearance for both hands. Applying
+        // another independent collision push *after* the socket was published
+        // displaces the pistol from the gripping fingers; at steep ADS pitch
+        // a planar push moved its rear sight ~0.18 m off the camera ray.
+        // Keep the same translation for the hand, weapon and muzzle.
     }
     return transform;
 }

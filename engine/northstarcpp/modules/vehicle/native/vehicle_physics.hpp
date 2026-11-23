@@ -4,6 +4,7 @@
 #pragma once
 #include <northstarcpp/vehicle_cabin_plugin.h>
 #include "vehicle_powertrain.hpp"
+#include "../shared/kinematics.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -128,7 +129,7 @@ inline void guide(Vehicle& v) {
     float const target_angle=std::atan2(dx,dz);
     float const difference=angle(target_angle-s.heading);
     s.steering=clamp(difference/std::max(0.1f,v.definition.maximum_steering*1.5f),-1.f,1.f);
-    float const stopping=std::sqrt(2.f*std::max(.2f,v.definition.braking)*
+    float const stopping=vehicle::kinematics::speed_for_stopping_distance(std::max(.2f,v.definition.braking),
         std::max(0.f,distance-v.arrival_radius));
     float desired=std::min(v.target_speed,stopping);
     // Reduce target speed on tight corners; no reverse driving into targets.

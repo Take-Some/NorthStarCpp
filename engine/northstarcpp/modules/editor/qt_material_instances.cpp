@@ -28,7 +28,8 @@ void validate_overrides(QJsonObject const& overrides) {
     static QSet<QString> const accepted{
         "shader","base_color","roughness","metallic","opacity","alpha_cutoff",
         "blend_mode","base_color_texture","normal_texture",
-        "roughness_texture","metallic_texture","emissive_texture","graph"};
+        "roughness_texture","metallic_texture","emissive_texture",
+         "graph","static_switches"};
     static QRegularExpression const hex("^#[0-9a-fA-F]{6}$");
     for(auto it=overrides.begin();it!=overrides.end();++it) {
         if(!accepted.contains(it.key()))
@@ -44,6 +45,20 @@ void validate_overrides(QJsonObject const& overrides) {
             if(!QStringList{"opaque","masked","translucent"}.contains(
                 it.value().toString()))
                 throw std::invalid_argument("Unsupported instance blend mode");
+        }else if(it.key()=="static_switches") {
+            if(!it.value().isObject())
+                throw std::invalid_argument("Static Switch overrides must be an object");
+            auto const properties=it.value().toObject();
+            if(properties.size()>128)
+                throw std::invalid_argument("Too many Static Switch overrides");
+            static QRegularExpression const names("^[A-Za-z_][A-Za-z0-9_]{0,47}$");
+            for(auto property=properties.constBegin();
+                property!=properties.constEnd();++property) {
+                if(!names.match(property.key()).hasMatch() ||
+                   !property.value().isBool())
+                    throw std::invalid_argument(
+                        "Static Switch override must be a named boolean");
+            }
         }else if(it.key()=="graph") {
             if(!it.value().isObject())
                 throw std::invalid_argument("Invalid instance graph override");
@@ -128,8 +143,20 @@ QJsonObject effective(fs::path const& root,QString const& reference,
     QJsonObject resolved=effective(root,instance.value("parent").toString(),
                                    visiting,depth+1);
     QJsonObject const overrides=instance.value("overrides").toObject();
-    for(auto it=overrides.constBegin();it!=overrides.constEnd();++it)
-        resolved.insert(it.key(),it.value());
+    for(auto it=overrides.constBegin();it!=overrides.constEnd();++it) {
+        if(it.key()=="static_switches") {
+            auto graph=resolved.value("graph").toObject();
+            if(graph.isEmpty() && !it.value().toObject().isEmpty())
+                throw std::invalid_argument(
+                    "Static Switch overrides require a parent Material Graph");
+            auto switches=graph.value("static_switches").toObject();
+            auto const fields=it.value().toObject();
+            for(auto field=fields.constBegin();field!=fields.constEnd();++field)
+                switches.insert(field.key(),field.value());
+            graph["static_switches"]=switches;
+            resolved["graph"]=graph;
+        }else resolved.insert(it.key(),it.value());
+    }
     return resolved;
 }
 } // namespace

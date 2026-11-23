@@ -33,7 +33,7 @@ const count=API.render.shaders.queueCompiled(
 const status=API.render.shaders.poll();
 ```
 
-The canonical built-in sky shader sources are under `sharedAssets/shaders/sky/` and compiled into native providers from those same files. `queueCompiled` does not compile GLSL/HLSL; it queues provider-native binary reload through existing Shader Reload ABI v1/v2. See `docs/ENGINE_RENDER_SHADER_API_2026-11-18.md`.
+The canonical built-in sky shader sources are under `sharedAssets/shaders/sky/` and compiled into native providers from those same files. `queueCompiled` does not compile GLSL/HLSL; it queues provider-native binary reload through existing Shader Reload ABI v1/v2. See `docs/rendering/ENGINE_RENDER_SHADER_API_2026-11-18.md`.
 
 ## Root sky API
 
@@ -68,7 +68,10 @@ The engine exposes one import, @northstar/engine. API is an immutable
 singleton instance of the EngineAPI class; EngineModuleRegistry is also a
 class. Factory creates/acquires instances using the same host-backed
 Scene, Prefab, Vehicle, Camera, Character and WeaponController implementations.
-The same APIs remain importable by name for backward compatibility. Project
+The same APIs remain importable by name for backward compatibility. New
+Engine.Weapon (also API.Weapon) owns immutable weapon definitions, components
+and per-actor inventories; Factory.weapon retains its original controller
+contract. See docs/gameplay/ENGINE_WEAPON_API_2026-11-18.md. Project
 scripts provide configuration, materials, rigs, scripts, and scene assets; they
 must not duplicate collision, weapon ballistics, camera logic or entity creation.
 
@@ -394,6 +397,47 @@ new BeaconSystem().install();
 `uninstall()` removes owned subscriptions. `Events.scope()` manages
 project subscriptions without creating a second event bus.
 
+## Character motion events
+
+Endorphin uses the same post-physics events for the possessed Pawn and
+engine AI Pawns. Subscribe with `Character.on(action, handler)` or
+`Events.scope().on("character." + action, handler)`. An event includes
+the stable `pawn` entity ID, `source`, world-space `velocity`, current and
+previous motion states, and contact data such as `impactSpeed` and
+`fallDistance`. The `"action"` subscription receives all character events
+with an `action` field.
+
+| Action | When the engine emits it |
+| --- | --- |
+| `jump`, `apex`, `fall` | The Pawn leaves support while rising, reaches the top of its arc, or starts falling. |
+| `land` | The Pawn regains support. Impact speed is in m/s and fall distance is in metres. |
+| `obstacle` | The motor requests travel, forward motion drops or stays near zero, and a physics sweep confirms a blocking surface. |
+| `move.start`, `move.stop`, `state.changed` | Measured movement starts or stops, or the physics motion state changes. |
+
+The shared character scripts choose clips using the prefab's animation
+catalog and `States` mappings. Configure `landingSoft`, `landingMedium`,
+`landingHard`, and `obstacleBrace` to provide rig-specific reactions.
+Custom presentation scripts can subscribe directly and use
+`Scene.playAnimation` on the matching visual entity. For example, subscribe
+an existing character visual to confirmed obstacle contacts while its script
+is active.
+
+```js
+import {Character, Scene} from "@northstar/engine";
+
+const unsubscribe = Character.on("obstacle", event => {
+    if (event.pawn === pawnId && visual.alive)
+        Scene.playAnimation(visual.index, braceClipReference);
+});
+// Call unsubscribe() when the presentation is destroyed.
+```
+
+The shared player visual aims the head and neck toward the camera while
+the body follows travel. An authored character can opt out with
+`headLook: false`. A project can steer other skeletal actors with
+`Scene.setLookDirection(index, direction, weight)`. Pass a world-space
+direction vector or pass `null` to release the pose.
+
 ## 5. Discoverability
 
 The authoritative declarations for code completion and diagnostics are
@@ -421,3 +465,63 @@ python tools/dev/generate_input_typings.py --check
 Use the CMake target `northstarcpp_player` and the
 `northstarcpp_embedded_engine_api` CTest to verify the generated
 read-only catalog is present in the actual native runtime.
+
+
+## World pickups
+
+PickupSystem keeps pickup definitions, placement IDs and reward records separate.
+Place an item at a scene coordinate or pass the position of an authored marker.
+A VFS model or prefab can supply its visual.
+
+```js
+import {PickupInventory, PickupSystem} from "@northstar/engine";
+
+const backpack = new PickupInventory({slots: 12, stackLimit: 20});
+const pickups = new PickupSystem({inventory: backpack}).install();
+
+pickups.define("battery.pack", {
+    name: "Battery pack",
+    mode: "interact",
+    radius: 1.6,
+    respawnSeconds: 30,
+    reward: {id: "battery", count: 2},
+});
+pickups.place("workshop.counter.batteries", "battery.pack", {x: 20, y: 1, z: 12});
+```
+
+The default touch mode collects within the radius. Interact mode uses E or the
+gamepad interaction button. Set interactKey to null and call interact() from a
+custom input or UI binding. Pickups check line of sight by default. Their visuals
+stream around the current collector and are released when its scene stops.
+
+Item rewards enter the supplied inventory only when the whole stack fits.
+For other reward kinds, supply grant(reward, event). Return true after applying
+the reward synchronously, or false to leave the pickup available. Gameplay can
+subscribe to pickup.collected and pickup.respawned. A respawnSeconds value of
+zero makes a placement collectible once for the lifetime of that system.
+
+## Universal firearm casing ejection (NorthStar WeaponController)
+
+Every accepted firearm shot goes through the root `WeaponController` and
+`WeaponEffects.fire()` path. On a supported dynamic-body physics provider,
+the standard effect spawns one persistent physical casing and applies a
+weapon-frame impulse. Bounce sounds follow actual rigid-body contacts.
+
+`WeaponProfile.ejectionLocal` is optional. If omitted, the core SDK derives
+a chamber position from `muzzleLocal` and `barrelAxisLocal` in gun-local
+coordinates. A precisely authored `ejectionLocal` always takes precedence.
+`casingType` selects the pistol/rifle shell prefab, defaulting to pistol.
+`casingPrefab` can select a project-authored `prefabs/weapon/*.nprefab`.
+No project-specific shot script is needed for shell creation.
+
+Example weapon data: `muzzleLocal:{x:0,y:0.075,z:0.24}, casingType:"pistol", shellImpulse:1`.
+
+Set `emitCasing:false` explicitly for caseless, energy or launcher weapons.
+`WeaponEffects.stats()` exposes `casingsSpawned` and `casingFailures`.
+Physics/shell failures emit warnings; optional audio/material failures
+must not cancel physical eject impulse.
+
+Regression tests: `tests/weapon_universal_casing_smoke.cjs` and
+`tests/weapon_controller_universal_casing_smoke.cjs`.
+Because SDK is compiled into Player, run the module composer and rebuild
+`northstarcpp_player` after changing shared JavaScript sources.

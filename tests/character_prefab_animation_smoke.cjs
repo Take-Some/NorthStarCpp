@@ -10,6 +10,8 @@ const PREFAB=fs.readFileSync(path.join(ROOT,
 const spawned=[],played=[],destroyed=[];
 let Prefab;
 const scene={
+    // The authoritative public Scene adapter owns prefab VFS reads.
+    readPrefab: resource => descriptors[resource],
     spawn(config) {
         const index=100+spawned.length;
         const entity={index,id:String(index),alive:true,
@@ -55,7 +57,7 @@ const descriptors={
     }],animations:[{entity:"1",clip:"characters/another/animations/idle.ycd@idle"}]}
 };
 const context={
-    engine:{prefab:{read:p=>descriptors[p]}},
+    engine:{scene:{prefabs:{read:p=>descriptors[p]}}},
     NorthStar:{
         modules:{engine:{Scene:scene}},
         sceneTypes:{registerPrefab:ctor=>{Prefab=ctor;}}
@@ -78,6 +80,19 @@ assert.equal(played.at(-1).clip,
     "characters/another/animations/idle.ycd@idle");
 // First-person arm filtering is a per-entity render mode, never a prefab.
 assert.equal(spawned.filter(x=>x.config.asset.includes("abby.ydd")).length,2);
+// The linked XML profile supersedes an older embedded animation.default.
+// NPC prefab creation and PlayerService must resolve the same idle clip.
+context.NorthStar.Assets={characterPrefab(requested) {
+    assert.equal(requested,"prefabs/characters/abby.nprefab");
+    return {animationReady:true,states:{idle:"idle"},
+        resources:{model:"characters/abby/models/abby.ydd",animations:[
+            {name:"idle",source:"characters/abby/animations/traversal.ycd",
+             clip:"abby-ground-jump-run"}
+        ]}};
+}};
+const manifestInstance=Prefab.instantiate("prefabs/characters/abby.nprefab");
+assert.equal(played.at(-1).clip,
+    "characters/abby/animations/traversal.ycd@abby-ground-jump-run");
 // Missing YCD rejects the prefab before spawning a partially initialized actor.
 descriptors["prefabs/invalid.nprefab"]={
     objects:descriptors["prefabs/another.nprefab"].objects,
@@ -90,5 +105,6 @@ assert.equal(spawned.length,before);
 assert.equal(abbey.destroy(),1);
 assert.equal(second.destroy(),1);
 assert.equal(other.destroy(),1);
-assert.equal(destroyed.length,3);
+assert.equal(manifestInstance.destroy(),1);
+assert.equal(destroyed.length,4);
 console.log("PASS: generic independently animated Abby & other character prefabs, no Pawn/weapon, rollback");

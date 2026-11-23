@@ -71,7 +71,9 @@ def run(bin_dir: Path, scene: Path) -> None:
         "player": (
             "northstarcpp_player.exe",
             ["--check-scene", "--scene", str(scene)],
-            ("game player starting", "Application exited with code 0")
+            ("phase=process.begin status=INFO",
+             "phase=summary status=READY",
+             "Application exited with code 0")
         ),
         # Qt Editor has an independent QProcess/Qt log panel; its startup
         # and Player handoff are verified in northstarcpp_qt_editor_authoring

@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / "Projects" / "NorthStarFPSArena"
+DEST = ROOT.parent / "Projects" / "NorthStarFPSArena"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from tools.dev.scene_binary import encode_legacy_template, read_nef8_scene_records

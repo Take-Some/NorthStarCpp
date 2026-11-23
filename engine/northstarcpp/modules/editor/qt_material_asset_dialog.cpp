@@ -3,6 +3,7 @@
 // intact after atomic save. Unknown PBR parameters/texture slots are editable.
 #include "qt_material_asset_dialog.hpp"
 #include "qt_material_authoring.hpp"
+#include "qt_material_library_edit.hpp"
 #include "qt_material_graph_editor.hpp"
 // GPU preview is owned by the full editor, not the standalone browser.
 #include <QCheckBox>
@@ -36,6 +37,7 @@
 #include <cmath>
 #include <algorithm>
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <string>
 namespace northstarcpp::editor {
@@ -125,9 +127,13 @@ void fill(QTableWidget* view,QJsonArray const& values,
 }
 int openMaterialAssetDialog(QWidget* parent,
     std::filesystem::path const& contentRoot,
-    std::string const& reference) {
+    std::string const& reference,
+    std::shared_ptr<IEditorAssetTransactionsApi const> transactions) {
     namespace ma=material_authoring;
     QString const name=QString::fromUtf8(reference.data(),int(reference.size()));
+    std::optional<EditorAssetDocument> opened;
+    if(transactions)
+        opened=transactions->read(reference.substr(0,reference.find('@')));
     QDialog dialog(parent);
     dialog.setObjectName("northstarMaterialAssetEditor");
     dialog.setWindowTitle("Material Editor - "+name);
@@ -429,7 +435,14 @@ int openMaterialAssetDialog(QWidget* parent,
             if(graph->enabled()&&graph->graph().contains("nodes"))
                 updated["graph"]=graph->graph();
             else updated.remove("graph");
-            ma::save_descriptor(contentRoot,name,updated);
+            if(transactions && opened) {
+                auto const xml=material_library_edit::patch_descriptor_xml(
+                    opened->xml,updated.value("name").toString(),updated);
+                transactions->replaceYmatXml(
+                    opened->reference,xml,opened->revision);
+            }else {
+                ma::save_descriptor(contentRoot,name,updated);
+            }
             dialog.accept();
         }catch(std::exception const& error) {
             QMessageBox::warning(&dialog,"Material save failed",

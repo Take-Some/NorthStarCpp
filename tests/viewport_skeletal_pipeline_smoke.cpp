@@ -58,19 +58,31 @@ void check_animation()
     const auto child=frame.attachment_transform(frame.attachments.at(2),nullptr);
     REQUIRE(child && child->elements[3][0]==13.f);
 
+    // A missed animation update may reuse the last valid socket.
+    frame.prepare(scene);
+    REQUIRE(frame.attachment_transform(frame.attachments.at(2),nullptr));
+
     scene.components.push_back({1,"engine.model.bone_attachment",1,"3 muzzle 0 0 0 0 0 0"});
     frame.prepare(scene);
     REQUIRE(frame.has_cycles && frame.order.size()==3);
+    REQUIRE(!frame.attachment_transform(frame.attachments.at(2),nullptr));
+    scene.components.back().payload="1 muzzle 0 0 0 0 0 0";
+    frame.prepare(scene);
+    REQUIRE(frame.has_cycles);
+    REQUIRE(!frame.attachment_transform(frame.attachments.at(2),nullptr));
+    scene.components.pop_back();
+    frame.prepare(scene);
+    REQUIRE(!frame.has_cycles);
     REQUIRE(!frame.attachment_transform(frame.attachments.at(2),nullptr));
     scene.components.clear();
     frame.prepare(scene);
     REQUIRE(!frame.has_cycles);
     REQUIRE((frame.order==std::vector<std::size_t>{0,1,2}));
     scene.components.push_back({1,"engine.model.animation_graph",1,
-        "animations/abby_locomotion.nagraph.xml"});
+        "characters/abby/animations/abby_locomotion.nagraph.xml"});
     scene.components.push_back({1,"engine.model.animation_parameter",1,"speed 0.5"});
     frame.prepare(scene);
-    REQUIRE(frame.graphs.at(1)=="animations/abby_locomotion.nagraph.xml");
+    REQUIRE(frame.graphs.at(1)=="characters/abby/animations/abby_locomotion.nagraph.xml");
     REQUIRE(frame.graph_parameters.at(1).size()==1);
     REQUIRE(frame.graph_parameters.at(1)[0].first=="speed");
     REQUIRE(std::abs(frame.graph_parameters.at(1)[0].second-.5f)<.0001f);
@@ -151,6 +163,112 @@ void check_animation()
         .05f,looking,look_cache);
     REQUIRE(!looking && look_cache.empty());
 
+
+}
+
+void check_look_direction()
+{
+    Scene scene;
+    scene.objects.resize(1);
+    scene.objects[0].node.id=1;
+    SkeletalSceneFrame frame;
+    std::unique_ptr<DistributedLookAt> looking;
+    std::vector<std::string> look_cache;
+    math::float4x4 rig_world;
+    rig_world.identity();
+    Skeleton humanoid;
+    humanoid.joints={{"root",-1,{}},{"neck",0,{}},{"head",1,{}}};
+    for(auto& joint:humanoid.joints)joint.bind.rotation.identity();
+    humanoid.inverse_bind.assign(3,rig_world);
+    humanoid.humanoid.neck=1;
+    humanoid.humanoid.head=2;
+    SkeletonPose humanoid_pose(humanoid);
+    scene.components.push_back({1,"engine.model.look_direction",1,"1 0 1 1"});
+    frame.prepare(scene);
+    for(int i=0;i<50;++i) {
+        humanoid_pose=SkeletonPose(humanoid);
+        apply_distributed_lookat(frame,1,humanoid,humanoid_pose,rig_world,
+            1.f/60.f,looking,look_cache);
+    }
+    REQUIRE(looking && looking->joint_count()==2);
+    auto const head=humanoid_pose.joints_world()[2].transform_direction({0,0,1});
+    auto const root=humanoid_pose.joints_world()[0].transform_direction({0,0,1});
+    REQUIRE(head.x>.25f);
+    REQUIRE(std::abs(root.x)<.001f && root.z>.99f);
+    scene.components.pop_back();
+    frame.prepare(scene);
+    for(int i=0;i<30;++i) {
+        SkeletonPose neutral(humanoid);
+        apply_distributed_lookat(frame,1,humanoid,neutral,rig_world,
+            .25f,looking,look_cache);
+        if(i==29)REQUIRE(std::abs(
+            neutral.joints_world()[2].transform_direction({0,0,1}).x)<.01f);
+    }
+}
+
+void check_abby_look_direction(std::filesystem::path const& root)
+{
+    AssetStore assets;
+    assets.mount_shared_assets(root);
+    auto native=load_native_model_resource(assets,"characters/abby/models/abby.ydd");
+    REQUIRE(native.skeleton.has_value());
+    auto const& rig=*native.skeleton;
+    auto clips=load_skeletal_clips(assets,"characters/abby/animations/mm-explore.ycd",
+        {"abby-mm-explore-idle"},rig);
+    REQUIRE(!clips.empty());
+    auto const basis=skeletal_presentation_basis(native.mesh_to_skeleton);
+    math::float4x4 skeleton_to_mesh;
+    REQUIRE(skeleton_to_mesh.try_invert(native.mesh_to_skeleton));
+    auto const rig_to_world=skeleton_to_mesh*basis;
+    auto const look_forward=skeletal_look_forward_in_rig(native.mesh_to_skeleton,basis);
+    auto const head=rig.joint_index("headb");
+    auto const left=rig.joint_index("l_eyeball");
+    auto const right=rig.joint_index("r_eyeball");
+    REQUIRE(head<rig.joints.size() && left<rig.joints.size() && right<rig.joints.size());
+    auto yaw=[&](SkeletonPose const& pose) {
+        auto at=[&](std::size_t index) {
+            return (pose.joints_world()[index]*rig_to_world).transform_position({0,0,0});
+        };
+        auto const gaze=(at(left)+at(right))*.5f-at(head);
+        REQUIRE(gaze.z>.015f);
+        return std::atan2(gaze.x,gaze.z);
+    };
+    Scene scene;
+    scene.objects.resize(1);
+    scene.objects[0].node.id=1;
+    SkeletalSceneFrame frame;
+    std::unique_ptr<DistributedLookAt> looking;
+    std::vector<std::string> cache;
+    SkeletonPose pose(rig);
+    auto sample=[&] {pose.sample(rig,clips.front(),0.f,false);};
+    sample();
+    const auto neutral=yaw(pose);
+    auto previous=neutral;
+    auto aim=[&](std::string const& direction,float dt) {
+        scene.components={{1,"engine.model.look_direction",1,direction}};
+        frame.prepare(scene);
+        for(int i=0;i<70;++i) {
+            sample();
+            apply_distributed_lookat(frame,1,rig,pose,rig_to_world,dt,looking,cache,look_forward);
+            const auto current=yaw(pose);
+            REQUIRE(std::abs(current-previous)<.14f);
+            previous=current;
+        }
+        return previous;
+    };
+    auto const forward=aim("0 0 1 1",1.f/60.f);
+    REQUIRE(std::abs(forward-neutral)<.17f);
+    auto const right_yaw=aim("0.72 0 1 1",1.f/60.f);
+    auto const left_yaw=aim("-0.72 0 1 1",1.f/60.f);
+    REQUIRE(right_yaw>forward+.25f && left_yaw<forward-.25f);
+    scene.components.clear();
+    frame.prepare(scene);
+    for(int i=0;i<70;++i) {
+        sample();
+        apply_distributed_lookat(frame,1,rig,pose,rig_to_world,1.f/60.f,looking,cache,look_forward);
+    }
+    REQUIRE(std::abs(yaw(pose)-neutral)<.04f);
+    std::printf("Abby gaze yaw: neutral=%.3f right=%.3f left=%.3f\n",neutral,right_yaw,left_yaw);
 }
 
 void check_mesh_space_skin_palette()
@@ -1071,6 +1189,12 @@ void check_abby_grip(std::filesystem::path const& root) {
 
 int main(int argc,char** argv)
 {
+    check_look_direction();
+    if(argc>=2 && std::string_view(argv[1])=="--look-direction") {
+        if(argc>=3)check_abby_look_direction(argv[2]);
+        std::puts("PASS head and neck direction, independent root and release");
+        return 0;
+    }
     check_animation();
     check_mesh_space_skin_palette();
     check_grip_ik();

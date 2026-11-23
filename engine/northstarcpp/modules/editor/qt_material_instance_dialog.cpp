@@ -10,10 +10,12 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QJsonArray>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QVBoxLayout>
 #include <functional>
 #include <vector>
@@ -113,6 +115,50 @@ bool edit_material_instance_dialog(QWidget* owner,
             return QJsonValue(picker->currentData().toString());
         });
     }
+    // Static Switch Parameters select shader permutations at cook time.
+    // The editor presents the named parent switches as inherited/overridden
+    // boolean controls, not as dynamic uniform toggles.
+    struct StaticEntry {
+        QString name;
+        QCheckBox* overridden;
+        QCheckBox* enabled;
+    };
+    std::vector<StaticEntry> staticEntries;
+    auto const baseGraph=inherited.value("graph").toObject();
+    auto const staticDefaults=baseGraph.value("static_switches").toObject();
+    auto const staticOverrides=overrides.value("static_switches").toObject();
+    QSet<QString> seenSwitches;
+    for(auto const& raw:baseGraph.value("nodes").toArray()) {
+        auto const expression=raw.toObject();
+        if(expression.value("op").toString()!="static_switch")continue;
+        QString const key=expression.value("parameter").toString();
+        if(key.isEmpty()||seenSwitches.contains(key))continue;
+        seenSwitches.insert(key);
+        if(staticEntries.empty()) {
+            auto* section=new QLabel("STATIC SWITCH PARAMETERS",body);
+            section->setStyleSheet("font-weight:700;color:#d9c58f");
+            fields->addRow(section);
+        }
+        auto* wrap=new QWidget(body);
+        auto* line=new QHBoxLayout(wrap);
+        line->setContentsMargins(0,0,0,0);
+        auto* override=new QCheckBox("Override",wrap);
+        override->setObjectName("instanceStaticOverride_"+key);
+        override->setChecked(staticOverrides.contains(key));
+        auto* choice=new QCheckBox("Enabled",wrap);
+        choice->setObjectName("instanceStaticValue_"+key);
+        choice->setChecked(staticOverrides.contains(key)?
+            staticOverrides.value(key).toBool():
+            staticDefaults.value(key).toBool(
+                expression.value("value").toBool(false)));
+        choice->setEnabled(override->isChecked());
+        QObject::connect(override,&QCheckBox::toggled,choice,
+                         &QWidget::setEnabled);
+        line->addWidget(override);
+        line->addWidget(choice,1);
+        fields->addRow(key,wrap);
+        staticEntries.push_back({key,override,choice});
+    }
     if(overrides.contains("graph")) {
         auto* notice=new QLabel(
             "This instance contains a graph override. It will be preserved "
@@ -132,6 +178,12 @@ bool edit_material_instance_dialog(QWidget* owner,
                 nextOverrides.insert(field.name,field.value());
             else nextOverrides.remove(field.name);
         }
+        QJsonObject switches;
+        for(auto const& item:staticEntries)
+            if(item.overridden->isChecked())
+                switches.insert(item.name,item.enabled->isChecked());
+        if(switches.isEmpty())nextOverrides.remove("static_switches");
+        else nextOverrides["static_switches"]=switches;
         QJsonObject next=original;
         next["overrides"]=nextOverrides;
         try {

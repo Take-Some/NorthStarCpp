@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MT28 four axles reconstructed from source scene, seat positions provisional. -->
+<NorthStarVehicleRig version="2" mass="14200" yaw_inertia="76000" center_of_mass_y="1.0" engine_force="39000" brake_force="105000" aerodynamic_drag="7.8" rolling_resistance="0.012" abs="1" tcs="1" surface_friction="1.0" contact_mode="physics">
+  <Wheel x="-1" y="-1.25" z="3.45" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="1" drive="0" visual="MT28 Wheel Debug 0"/>
+  <Wheel x="-1" y="-1.25" z="2.4" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="0.65" drive="0" visual="MT28 Wheel Debug 1"/>
+  <Wheel x="-1" y="-1.25" z="-2.47" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="0" drive="1" visual="MT28 Wheel Debug 2"/>
+  <Wheel x="-1" y="-1.25" z="-3.45" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="0" drive="1" visual="MT28 Wheel Debug 3"/>
+  <Wheel x="1" y="-1.25" z="3.45" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="1" drive="0" visual="MT28 Wheel Debug 4"/>
+  <Wheel x="1" y="-1.25" z="2.4" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="0.65" drive="0" visual="MT28 Wheel Debug 5"/>
+  <Wheel x="1" y="-1.25" z="-2.47" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="0" drive="1" visual="MT28 Wheel Debug 6"/>
+  <Wheel x="1" y="-1.25" z="-3.45" radius="0.54" rest_length="0.32" travel="0.30" spring_rate="90000" damper_rate="9800" grip_long="1.05" grip_lat="1.0" brake="1" inertia="38" steer="0" drive="1" visual="MT28 Wheel Debug 7"/>
+  <Seat x="-0.78" y="1.34" z="3.10" yaw="0" role="1"/>
+  <Seat x="-0.64" y="1.38" z="2.35" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="2.35" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="1.74" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="1.74" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="1.13" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="1.13" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="0.52" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="0.52" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="-0.09" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="-0.09" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="-0.70" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="-0.70" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="-1.31" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="-1.31" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="-1.92" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="-1.92" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="-2.53" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="-2.53" yaw="0" role="0"/>
+  <Seat x="-0.64" y="1.38" z="-3.14" yaw="0" role="0"/>
+  <Seat x="0.64" y="1.38" z="-3.14" yaw="0" role="0"/>
+  <Door x="-1.17" y="0.05" z="3.50" open_angle="1.20" speed="1.10" visual="MT28 Door Debug Left"/>
+  <Door x="-1.17" y="0.05" z="2.25" open_angle="-1.20" speed="1.10" visual="MT28 Door Debug Right"/>
+</NorthStarVehicleRig>

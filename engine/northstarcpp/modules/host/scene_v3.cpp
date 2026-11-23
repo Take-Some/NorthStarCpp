@@ -28,11 +28,7 @@
 namespace northstarcpp {
 namespace {
 
-constexpr std::size_t max_scene_records = 16384;
-constexpr std::size_t max_scene_cells = 8192;
-constexpr std::size_t max_scene_volumes = 8192;
-constexpr std::size_t max_scene_portals = 8192;
-constexpr std::size_t max_scene_layers = 256;
+constexpr std::size_t max_streaming_jobs_per_update = 8192; // per-frame throughput budget
 constexpr float world_limit = 1000000.f;
 
 void require(bool result, char const* error)
@@ -93,9 +89,9 @@ void validate_settings(SceneStreamingSettings const& settings)
             settings.lookahead_seconds >= 0.f && settings.lookahead_seconds <= 10.f,
             "Scene streaming lookahead must be 0..10 seconds");
     require(settings.max_cell_loads_per_update >= 1 &&
-            settings.max_cell_loads_per_update <= max_scene_cells &&
+            settings.max_cell_loads_per_update <= max_streaming_jobs_per_update &&
             settings.max_cell_unloads_per_update >= 1 &&
-            settings.max_cell_unloads_per_update <= max_scene_cells,
+            settings.max_cell_unloads_per_update <= max_streaming_jobs_per_update,
             "Scene streaming cell budgets must be 1..8192");
 }
 std::uint64_t unsigned_id(std::string const& token)
@@ -126,10 +122,6 @@ std::string quoted(std::string const& input)
     result << std::quoted(input);
     return result.str();
 }
-bool record_size(std::size_t value, std::size_t cap)
-{
-    return value < cap;
-}
 void write_vector(std::ostream& stream, Vector3 const& v)
 {
     stream << v.x << ' ' << v.y << ' ' << v.z;
@@ -145,14 +137,9 @@ void read_vector(std::istream& stream, Vector3& v)
 // rendering or asset import can consume an untrusted scene v3 document.
 void validate_scene_v3(Scene const& scene)
 {
-    require(scene.objects.size() <= max_scene_records, "Scene v3 entity count exceeds limit");
     require(utf8(scene.name, 128), "Scene v3 name must be valid UTF-8");
     validate_settings(scene.streaming);
 
-    require(scene.layers.size() <= max_scene_layers, "Too many scene layers");
-    require(scene.cells.size() <= max_scene_cells, "Too many streaming cells");
-    require(scene.volumes.size() <= max_scene_volumes, "Too many scene volumes");
-    require(scene.portals.size() <= max_scene_portals, "Too many scene portals");
 
     std::unordered_set<std::string> layers{"Default"};
     bool explicit_default = false;
@@ -300,8 +287,7 @@ Scene parse_scene_v3(std::string const& bytes)
         } else if (kind == "layer") {
             SceneLayer layer;
             int flag = 0;
-            if (!(record >> std::quoted(layer.name) >> flag) || (flag != 0 && flag != 1) ||
-                !record_size(scene.layers.size(), max_scene_layers))
+            if (!(record >> std::quoted(layer.name) >> flag) || (flag != 0 && flag != 1))
                 throw std::runtime_error("Invalid layer at line " + std::to_string(line_number));
             layer.visible = flag == 1;
             scene.layers.push_back(std::move(layer));
@@ -312,8 +298,7 @@ Scene parse_scene_v3(std::string const& bytes)
                 throw std::runtime_error("Invalid cell name at line " + std::to_string(line_number));
             read_vector(record, cell.minimum);
             read_vector(record, cell.maximum);
-            if (!(record >> flag) || (flag != 0 && flag != 1) ||
-                !record_size(scene.cells.size(), max_scene_cells))
+            if (!(record >> flag) || (flag != 0 && flag != 1))
                 throw std::runtime_error("Invalid streaming cell at line " + std::to_string(line_number));
             cell.always_loaded = flag == 1;
             scene.cells.push_back(std::move(cell));
@@ -334,8 +319,7 @@ Scene parse_scene_v3(std::string const& bytes)
             } else {
                 throw std::runtime_error("Unsupported scene volume shape at line " + std::to_string(line_number));
             }
-            if (!(record >> std::quoted(volume.tag) >> flag) || (flag != 0 && flag != 1) ||
-                !record_size(scene.volumes.size(), max_scene_volumes))
+            if (!(record >> std::quoted(volume.tag) >> flag) || (flag != 0 && flag != 1))
                 throw std::runtime_error("Invalid scene volume at line " + std::to_string(line_number));
             volume.enabled = flag == 1;
             scene.volumes.push_back(std::move(volume));
@@ -347,16 +331,14 @@ Scene parse_scene_v3(std::string const& bytes)
                 throw std::runtime_error("Invalid portal at line " + std::to_string(line_number));
             read_vector(record, portal.minimum);
             read_vector(record, portal.maximum);
-            if (!(record >> flag) || (flag != 0 && flag != 1) ||
-                !record_size(scene.portals.size(), max_scene_portals))
+            if (!(record >> flag) || (flag != 0 && flag != 1))
                 throw std::runtime_error("Invalid portal at line " + std::to_string(line_number));
             portal.open = flag == 1;
             scene.portals.push_back(std::move(portal));
         } else if (kind == "script") {
             std::string id, path;
             if (!(record >> id >> std::quoted(path)) ||
-                !scripts.emplace(unsigned_id(id),path).second ||
-                scripts.size()>max_scene_records)
+                !scripts.emplace(unsigned_id(id),path).second)
                 throw std::runtime_error("Invalid or duplicate script component at line " +
                     std::to_string(line_number));
         } else if (kind == "component") {
@@ -364,8 +346,7 @@ Scene parse_scene_v3(std::string const& bytes)
             std::string id, hex;
             if(!(record>>id>>std::quoted(entry.type)>>entry.version>>
                  std::quoted(hex)) ||
-               hex.size()%2 || hex.size()>2097152 ||
-               scene.components.size()>=max_scene_records)
+               hex.size()%2 || hex.size()>2097152)
                 throw std::runtime_error("Invalid component at line "+
                                          std::to_string(line_number));
             entry.entity_id=unsigned_id(id);
@@ -399,8 +380,7 @@ Scene parse_scene_v3(std::string const& bytes)
             read_vector(record, object.node.scale);
             if (!(record >> object.node.lod_near >> object.node.lod_far >> visible >> collision) ||
                 (player != 0 && player != 1) || (visible != 0 && visible != 1) ||
-                (collision != 0 && collision != 1) ||
-                !record_size(scene.objects.size(), max_scene_records))
+                (collision != 0 && collision != 1))
                 throw std::runtime_error("Invalid scene entity at line " + std::to_string(line_number));
             if(player==1)old_owned_ids.push_back(object.node.id);
             object.node.visible = visible == 1;

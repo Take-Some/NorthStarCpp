@@ -76,7 +76,7 @@ int main() {
         scene.version=3;
         scene.name="Camera View Target real-GPU QA";
         const auto character=northstarcpp::player_blueprint::create(
-            scene,"QA Pawn",{0.f,0.f,-2.f},true);
+            scene,"QA Pawn",{0.f,0.f,-2.f},"models/qa_pawn.ydd");
         northstarcpp::SceneObject view;
         view.node.id=98765001;
         view.name="View Target";

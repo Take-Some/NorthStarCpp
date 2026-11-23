@@ -54,7 +54,7 @@ SceneComponentBlob encode_landscape_component(
     root.add_child("Settings",settings);
     tree.add_child("Landscape",root);
     std::ostringstream bytes;
-    pt::write_xml(bytes,tree,pt::xml_writer_make_settings<char>(' ',2));
+    pt::write_xml(bytes,tree,pt::xml_writer_make_settings<std::string>(' ',2));
     return {entity,landscape_component_type,1,bytes.str()};
 }
 LandscapeDefinition decode_landscape_component(SceneComponentBlob const& component) {

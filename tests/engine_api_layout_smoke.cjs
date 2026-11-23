@@ -22,7 +22,7 @@ for(const category of ["core","audio","camera","character","scene",
   assert.ok(fs.statSync(path.join(base,category)).isDirectory(),
     "Missing grouped SDK category: "+category);
 const bootstrap=fs.readFileSync(path.join(base,"northstar","bootstrap.js"));
-const composed=Buffer.concat(names.map(name=>fs.readFileSync(path.join(modules,name))));
+const composed=Buffer.concat(names.map(name=>Buffer.from(fs.readFileSync(path.join(modules,name),"utf8").replace(/\r\n/g,"\n"))));
 assert.ok(bootstrap.equals(composed),"Single bootstrap must match manifest exactly");
 const allFiles=[];
 function visit(folder){

@@ -11,6 +11,28 @@ declare module "@northstar/engine" {
         z: number;
     }
 
+    /** Script-facing spatial contract: local coordinates in engine world units.
+     * This is the single declared Vector3 shape used by public services.
+     * V8's JavaScript number is IEEE-754 double, while native local vectors are f32.
+     * Native adapters own precision, validation and coordinate-frame conversion.
+     */
+    export type WorldPosition = Readonly<Vector3>;
+    /** Read-only native world authority snapshot, available at runtime via
+     * global engine.world.originSnapshot() (null when no SceneWorld exists).
+     * Rebasing remains native-only at a fixed-tick barrier.
+     */
+    export interface WorldOriginSnapshot {
+        readonly position: WorldPosition;
+        /** Decimal uint64 string; do not lose high bits in JavaScript number. */
+        readonly revision: string;
+    }
+    /** Read-only native capability exposed through global engine.world.
+     * No World Origin mutation method is available to untrusted scripts.
+     */
+    export interface WorldRuntimeAPI {
+        originSnapshot(): WorldOriginSnapshot | null;
+    }
+
     export interface CameraAngles {
         yaw: number;
         pitch: number;
@@ -92,8 +114,6 @@ declare module "@northstar/engine" {
         static seekCutscene(seconds: number): void;
         static cutsceneState(): CameraCutsceneState;
         static lensState(): CameraLensState;
-        /** Authoring events delivered in order. Dispose the listener on stop. */
-        static onCue(handler: (cue: CameraCutsceneCue) => void): () => boolean;
         /** World-space pose uses radians for yaw, pitch and roll. */
         static pushShot(
             source: string,
@@ -411,6 +431,7 @@ declare module "@northstar/engine" {
         gain?: number;
         /** Optional 3D source position for NAC voice playback. */
         position?: Vector3;
+        spatialProfile?: "default" | "long_range";
     }
     export class AudioVoice {
         private constructor();
@@ -422,6 +443,7 @@ declare module "@northstar/engine" {
         dispose():boolean;
     }
     export class Audio {
+        static setListener(position:Vector3,forward?:Vector3,up?:Vector3):boolean;
         static supportsVoices():boolean;
         static playVoice(request:AudioRequest | string,
             options?:Omit<AudioRequest,"asset">):AudioVoice;
@@ -450,7 +472,18 @@ declare module "@northstar/engine" {
         position: Vector3;
     }
 
+    export class Navigation {
+        static available():boolean;
+        static moveTo(entity:string | Entity | AuthoredEntityHandle,
+            destination:Vector3):boolean;
+        static stop(entity:string | Entity | AuthoredEntityHandle):boolean;
+        static isMoving(entity:string | Entity | AuthoredEntityHandle):boolean;
+    }
+
     export class Events {
+        static available(): boolean;
+        static on(event: "environment.wind.changed"|"environment.wind.gust",
+                  callback: (payload: SkyWindEvent) => void): () => void;
         static on(event: string, callback: (payload: any) => void): () => void;
         static off(event: string, callback: (payload: any) => void): boolean;
         static once(event: string, callback: (payload: any) => void): () => void;
@@ -475,6 +508,8 @@ declare module "@northstar/engine" {
         name: string;
         source: string; // Virtual path to .ycd
         clip: string;   // Clip identifier inside the .ycd
+        /** Signed actor yaw in degrees, with the step and recovery timings in seconds. */
+        turn?: Readonly<{ degrees:number; begin:number; end:number; finish:number }>;
     }
 
     export interface CharacterResources {
@@ -482,7 +517,8 @@ declare module "@northstar/engine" {
         skeleton: string;  // Virtual path to .ymt
         material: string;  // Virtual path to .ymat
         textures: string;  // Virtual path to .ytd
-        animations: AnimationClip[];
+        animationLibrary?: string; // XML manifest of playable YCD clips
+        animations?: AnimationClip[]; // Optional overrides or legacy inline catalog
     }
 
     export interface CharacterStates {
@@ -494,6 +530,11 @@ declare module "@northstar/engine" {
         sprinting?: string;
         jumping?: string;
         falling?: string;
+        landingSoft?: string;
+        landingMedium?: string;
+        landingHard?: string;
+        obstacleBrace?: string;
+        crouchIdle?: string;
     }
 
     export interface CharacterTuning {
@@ -541,6 +582,15 @@ declare module "@northstar/engine" {
         prefab?: string;
         entityName?: string;
         renderedByProject?: boolean;
+        /** Let the shared model look in the camera direction. Defaults to true. */
+        headLook?: boolean;
+        /** Map the native source skeleton's facing axis to +Z Pawn forward.
+         * For the RED4 woman_base rig: -Z, -1, 180 degrees. */
+        presentation?: {
+            forwardAxis?: "+Z" | "-Z";
+            yawSign?: 1 | -1;
+            yawOffsetDegrees?: number;
+        };
         firstPersonViewmodel?: {
             forward?:number;drop?:number;right?:number;
             armPitch?:number;ads?:boolean;
@@ -558,6 +608,8 @@ declare module "@northstar/engine" {
         tuning?: CharacterTuning;
         initialHeading?: number;
         hideInFirstPerson?: boolean;
+        /** Optional native motor snapshot supplied by an external character controller. */
+        motionState?: (sceneIndex:number) => CharacterMotionInput | null;
         selectAnimation?: (context: CharacterAnimationContext) => string;
     }
 
@@ -570,14 +622,65 @@ declare module "@northstar/engine" {
             entityIndex: number;
             animation: string;
             heading: number;
+            travelHeading: number;
             elapsed: number;
         }>;
     }
 
+    export type CharacterAction = "jump" | "apex" | "fall" | "land" |
+        "obstacle" | "stumble" | "trip" | "recover" |
+        "move.start" | "move.stop" | "state.changed";
+    export type CharacterMotionInput = Pick<PlayerMotionState,"grounded" | "state"> &
+        Partial<Omit<PlayerMotionState,"grounded" | "state">>;
+    export interface CharacterActionEvent extends PlayerActionEvent {
+        readonly action: CharacterAction;
+        readonly source: "player" | "ai";
+        readonly velocity: Readonly<Vector3>;
+    }
+    /** Engine-native rig-compatible appearance slots; never respawns the actor. */
+    export type AppearanceSlot = "Head" | "Hair" | "UpperBody" |
+        "LowerBody" | "Footwear" | "Accessories";
+    export interface AppearanceComponentAPI {
+        readonly slots: readonly AppearanceSlot[];
+        equip(index:number,slot:AppearanceSlot,model:string,section?:string):string;
+        unequip(index:number,slot:AppearanceSlot):string;
+        slot(index:number,slot:AppearanceSlot):string;
+        reset(index:number):boolean;
+        /** Scene-V3-compatible payload; place inside the game's SaveGame JSON. */
+        serialize(index:number):string;
+        /** Validate and restore source paths, maintaining the same actor ID. */
+        restore(index:number,payload:string):string;
+    }
     export class Character {
+        static readonly appearance: AppearanceComponentAPI;
         static createController(options: CharacterOptions): CharacterController;
         static readonly Controller:
             (new (options: CharacterOptions) => CharacterController) | null;
+        /** Post-physics action for a possessed Pawn or an engine AI Pawn. */
+        static on(action: CharacterAction | "action",
+            handler:(event: CharacterActionEvent)=>void):()=>boolean;
+    }
+    export class Endorphin {
+        constructor(locomotion?: CharacterOptions["locomotion"],
+            tuning?:CharacterTuning, initialHeading?:number);
+        readonly heading:number;
+        react(event:Pick<CharacterActionEvent,"action"> &
+            Partial<Pick<CharacterActionEvent,"impactSpeed"|"fallDistance">>):void;
+        sample(position:Vector3, deltaTime:number,
+            options?:{motion?:(CharacterMotionInput & {crouched?:boolean})|null;
+                      probeGround?:()=>boolean}): {
+                state:"idle"|"walk"|"run"|"sprint"|"jumping"|"falling"|
+                    "landingSoft"|"landingMedium"|"landingHard"|
+                    "obstacleBrace"|"crouchIdle";
+                gait:"idle"|"walk"|"run"|"sprint";
+                phase:"idle"|"starting"|"moving"|"stopping"|
+                    "takeoff"|"airborne"|"reacting";
+                heading:number;
+                direction:{x:number;z:number};
+                speed:number;
+                airborne:boolean;
+                playbackRate:number;
+            };
     }
 
     export interface PlayerConfiguration {
@@ -624,6 +727,12 @@ declare module "@northstar/engine" {
         readonly state:"idle"|"moving"|"jumping"|"falling";
         readonly horizontalSpeed:number;
         readonly verticalSpeed:number;
+        readonly velocity?:Readonly<Vector3>;
+        /** World metres/second from the moving base, zero on stable ground. */
+        readonly supportVelocity?:Readonly<{x:number;z:number}>;
+        /** Pawn velocity relative to its physical support, used for gait. */
+        readonly relativeVelocity?:Readonly<Vector3>;
+        readonly relativeHorizontalSpeed?:number;
         readonly fallDistance:number;
         readonly impactSpeed:number;
         readonly grounded:boolean;
@@ -635,11 +744,14 @@ declare module "@northstar/engine" {
     }
     export class Player {
         static configure(config: PlayerConfiguration): Readonly<PlayerConfiguration>;
+        /** Hot-swap prefab + YMT/YDD/YTD/YMAT/YCD; retain possessed Pawn/camera. */
+        static switchCharacter(prefab: string): Readonly<CharacterOptions>;
         static readonly config: Readonly<PlayerConfiguration>;
         static readonly enabled: boolean;
         static readonly index: number;
         static readonly entityId: string | null;
         static readonly hasPawn: boolean;
+        static readonly inventory:PlayerInventory;
         /** Throw a readable error if no native Pawn is possessed. */
         static requirePawn(): SceneEntity;
         static possess(id: string | number): void;
@@ -704,8 +816,10 @@ declare module "@northstar/engine" {
     }
 
     export class Prefab {
+        /** Native VFS descriptor access remains owned by the prefab adapter. */
+        static readDescriptor(path: string): unknown;
         /** Instantiate supported Scene V3 .nprefab objects via VFS. */
-        static instantiate(path: string, options?: {position?: Vector3; collision?: boolean; physics?: "authored"|"visual"}): PrefabInstance;
+        static instantiate(path: string, options?: {position?: Vector3; collision?: boolean; mass?: number; physics?: "authored"|"visual"}): PrefabInstance;
     }
 
     export class Entity {
@@ -739,6 +853,11 @@ declare module "@northstar/engine" {
     }
 
     export class Scene {
+        static readPrefab(path: string): unknown;
+        static available(): boolean;
+        static moveRuntime(id: string, position: Vector3): void;
+        static rotateRuntime(id: string, rotation: Vector3): void;
+        static destroyRuntime(id: string): void;
         /** Scene indices remain stable; destroyed runtime slots appear as null. */
         static objects(start?: number, count?: number): (SceneEntity | null)[];
         static spawn(options: SpawnOptions): Entity;
@@ -763,7 +882,7 @@ declare module "@northstar/engine" {
         static setVisualMode(index: number,
             mode: "world" | "first_person_arms" | "first_person_body",
             settings?: { forward?: number; drop?: number; armPitch?: number; right?: number;
-                ads?: boolean; recoilBack?: number; recoilArm?: number }): void;
+                ads?: boolean; recoilBack?: number; recoilArm?: number; weaponReload?: boolean }): void;
         /** Attach a visual Entity to a named animated skeletal joint in the active frame. */
         static attachToBone(childIndex: number, parentIndex: number,
             bone: string, offset?: Vector3, rotation?: Vector3,
@@ -774,19 +893,30 @@ declare module "@northstar/engine" {
         /** Remove the runtime bone constraint without destroying the child. */
         static detachFromBone(childIndex: number): void;
         /** Animate native YDD/YDR geometry using an original YCD clip. */
+        /** Opt in an existing skinned entity to native AnimationGraph/BlendSpace. */
+        static setAnimationGraph(index:number, graphReference:string):void;
+        /** Set a real-valued graph axis, e.g. localX/localZ in m/s. */
+        static setAnimationGraphParameter(index:number,parameter:string,value:number):void;
         static playAnimation(index: number, clipReference: string, playbackRate?: number): void;
+        /** Apply a world-space neck/head direction, or release it with null. */
+        static setLookDirection(index:number,direction:Vector3|null,weight?:number):boolean;
         /** Remove the runtime animation override, preserving authored data. */
         static stopAnimation(index: number): void;
     }
 
     export interface PhysicsHit {
+        /** Jolt PhysicsSurface ABI 1: 0 unknown; 1 dirt; 2 grass;
+         * 3 metal; 4 mud; 5 snow; 6 stone; 7 water; 8 wood. */
         materialId?: number;
         triangleIndex?: number;
+        /** Actual collision contact normal, not the opposite shot ray. */
+        normal?: Vector3;
         index: number;
         fraction: number;
     }
 
     export class Collision {
+        static raycast(from:Vector3,to:Vector3,ignoreIndex?:number):PhysicsHit|null;
         static sweepSphere(from:Vector3,to:Vector3,radius?:number,ignoreIndex?:number):PhysicsHit|null;
         static lineOfSight(from:Vector3,to:Vector3,
             options?:{radius?:number;ignoreIndex?:number}):boolean;
@@ -794,7 +924,51 @@ declare module "@northstar/engine" {
         static traceSphere(from:Vector3,to:Vector3,radius?:number,ignoreIndex?:number):
             Readonly<{hit:PhysicsHit;point:Vector3}>|null;
     }
-    export interface ParticleEmission {position:Vector3;direction?:Vector3;scale?:number}
+    export type ImpactSurface = "unknown" | "metal" | "concrete" |
+        "wood" | "soil" | "glass" | "organic";
+    export interface ParticleEmission {
+        position:Vector3;
+        direction?:Vector3;
+        scale?:number;
+        /** Required for weapon.impact; provided by authoritative collision. */
+        normal?:Vector3;
+        /** Required for weapon.tracer; endpoint from authoritative shot ray. */
+        end?:Vector3;
+        surface?:ImpactSurface;
+    }
+    export interface VFXParticleStats {
+        readonly backend:string; readonly particles:number; readonly decals:number;
+    }
+    /** Shared skeletal visual controller for an authored Scene V3 child mesh. */
+    export class PlayerCharacterVisual extends Script {}
+    export class VFXExplosions {
+        static emit(options:{position:Vector3;radius?:number;intensity?:number}):boolean;
+    }
+    export class VFXFire {
+        static start(options:{
+            position:Vector3;radius?:number;lifetime?:number}):number;
+        static stop(handle:number):boolean;
+    }
+    export class VFXWeather {
+        static configure(options:{
+            type?:"clear"|"rain"|"snow";intensity?:number}):boolean;
+        static state():Readonly<{type:"clear"|"rain"|"snow";intensity:number}>;
+    }
+    export class VFXDecals {
+        static add(options:{position:Vector3;normal:Vector3;width?:number;
+            height?:number;lifetime?:number;materialId?:number}):number;
+        static remove(handle:number):boolean;
+    }
+    export class VFXParticles {
+        static stats():Readonly<VFXParticleStats>;
+    }
+    export class VFX {
+        static readonly explosions:typeof VFXExplosions;
+        static readonly fire:typeof VFXFire;
+        static readonly weather:typeof VFXWeather;
+        static readonly decals:typeof VFXDecals;
+        static readonly particles:typeof VFXParticles;
+    }
     export class Particles {
         static available(effect?:string):boolean;
         static emit(effect:string,options:ParticleEmission):boolean;
@@ -806,7 +980,21 @@ declare module "@northstar/engine" {
         readonly phase:number;
         readonly response:number;
     }
+    export interface RagdollState {
+        readonly requested:boolean;
+        readonly active:boolean;
+        readonly getupRequested:boolean;
+    }
     export class Physics {
+        /** Requests native Jolt physical control handoff for local Player Pawn. */
+        static startRagdoll(entityId:number):boolean;
+        /** Requests a get-up; remains in ragdoll until authored YCD exists. */
+        static getUpRagdoll(entityId:number):boolean;
+        static ragdollState(entityId:number):Readonly<RagdollState>;
+        static raycast(from: Vector3, to: Vector3, ignoreIndex?: number): PhysicsHit | null;
+        /** Native channel-aware sweep; throws EngineCapabilityError if unsupported. */
+        static sweepSphereChannel(from:Vector3,to:Vector3,radius:number,
+            channel:string,ignoreIndex?:number):PhysicsHit | null;
         static sweepSphere(from: Vector3, to: Vector3,
             radius: number, ignoreIndex?: number): PhysicsHit | null;
         static applyImpulse(index: number, impulse: Vector3): void;
@@ -842,6 +1030,9 @@ declare module "@northstar/engine" {
             adsRadius?: number;
             aimRadius?: number;
             ignoreIndex?: number;
+            /** Optional deterministic muzzle dispersion; 0 preserves exact aim. */
+            spreadDegrees?: number;
+            shotSerial?: number;
         }): {
             muzzle: Vector3;
             aimPoint: Vector3;
@@ -858,9 +1049,84 @@ declare module "@northstar/engine" {
             };
             hit: PhysicsHit | null;
             blocked: boolean;
+            spreadDegrees:number;shotSerial:number;
             cameraRay: {from: Vector3;to: Vector3};
             shotRay: {from: Vector3;to: Vector3};
         } | null;
+        /** Damage falloff only; armor and health remain gameplay-owned. */
+        static impact(options: {
+            shot:{hit:PhysicsHit;shotRay:{from:Vector3;to:Vector3}};
+            damage?:number;minimumDamage?:number;
+            damageFalloffStart?:number|null;damageFalloffEnd?:number|null;
+        }):Readonly<{damage:number;distance:number;falloff:number;
+            baseDamage:number;minimumDamage:number}>;
+    }
+
+    /** Opt-in actor hit points/armor keyed by stable scene entity ID. */
+    export interface WeaponDamageState {
+        readonly id:string;readonly index:number;
+        readonly health:number;readonly maxHealth:number;
+        readonly armor:number;readonly maxArmor:number;
+        readonly absorption:number;readonly team:string|null;
+        readonly invulnerable:boolean;readonly dead:boolean;
+    }
+    export class WeaponDamage {
+        static register(options:{
+            id:string;index:number;health?:number;maxHealth?:number;
+            armor?:number;maxArmor?:number;absorption?:number;
+            team?:string|null;invulnerable?:boolean;
+            onDamage?:(event:unknown)=>void;
+            onDeath?:(event:unknown)=>void;
+        }):WeaponDamageState;
+        static unregister(id:string):boolean;
+        static clear():void;
+        static state(id:string):WeaponDamageState|null;
+        static targets():readonly WeaponDamageState[];
+        static apply(options:{
+            targetIndex:number;damage:number;sourceId?:string|null;
+            bypassArmor?:number;friendlyFire?:boolean;shotId?:string|null;
+        }):Readonly<{applied:boolean;reason?:string;damage?:number;
+            armorDamage?:number;healthDamage?:number;killed?:boolean;
+            target:WeaponDamageState}>|null;
+        static restore(options:{id:string;health:number;armor:number}):
+            WeaponDamageState;
+    }
+    export class WeaponExplosions {
+        static detonate(options:{
+            position:Vector3;radius:number;damage:number;
+            minimumDamage?:number;sourceId?:string|null;shotId?:string|null;
+            bypassArmor?:number;impulse?:number;
+            occlusion?:boolean;emitVfx?:boolean;
+        }):Readonly<{position:Vector3;radius:number;hits:readonly {
+            id:string;distance:number;damage:number;
+            healthDamage:number;armorDamage:number;killed:boolean;}[]}>;
+    }
+
+    export interface WeaponLaserTrace {
+        origin:Vector3;direction:Vector3;position:Vector3;
+        normal:Vector3|null;distance:number;
+        hitIndex:number;hasHit:boolean;
+    }
+    export interface WeaponAccessoryProvider {
+        clear(key:string):void;
+        laser?(request:{key:string;ownerId:string;weaponIndex:number;
+            slot:string;config:object;pose:WeaponLaserTrace}):void;
+        flashlight?(request:unknown):void;
+        optic?(request:unknown):void;
+        thermal?(request:unknown):void;
+    }
+    export class WeaponAccessories {
+        static supports(kind:"laser"|"flashlight"|"optic"|"thermal"):boolean;
+        static provide(provider:WeaponAccessoryProvider):
+            Readonly<{dispose():boolean}>;
+        static traceLaser(options:{weaponIndex:number;originLocal?:Vector3;
+            directionLocal?:Vector3;range?:number;
+            ignoreIndex?:number}):WeaponLaserTrace|null;
+        static update(options:{ownerId:string;weaponIndex:number;
+            components:readonly {slot:string;id:string;active:boolean}[];
+            ignoreIndex?:number}):
+            Readonly<{supported:boolean;updated:number}>;
+        static release(ownerId:string):void;
     }
 
     /** Shared runtime service for every firearm; particles are short-lived,
@@ -882,6 +1148,13 @@ declare module "@northstar/engine" {
         patternYawRadians?: number;
     }
     export class WeaponEffects {
+        /** Resolve a native weapon-local casing port, falling back behind
+         *  the muzzle when a firearm omits authored ejectionLocal metadata.
+         *  Returns null only for explicit emitCasing:false. */
+        static resolveEjectionLocal(profile: {
+            muzzleLocal?:Vector3; ejectionLocal?:Vector3 | null;
+            barrelAxisLocal?:Vector3; emitCasing?:boolean;
+        }): Readonly<Vector3> | null;
         /** Process real rigid-body collision events and play shell NAC cues. */
         static update(dt:number):void;
         static advanceMotion(dt:number): Readonly<{backMeters:number;armImpulse:number;active:boolean}>;
@@ -900,6 +1173,8 @@ declare module "@northstar/engine" {
             casingAudio?: string | null;
             casingMaterial?: {friction?:number;restitution?:number};
             emitCasing?: boolean;
+            /** Suppress ordinary muzzle flash without suppressing tracer/impact. */
+            emitMuzzleFlash?: boolean;
             recoil?: WeaponRecoil | null;
         }): Readonly<{
             particles: boolean;
@@ -908,7 +1183,7 @@ declare module "@northstar/engine" {
             casingFailed: boolean;
         }>;
         static stats(): Readonly<{
-            shots:number;casingFailures:number;trackedShells:number;
+            shots:number;casingsSpawned:number;casingFailures:number;trackedShells:number;
             contactSounds:number;rollSounds:number}>;
     }
 
@@ -916,15 +1191,32 @@ declare module "@northstar/engine" {
         enabled: boolean; prefab: string; displayName?: string;
         grip?: {bone:string;offset?:Vector3;rotation?:Vector3;
             firstPersonRotation?:Vector3;
+            /** Original source-keyed two-hand pose: use wrist socket for FPS hip-fire. */
+            originalSourcePose?:boolean;
             aimDownSights?:{
                 forward?:number;drop?:number;right?:number;armPitch?:number;
             }};
-        muzzleLocal: Vector3; ejectionLocal?: Vector3; barrelAxisLocal?:Vector3;
+        muzzleLocal: Vector3;
+        /** Optional chamber port; NorthStar computes one if omitted. */
+        ejectionLocal?: Vector3; barrelAxisLocal?:Vector3;
         magazineSize:number;reserveAmmo:number;roundsPerSecond:number;
         reloadSeconds:number;range:number;sweepRadius:number;aimSweepRadius?:number;
-        fireMode?:"semi"|"auto";recoil?:WeaponRecoilProfile;
+        /** Optional gameplay stats; health application stays in the game. */
+        damage?:number;minimumDamage?:number;
+        damageFalloffStart?:number;damageFalloffEnd?:number;
+        /** Maximum deterministic muzzle cone (degrees), 0 = exact shot. */
+        accuracyDegrees?:number;aimAccuracyDegrees?:number;
+        fireMode?:"semi"|"auto"|"burst";burstSize?:number;
+        /** Optional pause between completed burst groups (seconds). */
+        burstCooldownSeconds?:number;
+        /** Timer legacy or authored YCD magazine_inserted notification. */
+        reloadCommit?:"timer"|"notify";
+        fireCue?:string;fireGainScale?:number;
+        emitMuzzleFlash?:boolean;
+        initialAmmo?:number;recoil?:WeaponRecoilProfile;
         animations?: {dictionary:string;idle?:string;fire?:string;reload?:string;empty?:string};
         audio?: string;casingType?:"pistol"|"rifle";casingPrefab?:string;
+        /** Defaults true for firearms; false for caseless/energy/projectile weapons. */
         emitCasing?: boolean; shellImpulse?:number;fireGain?:number;
         casingAudio?:string;
         casingMaterial?:{friction?:number;restitution?:number};
@@ -933,20 +1225,190 @@ declare module "@northstar/engine" {
         position?:Vector3;
         cameraRecoil?:boolean;
         controlHint?:string;
+        ammoType?:string;projectileType?:string;worldPrefab?:string;
+        priority?:number;effectiveRange?:number;tags?:string[];
+    }
+    /** Authoritative definition; runtime controller owns all actual shots. */
+    export interface WeaponComponentDefinition {
+        slot:string;
+        allowedWeapons?:readonly string[];
+        visualPrefab?:string;worldPrefab?:string;socket?:string;
+        offset?:Vector3;rotation?:Vector3;
+        /** Native provider handled (renderer must explicitly implement it). */
+        effect?:{kind:"laser"|"flashlight"|"optic"|"thermal";
+            originLocal?:Vector3;directionLocal?:Vector3;range?:number};
+        /** NAC clip and effect scalars, e.g. optional suppressor. */
+        fireCue?:string;fireGainScale?:number;emitMuzzleFlash?:boolean;
+        modifiers?:Partial<Pick<WeaponProfile,
+            "magazineSize"|"roundsPerSecond"|"reloadSeconds"|
+            "range"|"sweepRadius"|"aimSweepRadius"|"damage"|
+            "minimumDamage"|"damageFalloffStart"|"damageFalloffEnd"|
+            "accuracyDegrees"|"aimAccuracyDegrees"|
+            "burstCooldownSeconds">>;
+    }
+    export type WeaponDefinition = Omit<WeaponProfile,"enabled"|"reserveAmmo"> & {
+        reserveAmmo?:number; enabled?:boolean; burstSize?:number;
+    };
+    export interface WeaponInventoryState {
+        readonly id:string;readonly definitionId:string;
+        readonly ammoType:string|null;
+        readonly ammo:number;readonly reserveAmmo:number;
+        readonly equipped:boolean;
+        readonly components:ReadonlyArray<Readonly<{
+            slot:string;id:string;active:boolean;tint:number
+        }>>;
+    }
+    export interface WeaponInventoryOptions {
+        holder?:(()=>PrefabInstance|Entity|AuthoredEntityHandle|null|undefined)|null;
+        controls?:(()=>{trigger:boolean;reload:boolean})|null;
+        aim?:(()=>{eye?:Vector3;direction?:Vector3;mode?:"auto"|"sight"|"barrel"})|null;
+        onHit?:((event:unknown)=>void)|null;
+        playerDriven?:boolean;ownerId?:string;inventory?:PlayerInventory|null;
+    }
+    export interface WeaponInventorySnapshot {
+        readonly schemaVersion:2;readonly ownerId:string;
+        readonly revision:number;readonly selected:string|null;
+        readonly serial:number;
+        readonly ammoPools:readonly {readonly type:string;readonly amount:number}[];
+        readonly items:readonly {readonly id:string;readonly definitionId:string;
+            readonly ammo:number;readonly reserveAmmo:number;
+            readonly components:readonly {slot:string;id:string;
+                active:boolean;tint:number}[]}[];
+    }
+    export class WeaponInventory {
+        constructor(options?:WeaponInventoryOptions);
+        readonly equipped:string|null;
+        readonly controller:WeaponController|null;
+        readonly disposed:boolean;
+        readonly revision:number;readonly ownerId:string;
+        readonly inventory:PlayerInventory;
+        ammo(type:string):number;
+        takeAmmo(type:string,count:number):boolean;
+        addAmmo(type:string,count:number):number;
+        list():readonly WeaponInventoryState[];
+        has(id:string):boolean;
+        state(id?:string|null):WeaponInventoryState|null;
+        /** Immutable combined characteristics, including active components. */
+        stats(id?:string|null):Readonly<Partial<WeaponProfile>>|null;
+        give(id:string,initial?:{ammo?:number|null;reserveAmmo?:number|null;
+            instanceId?:string|null}):WeaponInventoryState;
+        take(id:string):boolean;
+        equip(id:string):WeaponController;
+        unequip():boolean;
+        install(id:string,componentId:string,options?:{active?:boolean;tint?:number}):WeaponInventoryState;
+        removeComponent(id:string,slot:string):boolean;
+        /** Runtime activation, with stat and visual rollback on failure. */
+        setComponentActive(id:string,slot:string,active:boolean):
+            WeaponInventoryState|false;
+        fire():boolean;
+        reload():boolean;
+        cancelReload():boolean;
+        notifyAnimation(name:"magazine_inserted"):boolean;
+        update(deltaSeconds:number):void;
+        recommend(query?:{distance?:number;preferredTags?:string[];
+            allowUnloaded?:boolean}):Readonly<{id:string;definitionId:string;
+            score:number;ammo:number;reserveAmmo:number}>|null;
+        equipBest(query?:{distance?:number;preferredTags?:string[];
+            allowUnloaded?:boolean}):WeaponController|null;
+        drop(id:string,position:Vector3):PrefabInstance;
+        saveState():Readonly<WeaponInventorySnapshot>;
+        loadState(snapshot:WeaponInventorySnapshot):string|boolean|null;
+        on(event:"added"|"removed"|"equipped"|"unequipped"|"ammo"|
+            "fired"|"hit"|"reload"|"reloadCommit"|"reloadCancelled"|"reloaded"|"component"|
+            "ammoPool"|"restored"|"dropped",
+            callback:(event:Readonly<Record<string,unknown>>)=>void):()=>boolean;
+        dispose():boolean;
+    }
+    /** Canonical shared definitions/components, independent of renderer provider. */
+    export class Weapon {
+        static register(id:string,definition:WeaponDefinition):Readonly<WeaponDefinition>;
+        static unregister(id:string):boolean;
+        static get(id:string):Readonly<WeaponDefinition>|null;
+        static catalog():readonly string[];
+        static registerComponent(id:string,definition:WeaponComponentDefinition):
+            Readonly<WeaponComponentDefinition>;
+        static unregisterComponent(id:string):boolean;
+        static component(id:string):Readonly<WeaponComponentDefinition>|null;
+        static components():readonly string[];
+        static createInventory(options?:WeaponInventoryOptions):WeaponInventory;
+        static registerAmmoType(id:string,definition?:{capacity?:number;
+            kind?:"standard"|"armor_piercing"|"tracer"|"explosive"|"incendiary"}):
+            Readonly<{id:string;capacity:number;kind:string}>;
+        static unregisterAmmoType(id:string):boolean;
+        static ammoType(id:string):Readonly<{id:string;capacity:number;kind:string}>|null;
+        static ammoTypes():readonly string[];
+        static connectReplication(options:WeaponReplicationOptions):WeaponReplication;
+    }
+    export interface WeaponProjectileArchetype {
+        readonly id:string;
+        readonly kind:"ballistic"|"explosive"|"thrown";
+        readonly speed:number;readonly gravity:number;
+        readonly lifetime:number;readonly radius:number;readonly damage:number;
+        /** Contact-driven native blast; 0 preserves legacy projectile behavior. */
+        readonly blastRadius:number;readonly blastImpulse:number;
+        readonly minimumDamage:number;
+    }
+    export interface WeaponProjectileProvider {
+        supports?(kind:string,id:string):boolean;
+        spawn(request:{readonly archetype:WeaponProjectileArchetype;
+            readonly weaponIndex:number;readonly ownerIndex:number;
+            readonly origin:Vector3;readonly direction:Vector3}):unknown;
+        /** Mandatory for contact-detonating blastRadius > 0 archetypes. */
+        despawn?(sceneIndex:number):boolean;
+    }
+    export class WeaponProjectiles {
+        static register(id:string,definition?:Partial<Omit<WeaponProjectileArchetype,"id">>):
+            WeaponProjectileArchetype;
+        static get(id:string):WeaponProjectileArchetype|null;
+        static list():readonly string[];
+        static unregister(id:string):boolean;
+        static provide(provider:WeaponProjectileProvider):Readonly<{dispose():boolean}>;
+        static available(id:string):boolean;
+        static launch(request:{type:string;weaponIndex:number;
+            muzzleLocal:Vector3;barrelAxisLocal?:Vector3;
+            ejectionLocal?:Vector3|null;ownerIndex?:number;
+            aimDirection?:Vector3|null}):unknown;
+    }
+    export interface WeaponStateTransport {
+        publish(channel:string,packet:string):void;
+        subscribe(channel:string,receiver:(packet:string)=>void):()=>void;
+    }
+    export interface WeaponReplicationOptions {
+        inventory:WeaponInventory;transport:WeaponStateTransport;
+        role?:"authority"|"replica";channel?:string;
+    }
+    export class WeaponReplication {
+        constructor(options:WeaponReplicationOptions);
+        readonly role:"authority"|"replica";
+        readonly pendingRevision:number|null;
+        readonly lastReceivedRevision:number;
+        readonly disposed:boolean;
+        publish():boolean;
+        receive(packet:string):boolean;
+        apply():string|boolean;
+        dispose():boolean;
     }
     export class WeaponController extends Script {
         constructor(options?: {
             profile?: (()=>WeaponProfile|null|undefined)|null;
+            playerDriven?:boolean|null;
             holder?: (()=>PrefabInstance|Entity|AuthoredEntityHandle|null|undefined)|null;
             /** Explicit input source for NPC/AI, no keyboard read is performed. */
             controls?: (()=>{trigger:boolean;reload:boolean})|null;
             aim?: (()=>{eye?:Vector3;direction?:Vector3;mode?:"auto"|"sight"|"barrel"})|null;
             onHit?: ((event:{hit:PhysicsHit;shot:unknown;target:SceneEntity|null;
-                      weapon:WeaponController})=>void)|null;
+                      weapon:WeaponController;damage:number;distance:number|null;
+                      impact:Readonly<{damage:number;distance:number;
+                          falloff:number;baseDamage:number;
+                          minimumDamage:number}>|null})=>void)|null;
         });
         readonly equipped:boolean;readonly ammo:number;readonly reserveAmmo:number;
         readonly reloading:boolean;readonly status:string;readonly weaponIndex:number;
         reload():boolean;
+        /** Recompute live weapon stats/ammo without destroying its prefab. */
+        reconfigure(profile:WeaponProfile):boolean;
+        cancelReload():boolean;
+        notifyAnimation(name:"magazine_inserted"):boolean;
         /** Explicit scripted shot with shared physics, VFX and ammunition. */
         fire():boolean;
     }
@@ -1035,10 +1497,53 @@ declare module "@northstar/engine" {
         mount(): this; unmount(): this; dispose(): void;
         setTransient(id: string, changes: Record<string, string | boolean | number>): this;
         setText(id: string, text: string): this; setProgress(id: string, fraction: number): this; }
+    /** V8-controlled per-DOM-element GPU material, using CEF layout geometry. */
+    export interface UiShaderMaterialDefinition {
+        id:string;
+        effect?:"none"|"glow"|"scan"|"phosphor";
+        strength?:number;
+        radius?:number;
+        tint?:string;
+        opacity?:number;
+    }
+    export interface UiShaderMaterialBinding {
+        readonly count:number;
+        set(id:string,values:Partial<Omit<UiShaderMaterialDefinition,"id">>):this;
+        dispose():void;
+    }
+    /** Native GPU-composited effect selectors owned by one HTML panel. */
+    export interface UIShaderMaterialBinding {
+        set(id:string,parameters:{
+            effect?:"none"|"glow"|"scan"|"phosphor";
+            strength?:number;radius?:number;tint?:string;opacity?:number;
+        }):UIShaderMaterialBinding;
+        dispose():void;
+        readonly count:number;
+    }
     export class UI {
+        /** Binds CEF layout rectangles to Vulkan UI shader material uniforms. */
+        static bindShaderMaterials(root:UIRoot,panelId:string,definitions:readonly {
+            id:string;effect?:"none"|"glow"|"scan"|"phosphor";
+            strength?:number;radius?:number;tint?:string;opacity?:number;
+        }[]):Readonly<UIShaderMaterialBinding>;
+        static viewportSize(): {width: number; height: number} | null;
         static setTitle(title: string): void;
         static createRoot(layer?: string): UIRoot;
         static createSurface(entityId: string | number, options?: WorldUiOptions): UIRoot;
+        /** HTML5/CSS3 via optional engine.ui CEF provider; native UI is still available. */
+        static loadHtmlAsset(path: string, options?: {
+            layer?:string; css?:string|false; width?:number; height?:number;
+            responsive?:boolean; captureInput?:boolean;
+            /** Project VFS Vulkan fragment SPIR-V for HTML UI. */
+            shaderSpirv?:string;
+        }): UIRoot;
+        /** Poll local HTML/CSS source edits in development. */
+        /** Bind up to 12 HTML DOM elements to Vulkan GPU material uniforms. */
+        static bindShaderMaterials(root:UIRoot,panelId:string,
+            definitions:UiShaderMaterialDefinition[]):UiShaderMaterialBinding;
+        static reloadChangedHtmlAssets(): number;
+        /** Resize auto-sized HTML roots after a Player/PIE viewport change. */
+        static resizeHtmlAssets(viewport: {width:number;height:number}): number;
         /** Create an editable UI root from a .nui asset mounted by the shared/project VFS. */
         static loadAsset(path: string, options?: WorldUiOptions & {entityId?: string | number}): UIRoot;
         /** Manually check loaded .nui files and update live roots; automatically polled in development. */
@@ -1097,6 +1602,14 @@ declare module "@northstar/engine" {
         static configureRig(index:number,path:string):boolean;
         static controls(index:number,throttle:number,steering:number,brake:number):boolean;
         static waypoint(index:number,x:number,z:number,speed:number,radius?:number):boolean;
+        /** Route along an authored XML road network. */
+        static loadRoadGraph(path:string):boolean;
+        static routeTo(index:number,destination:VehicleDestination):boolean;
+        static configureSignal(id:number,timing?:{green?:number;yellow?:number;
+            red?:number;offset?:number}):boolean;
+        static setSignal(id:number,color:"red"|"yellow"|"green"|"auto"):boolean;
+        static signalState(id:number):unknown;
+        static signalIdForEntity(index:number):number;
         static state(index:number):VehiclePose;
         static motion(index:number):VehicleMotion;
         static powertrainState(index:number):VehiclePowertrainState;
@@ -1105,9 +1618,18 @@ declare module "@northstar/engine" {
         static wheelPose(index:number,wheel:number):Record<string,number|boolean>;
         static wheelCount(index:number):number;
         static seatCount(index:number):number;
+        static seatMotion(index:number,seat:number):Record<string,number|boolean>;
         static seatState(index:number,seat:number):Record<string,number|boolean>;
+        static driverSeat(index:number):number;
+        static enterDriver(index:number,pawnId?:string|number):number;
+        static exitDriver(index:number,pawnId?:string|number):boolean;
+        static exitSeat(index:number,seat:number,pawnId:string|number,
+            location:Vector3):boolean;
         static occupy(index:number,seat:number,entityId:number):boolean;
         static release(index:number,seat:number,entityId:number):boolean;
+        static damageState(index:number):unknown;
+        static applyImpact(index:number,energyJoules:number):unknown;
+        static repair(index:number):boolean;
         static setDoor(index:number,door:number,open:boolean):boolean;
         static doorCount(index:number):number;
         static doorState(index:number,door:number):VehicleDoorState;
@@ -1119,7 +1641,7 @@ declare module "@northstar/engine" {
     /** Shared creation and acquisition facade: existing native providers only. */
     export interface EngineFactory {
         entity(descriptor:SpawnOptions):Entity;
-        prefab(path:string,options?:{position?:Vector3;collision?:boolean;physics?:"authored"|"visual"}):PrefabInstance;
+        prefab(path:string,options?:{position?:Vector3;collision?:boolean;mass?:number;physics?:"authored"|"visual"}):PrefabInstance;
         existing(name:string,required?:boolean):AuthoredEntityHandle|null;
         vehicle(index:number):VehicleHandle;
         weapon(options?:ConstructorParameters<typeof WeaponController>[0]):WeaponController;
@@ -1130,7 +1652,7 @@ declare module "@northstar/engine" {
             Type:new (options:{entity:Entity | AuthoredEntityHandle;owner?:unknown})=>T,
             entity:Entity | AuthoredEntityHandle,options?:Record<string,unknown>):T;
         create(kind:"entity",descriptor:SpawnOptions):Entity;
-        create(kind:"prefab",descriptor:string|{path:string;options?:{position?:Vector3;collision?:boolean;physics?:"authored"|"visual"}}):PrefabInstance;
+        create(kind:"prefab",descriptor:string|{path:string;options?:{position?:Vector3;collision?:boolean;mass?:number;physics?:"authored"|"visual"}}):PrefabInstance;
         create(kind:"existing",descriptor:string|{name:string;required?:boolean}):AuthoredEntityHandle|null;
         create(kind:"vehicle",descriptor:number):VehicleHandle;
         create(kind:"weapon",descriptor?:ConstructorParameters<typeof WeaponController>[0]):WeaponController;
@@ -1141,21 +1663,107 @@ declare module "@northstar/engine" {
         kinds():readonly string[];
     }
     export const Factory:EngineFactory;
+    export type PickupPosition = {x:number;y:number;z:number};
+    export type PickupReward = Readonly<{kind:string;id:string;count:number}>;
+    export type PickupCollected = Readonly<{
+        id:string;type:string;collectorId:string;reward:PickupReward;
+    }>;
+    export type PickupState = Readonly<{
+        id:string;type:string;position:Readonly<PickupPosition>;
+        phase:"available"|"cooldown"|"collected";
+        respawnIn:number;entityId:string|null;
+    }>;
+    export type PickupDefinition = {
+        reward:{kind?:string;id:string;count?:number};
+        name?:string;mode?:"touch"|"interact";radius?:number;
+        lineOfSight?:boolean;respawnSeconds?:number;
+        prefab?:string|null;asset?:string;size?:number;mass?:number;
+        color?:number;rotation?:Vector3|null;hint?:string;
+    };
+    export class PickupInventory {
+        constructor(options?:{slots?:number;stackLimit?:number});
+        count(item:string):number;
+        add(item:string,count?:number):boolean;
+        take(item:string,count?:number):boolean;
+        list():readonly Readonly<{item:string;count:number}>[];
+    }
+    export interface PlayerInventoryEntry {
+        readonly item:string;readonly id:string;readonly count:number;
+        readonly kind:"stack"|"weapon"|"ammo";
+        readonly category?:string;readonly definitionId?:string;readonly ammo?:number;
+    }
+    export class PlayerInventory extends PickupInventory {
+        constructor(options?:WeaponInventoryOptions & {slots?:number;stackLimit?:number});
+        static forOwner(ownerId:string,options?:WeaponInventoryOptions & {
+            slots?:number;stackLimit?:number}):PlayerInventory;
+        static releaseOwner(ownerId:string):boolean;
+        static registerItem(id:string,definition?:{category?:string;
+            maxStack?:number;weight?:number;displayName?:string}):
+            Readonly<Record<string,unknown>>;
+        static item(id:string):Readonly<Record<string,unknown>>|null;
+        static unregisterItem(id:string):boolean;
+        readonly ownerId:string;readonly disposed:boolean;readonly revision:number;
+        readonly weapons:WeaponInventory;
+        readonly stacks:readonly Readonly<{item:string;count:number}>[];
+        list():readonly PlayerInventoryEntry[];
+        entries():readonly PlayerInventoryEntry[];
+        giveWeapon(id:string,options?:{ammo?:number|null;reserveAmmo?:number|null;
+            instanceId?:string|null}):WeaponInventoryState;
+        equipWeapon(id:string):WeaponController;
+        unequipWeapon():boolean;
+        weaponState(id?:string):WeaponInventoryState|null;
+        onChange(handler:(event:Readonly<Record<string,unknown>>)=>void):()=>boolean;
+        saveState():Readonly<Record<string,unknown>>;
+        loadState(snapshot:unknown):string|boolean|null;
+        dispose():boolean;
+    }
+    export class PickupSystem extends Script {
+        constructor(options?:{
+            inventory?:PickupInventory;
+            collector?:()=>{id:string;index:number;position:PickupPosition|null;
+                alive?:boolean}|null;
+            grant?:(reward:PickupReward,event:PickupCollected)=>boolean;
+            interactKey?:number|null;
+            promptKey?:string;
+            spawnRange?:number;
+        });
+        readonly inventory:PickupInventory;
+        readonly focusedId:string|null;
+        define(type:string,definition:PickupDefinition):this;
+        place(id:string,type:string,position:PickupPosition):PickupState;
+        state(id:string):PickupState|null;
+        remove(id:string):boolean;
+        interact():boolean;
+        dispose():boolean;
+    }
+
     export class EngineAPI {
         private constructor();
         readonly Factory:EngineFactory;
+        readonly scene:typeof Scene;
+        /** Backward-compatible alias of scene. */
         readonly entity:typeof Scene;
         readonly prefab:typeof Prefab;
         readonly vehicle:typeof Vehicle;
         readonly weapon:typeof WeaponController;
+        readonly Weapon:typeof Weapon;
+        readonly weaponSystem:typeof Weapon;
+        readonly weaponProjectiles:typeof WeaponProjectiles;
+        readonly weaponDamage:typeof WeaponDamage;
+        readonly weaponExplosions:typeof WeaponExplosions;
+        readonly weaponAccessories:typeof WeaponAccessories;
+        readonly weaponReplication:typeof WeaponReplication;
         readonly ballistics:typeof WeaponBallistics;
         readonly weaponEffects:typeof WeaponEffects;
+        readonly pickup:typeof PickupSystem;
         readonly camera:typeof Camera;
         readonly physics:typeof Physics;
         readonly collision:typeof Collision;
         readonly particles:typeof Particles;
+        readonly VFX:typeof VFX;
         readonly character:typeof Character;
         readonly player:typeof Player;
+        readonly PlayerInventory:typeof PlayerInventory;
         readonly events:typeof Events;
         readonly input:typeof Input;
         readonly audio:typeof Audio;
@@ -1164,6 +1772,7 @@ declare module "@northstar/engine" {
         readonly session:typeof Session;
         readonly logger:typeof Logger;
         readonly ecs:typeof ECS;
+        readonly navigation:typeof Navigation;
         readonly time:typeof Time;
         readonly scheduler:typeof Scheduler;
         readonly assets:typeof Assets;
@@ -1173,12 +1782,32 @@ declare module "@northstar/engine" {
         readonly storage:typeof Storage;
         /** All renderer services are grouped under one canonical namespace. */
         readonly render:typeof Render;
+        readonly sky:typeof Sky;
     }
     export const API:Readonly<EngineAPI>;
+    export const Engine:Readonly<EngineAPI>;
 
     export class Storage {
         static read(key:string):string | null;
         static write(key:string,value:string):boolean;
+    }
+    export interface SkyWindSample {
+        readonly xMps:number;
+        readonly yMps:number;
+        readonly zMps:number;
+        readonly speedMps:number;
+        readonly gustMultiplier:number;
+    }
+    export interface SkyWindSource {
+        kind:"gust_front"|"radial_blast"|"vortex"|"downwash"|"thermal";
+        x:number;y:number;z:number;radiusM:number;speedMps:number;
+        directionX?:number;directionZ?:number;
+        delaySeconds?:number;durationSeconds?:number;
+    }
+    export interface SkyWindEvent extends SkyWindSample {
+        readonly position:Readonly<Vector3>;
+        readonly simulationSeconds:number;
+        readonly gusting:boolean;
     }
     export interface SkySettings {
         /** Project-authored source selection, shared by Editor and Player. */
@@ -1195,8 +1824,21 @@ declare module "@northstar/engine" {
         dayOfYear?:number;
         moonPhase?:number;
         cloudCoverage?:number;cloudSpeed?:number;
+        /** Prevailing direction in degrees, 0 = +Z and 90 = +X. */
+        windHeadingDegrees?:number;
+        /** Strength of spatial and temporal gusts, in [0, 1]. */
+        windGustiness?:number;
         haze?:number; fogDensity?:number;
         sunIntensity?:number;moonIntensity?:number;starDensity?:number;
+    }
+    /** A complete, validated atmosphere sample; all six fields are required. */
+    export interface SkyTimeCycleValues {
+        sunIntensity:number;moonIntensity:number;cloudCoverage:number;
+        fogDensity:number;haze:number;starDensity:number;
+    }
+    /** Cyclic local-solar-time key; 0 <= hour < 24. */
+    export interface SkyTimeCycleKey extends SkyTimeCycleValues {
+        hour:number;
     }
     export interface SkyState extends Required<SkySettings> {
         readonly sunDirection:Readonly<Vector3>;
@@ -1204,17 +1846,62 @@ declare module "@northstar/engine" {
         readonly sunElevationDegrees:number;
         readonly moonElevationDegrees:number;
         readonly moonIllumination:number;
+        readonly worldSeconds:number;
+        readonly lightningFlash:number;
+        readonly lightningStrike:Readonly<{id:number;position:Readonly<Vector3>;timeSeconds:number}>;
+        readonly listenerPosition:Readonly<Vector3>;
         readonly daylight:number;
         readonly cloudOffset:number;
+        readonly timeCycleKeys:number;
+        readonly timeCycleModifierActive:boolean;
+        readonly environmentVolumeCount:number;
+        readonly activeEnvironmentVolumes:number;
+        readonly environmentTopPriority:number;
+        readonly environmentTopWeight:number;
+        readonly weatherInfluence:number;
+        readonly interiorInfluence:number;
+        readonly underwaterInfluence:number;
+        readonly isUnderwater:boolean;
         readonly revision:number;
+    }
+    /** Asynchronous native sky/ambient sample, not a GI light-probe solution. */
+    export interface SkyAmbientSample {
+        readonly ticket:number;
+        readonly sourceRevision:number;
+        readonly position:Readonly<Vector3>;
+        readonly daylight:number;
+        readonly sunIntensity:number;
+        readonly moonIntensity:number;
+        readonly cloudCoverage:number;
+        readonly fogDensity:number;
+        readonly haze:number;
+        readonly activeVolumes:number;
+        readonly topPriority:number;
     }
     /** Built-in atmosphere provider, works with Vulkan/D3D12 sky meshes. */
     export class Sky {
         static configure(settings?:SkySettings):Readonly<SkyState>;
+        /** Sample horizontal wind in metres per second at a world position. */
+        static configureWindSources(sources:readonly SkyWindSource[]):Readonly<SkyState>;
+        static clearWindSources():Readonly<SkyState>;
+        static windAt(position:Readonly<Vector3>):SkyWindSample;
+        /** World-space listener (metres); scene camera/Player.eye is authoritative. */
+        static setObserver(position:Readonly<Vector3>):boolean;
+        /** Register an actual impact coordinate; returns the unique strike event. */
+        static registerLightningStrike(position:Readonly<Vector3>):Readonly<{id:number;position:Readonly<Vector3>;timeSeconds:number}>;
         static state():Readonly<SkyState>;
         static enable(value?:boolean):Readonly<SkyState>;
+        /** Queue non-blocking spatial sampling on the native worker thread. */
+        static requestAmbient(position:Readonly<Vector3>):number;
+        /** Null means pending/unknown/stale. Completed results are consumed. */
+        static pollAmbient(ticket:number):Readonly<SkyAmbientSample>|null;
         static setTimeOfDay(hours:number,minutes?:number):Readonly<SkyState>;
         static pause(paused?:boolean):Readonly<SkyState>;
+        /** Configure an immutable 24-hour curve (1..64 distinct keys). */
+        static configureTimeCycle(keys:readonly SkyTimeCycleKey[]):Readonly<SkyState>;
+        static clearTimeCycle():Readonly<SkyState>;
+        static setTimeCycleModifier(values:SkyTimeCycleValues,fadeSeconds?:number):Readonly<SkyState>;
+        static clearTimeCycleModifier(fadeSeconds?:number):Readonly<SkyState>;
         static setCloudCoverage(coverage:number):Readonly<SkyState>;
         /** Set cloud coverage 0..1 or change enabled, coverage and UV speed. */
         static setClouds(settings?:number|{enabled?:boolean;coverage?:number;speed?:number}):Readonly<SkyState>;
@@ -1222,6 +1909,10 @@ declare module "@northstar/engine" {
         static setMoon(settings?:boolean|{enabled?:boolean;intensity?:number;phase?:number}):Readonly<SkyState>;
         static setStars(settings?:boolean|{enabled?:boolean;density?:number}):Readonly<SkyState>;
         static setDayLength(seconds:number):Readonly<SkyState>;
+        /** Imports an external local authored weather catalog from project VFS. */
+        static importWeatherProfiles(vfsPath:string):number;
+        static setWeatherPreset(preset:string,fadeSeconds?:number):Readonly<SkyState>;
+        static clearWeatherPreset(fadeSeconds?:number):Readonly<SkyState>;
         static advance(seconds:number):Readonly<SkyState>;
         static reset():Readonly<SkyState>;
         static get timeOfDay():number;
@@ -1350,9 +2041,25 @@ declare module "@northstar/engine" {
         static remove(entity:string | Entity | AuthoredEntityHandle,name:string):unknown;
         static query(required:string[]):unknown;
     }
+    export interface AnimationCatalogEntry {
+        readonly name:string;
+        readonly source:string;
+        readonly clip:string;
+    }
     export class Assets {
+        /** Authored XML animation roles for a weapon model (single YCD source). */
+        static weaponAnimations(kind:string):Readonly<{
+            dictionary:string;idle:string;fire:string;reload:string;empty:string;
+        }>;
+        static readAnimationManifest(path: string): string;
+        static animationLibrary(path:string):readonly AnimationCatalogEntry[];
+        static characterPrefab(path:string):Readonly<{
+            resources:CharacterResources;
+            states:CharacterStates;
+            locomotion:NonNullable<CharacterOptions["locomotion"]>;
+        }>;
         static available(kind:string):boolean;
-        static prefab(path:string,options?:{position?:Vector3;collision?:boolean;physics?:"authored"|"visual"}):PrefabInstance;
+        static prefab(path:string,options?:{position?:Vector3;collision?:boolean;mass?:number;physics?:"authored"|"visual"}):PrefabInstance;
         static ui(path:string,options?:WorldUiOptions):UIRoot;
         static open(path:string,kind:string,options?:Record<string,unknown>):unknown;
     }

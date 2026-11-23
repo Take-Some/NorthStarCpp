@@ -2,6 +2,7 @@
 #pragma once
 #include <northstarcpp/assets_plugin.h>
 #include <northstarcpp/audio_plugin.h>
+#include <northstarcpp/audio_environment_plugin.h>
 #include <northstarcpp/ecs_api.h>
 #include <northstarcpp/input_plugin.h>
 #include <northstarcpp/logger_plugin.h>
@@ -11,8 +12,16 @@
 #include <northstarcpp/collision_plugin.h>
 #include <northstarcpp/time_plugin.h>
 #include <northstarcpp/physics_plugin.h>
+#include <northstarcpp/physics_clock_plugin.h>
+#include <northstarcpp/physics_support_motion_plugin.h>
+#include <northstarcpp/physics_rebase_plugin.h>
 #include <northstarcpp/physics_terrain_streaming_api.h>
 #include <northstarcpp/physics_vehicle_plugin.h>
+#include <northstarcpp/physics_vehicle_occupants_plugin.h>
+#include <northstarcpp/physics_contact_impacts_plugin.h>
+#include <northstarcpp/physics_ragdoll_plugin.h>
+#include <northstarcpp/physics_ragdoll_motor_plugin.h>
+#include <northstarcpp/physics_vehicle_frame_plugin.h>
 #include <northstarcpp/vehicle_plugin.h>
 #include <northstarcpp/vehicle_dynamics_plugin.h>
 #include <northstarcpp/vehicle_cabin_plugin.h>
@@ -21,10 +30,14 @@
 #include <northstarcpp/render_ui_api.h>
 #include <northstarcpp/render_surfaces_api.h>
 #include <northstarcpp/render_materials_api.h>
+#include <northstarcpp/render_material_timing_api.h>
 #include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_material_layers_api.h>
+#include <northstarcpp/render_layer_prewarm_api.h>
 #include <northstarcpp/render_rigid_residency_api.h>
 #include <northstarcpp/render_shader_reload_api.h>
 #include <northstarcpp/render_postfx_api.h>
+#include <northstarcpp/render_preview_api.h>
 #include <northstarcpp/render_skinning_api.h>
 #include <northstarcpp/render_lights_api.h>
 #include <northstarcpp/render_timing_api.h>
@@ -34,11 +47,34 @@
 #include <northstarcpp/render_pick_api.h>
 #include <northstarcpp/render_capture_api.h>
 #include <northstarcpp/render_sky_api.h>
+#include <northstarcpp/render_sky_layers_api.h>
 #include <northstarcpp/render_character_api.h>
 #include <northstarcpp/script_service_plugin.h>
 #include <northstarcpp/scripting_plugin.h>
 
 namespace northstarcpp {
+inline bool valid_api(NorthStarPhysicsRebaseApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_REBASE_ABI &&
+        api.size>=sizeof(NorthStarPhysicsRebaseApi) &&
+        api.capture && api.validate && api.apply &&
+        api.restore && api.release;
+}
+inline bool valid_api(NorthStarPhysicsSupportMotionApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_SUPPORT_MOTION_ABI &&
+        api.size>=sizeof(NorthStarPhysicsSupportMotionApi) &&
+        api.support_velocity;
+}
+inline bool valid_api(NorthStarPhysicsClockApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_CLOCK_ABI &&
+        api.size>=sizeof(NorthStarPhysicsClockApi) &&
+        api.completed_ticks && api.fixed_step_seconds;
+}
+
+inline bool valid_api(NorthStarRenderPreviewApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_PREVIEW_ABI &&
+           api.struct_size>=sizeof(NorthStarRenderPreviewApi) &&
+           api.capabilities && api.set_enabled && api.get_enabled;
+}
 inline bool valid_api(NorthStarRenderPostFxApi const& api) {
     return api.abi_version==NORTHSTARCPP_RENDER_POSTFX_ABI &&
            api.struct_size>=sizeof(NorthStarRenderPostFxApi) &&
@@ -98,6 +134,31 @@ inline bool valid_api(NorthStarPhysicsVehicleApi const& api)
         api.size>=sizeof(NorthStarPhysicsVehicleApi) &&
         api.create && api.destroy && api.controls && api.pose &&
         api.wheel && api.wheel_count;
+}
+inline bool valid_api(NorthStarPhysicsVehicleFrameApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_VEHICLE_FRAME_ABI &&
+           api.size>=sizeof(NorthStarPhysicsVehicleFrameApi) &&
+           api.interpolated_pose;
+}
+inline bool valid_api(NorthStarPhysicsRagdollMotorApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_MOTOR_ABI &&
+           api.size>=sizeof(NorthStarPhysicsRagdollMotorApi) &&
+           api.suspend &&api.restore &&api.is_suspended &&api.plan_getup &&api.set_recovery &&
+           api.submit_recovery_pose;
+}
+inline bool valid_api(NorthStarPhysicsRagdollApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_ABI &&
+        api.size>=sizeof(NorthStarPhysicsRagdollApi) &&
+        api.create && api.destroy && api.read && api.impulse;
+}
+inline bool valid_api(NorthStarPhysicsImpactsApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_IMPACTS_ABI &&
+           api.size>=sizeof(NorthStarPhysicsImpactsApi) && api.drain;
+}
+inline bool valid_api(NorthStarPhysicsVehicleOccupantsApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_VEHICLE_OCCUPANTS_ABI &&
+           api.size>=sizeof(NorthStarPhysicsVehicleOccupantsApi) &&
+           api.attach && api.exit && api.attached;
 }
 inline bool valid_api(NorthStarPhysicsTerrainApi const& api) {
     return api.abi_version==NORTHSTARCPP_PHYSICS_TERRAIN_ABI &&
@@ -168,6 +229,11 @@ inline bool valid_api(NorthStarPhysicsRuntimeApi const& api)
     return api.abi_version==NORTHSTARCPP_PHYSICS_RUNTIME_ABI &&
            api.add_body && api.remove_body;
 }
+inline bool valid_api(NorthStarPhysicsBodyOrientationApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_PHYSICS_BODY_ORIENTATION_ABI &&
+           api.rotate_dynamic!=nullptr;
+}
 
 inline bool valid_api(NorthStarPhysicsResidencyApi const& api)
 {
@@ -185,6 +251,16 @@ inline bool valid_api(NorthStarRenderSkyApi const& api) {
     return api.abi_version==NORTHSTARCPP_RENDER_SKY_ABI &&
            api.struct_size>=sizeof(NorthStarRenderSkyApi) &&
            api.set_uniforms!=nullptr;
+}
+inline bool valid_api(NorthStarRenderSkyFrameApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_SKY_FRAME_ABI &&
+           api.struct_size>=sizeof(NorthStarRenderSkyFrameApi) &&
+           api.set_frame!=nullptr;
+}
+inline bool valid_api(NorthStarRenderSkyLayersApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_SKY_LAYERS_ABI &&
+           api.struct_size>=sizeof(NorthStarRenderSkyLayersApi) &&
+           api.set_layers!=nullptr;
 }
 inline bool valid_api(NorthStarRenderCaptureApi const& api) {
     return api.abi_version==NORTHSTARCPP_RENDER_CAPTURE_ABI &&
@@ -222,6 +298,11 @@ inline bool valid_api(NorthStarRenderUiShadersApi const& api) {
            api.struct_size>=sizeof(api) && (api.set_hlsl || api.set_spirv);
 }
 
+inline bool valid_api(NorthStarRenderUiMaterialsApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_UI_MATERIALS_ABI &&
+           api.struct_size>=sizeof(NorthStarRenderUiMaterialsApi) &&
+           api.set_materials;
+}
 inline bool valid_api(NorthStarRenderUiEffectsApi const& api)
 {
     return api.abi_version==NORTHSTARCPP_RENDER_UI_EFFECTS_ABI &&
@@ -253,6 +334,16 @@ inline bool valid_api(NorthStarRenderRigidInstancesApi const& api) {
            api.struct_size>=sizeof(NorthStarRenderRigidInstancesApi) &&
            api.upload_mesh && api.clear_meshes && api.set_instances && api.read_stats;
 }
+inline bool valid_api(NorthStarRenderLayerPrewarmApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_LAYER_PREWARM_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderLayerPrewarmApi) &&
+        api.submit!=nullptr;
+}
+inline bool valid_api(NorthStarRenderRigidLayersApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_RIGID_LAYERS_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderRigidLayersApi) &&
+        api.set_instances_v2!=nullptr;
+}
 inline bool valid_api(NorthStarRenderMaterialsApiV2 const& api)
 {
     return api.abi_version==NORTHSTARCPP_RENDER_MATERIALS_V2_ABI &&
@@ -282,6 +373,12 @@ inline bool valid_api(NorthStarRenderTimingApi const& api)
 {
     return api.abi_version == NORTHSTARCPP_RENDER_TIMING_ABI && api.read;
 }
+inline bool valid_api(NorthStarRenderMaterialTimingApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_RENDER_MATERIAL_TIMING_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderMaterialTimingApi) &&
+        api.read;
+}
 
 // Optional dynamic lighting provider introduced by Render Graph integration.
 inline bool valid_api(NorthStarRenderLightsApi const& api)
@@ -300,6 +397,12 @@ inline bool valid_api(NorthStarAudioApi const& api)
     return api.create && api.destroy && api.play && api.stop;
 }
 
+inline bool valid_api(NorthStarAudioEnvironmentApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI &&
+        api.struct_size>=sizeof(NorthStarAudioEnvironmentApi) &&
+        api.set_underwater;
+}
 inline bool valid_api(NorthStarAudioVoicesApi const& api)
 {
     return api.abi_version == NORTHSTARCPP_AUDIO_VOICES_ABI &&
@@ -377,6 +480,20 @@ inline bool valid_api(NorthStarUIInputApi const& api)
 {
     return api.size >= sizeof(api) && api.flags == 0 &&
            api.keyboard && api.composition && api.wheel && api.focused;
+}
+
+// Optional Chromium HTML5/CSS3 extension follows the same root API ownership.
+inline bool valid_api(NorthStarUIHtmlApi const& api)
+{
+    return api.size >= sizeof(api) && api.flags == 0 &&
+           api.set_markup && api.set_stylesheet;
+}
+
+// Optional raster-frame serial lets GPU compositors skip identical uploads.
+inline bool valid_api(NorthStarUIFrameApi const& api)
+{
+    return api.size >= sizeof(api) && api.flags == 0 &&
+           api.get_serial;
 }
 
 inline bool valid_api(NorthStarScriptingApi const& api)

@@ -17,7 +17,10 @@
 namespace northstarcpp {
 namespace {
 
-constexpr std::size_t maximum_document_bytes=16u*1024u*1024u;
+// Legacy NSCN header stores payload size in uint32. A dynamic payload
+// replaces the former arbitrary 16 MiB scene ceiling.
+constexpr std::size_t maximum_document_bytes=
+    static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())+16u;
 constexpr std::size_t header_bytes=16;
 constexpr std::uint16_t codec_major=1;
 constexpr std::uint16_t codec_minor=0;
@@ -183,6 +186,13 @@ std::string scene_codec_detail::encode_legacy_nscn(Scene const& scene) {
     payload.f32(s.lookahead_seconds);
     payload.u32(s.max_cell_loads_per_update);
     payload.u32(s.max_cell_unloads_per_update);
+    // This legacy wire format uses 32-bit section counters. Detect
+    // representational overflow instead of truncating an authored scene.
+    auto const wire_max=std::numeric_limits<std::uint32_t>::max();
+    if(scene.objects.size()>wire_max || scene.layers.size()>wire_max ||
+       scene.cells.size()>wire_max || scene.volumes.size()>wire_max ||
+       scene.portals.size()>wire_max)
+        throw std::length_error("NSCN wire format cannot encode section count");
     payload.u32(static_cast<std::uint32_t>(scene.objects.size()));
     payload.u32(static_cast<std::uint32_t>(scene.layers.size()));
     payload.u32(static_cast<std::uint32_t>(scene.cells.size()));
@@ -210,7 +220,7 @@ std::string scene_codec_detail::encode_legacy_nscn(Scene const& scene) {
         payload.boolean(portal.open);
     }
     if(payload.bytes.size()>maximum_document_bytes-header_bytes)
-        throw std::length_error("NSCN scene exceeds 16 MiB");
+        throw std::length_error("NSCN scene payload exceeds 32-bit format length");
     Writer file;
     file.bytes="NSCN";
     file.u16(codec_major);
@@ -246,11 +256,22 @@ Scene scene_codec_detail::decode_legacy_nscn(std::string const& bytes) {
     s.lookahead_seconds=r.f32();
     s.max_cell_loads_per_update=r.u32();
     s.max_cell_unloads_per_update=r.u32();
-    auto const objects=r.count(static_cast<std::uint32_t>(max_scene_objects));
-    auto const layers=r.count(256);
-    auto const cells=r.count(8192);
-    auto const volumes=r.count(8192);
-    auto const portals=r.count(8192);
+    auto const objects=r.count(std::numeric_limits<std::uint32_t>::max());
+    auto const layers=r.count(std::numeric_limits<std::uint32_t>::max());
+    auto const cells=r.count(std::numeric_limits<std::uint32_t>::max());
+    auto const volumes=r.count(std::numeric_limits<std::uint32_t>::max());
+    auto const portals=r.count(std::numeric_limits<std::uint32_t>::max());
+    // All counts come from an untrusted file. Reject impossible declared
+    // cardinalities BEFORE allocating memory; this is an encoded-byte lower
+    // bound, not an arbitrary scene-object quota.
+    auto const minimum_encoded_bytes=
+        std::uint64_t(objects)*24u +
+        std::uint64_t(layers)*3u +
+        std::uint64_t(cells)*27u +
+        std::uint64_t(volumes)*34u +
+        std::uint64_t(portals)*31u;
+    if(minimum_encoded_bytes > bytes.size()-r.offset)
+        throw std::runtime_error("NSCN section counts exceed encoded payload");
     scene.objects.reserve(objects);
     scene.layers.reserve(layers);
     scene.cells.reserve(cells);
@@ -374,8 +395,6 @@ Scene decode_records(std::vector<Record> const& records) {
             s.max_cell_loads_per_update=r.u32();
             s.max_cell_unloads_per_update=r.u32();
         } else if(record.kind==RecordKind::entity && (record.version==1 || record.version==2)) {
-            if(scene.objects.size()>=max_scene_objects)
-                throw std::runtime_error("Scene ListFile entity count exceeds limit");
             std::uint32_t was_owned=0;
             auto entity=read_entity(r,record.version==1,&was_owned);
             if(was_owned)old_owned_ids.push_back(entity.node.id);
@@ -383,19 +402,19 @@ Scene decode_records(std::vector<Record> const& records) {
                 throw std::runtime_error("Scene ListFile entity ID does not match record");
             scene.objects.push_back(std::move(entity));
         } else if(record.kind==RecordKind::layer && record.version==1) {
-            if(record.id || scene.layers.size()>=256)
+            if(record.id)
                 throw std::runtime_error("Invalid ListFile layer entry");
             SceneLayer layer{r.text(96),r.boolean()};
             scene.layers.push_back(std::move(layer));
         } else if(record.kind==RecordKind::cell && record.version==1) {
-            if(record.id || scene.cells.size()>=8192)
+            if(record.id)
                 throw std::runtime_error("Invalid ListFile cell entry");
             SceneCell cell;
             cell.name=r.text(96);cell.minimum=r.vector();cell.maximum=r.vector();
             cell.always_loaded=r.boolean();
             scene.cells.push_back(std::move(cell));
         } else if(record.kind==RecordKind::volume && record.version==1) {
-            if(record.id || scene.volumes.size()>=8192)
+            if(record.id)
                 throw std::runtime_error("Invalid ListFile volume entry");
             SceneVolume v;
             v.name=r.text(96);
@@ -406,7 +425,7 @@ Scene decode_records(std::vector<Record> const& records) {
             v.tag=r.text(96);v.enabled=r.boolean();
             scene.volumes.push_back(std::move(v));
         } else if(record.kind==RecordKind::portal && record.version==1) {
-            if(record.id || scene.portals.size()>=8192)
+            if(record.id)
                 throw std::runtime_error("Invalid ListFile portal entry");
             ScenePortal p;
             p.name=r.text(96);p.room_a=r.text(96);p.room_b=r.text(96);

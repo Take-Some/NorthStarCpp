@@ -21,8 +21,8 @@ ORIGINAL_SHA256="334b740916ab50e99410116f9eb3dc8ca0343f2605bca88edab65c1379078a8
 
 def verify() -> None:
     source=ROOT/"sharedAssets/textures/world_surfaces.ytd"
-    project_original=ROOT/"Projects/NorthStar_FPS_Test/assets/textures/world_surfaces.ytd"
-    project_runtime=ROOT/"Projects/NorthStar_FPS_Test/assets/textures/world_surfaces_runtime.ytd"
+    project_original=ROOT.parent/"Projects/NorthStar_FPS_Test/assets/textures/world_surfaces.ytd"
+    project_runtime=ROOT.parent/"Projects/NorthStar_FPS_Test/assets/textures/world_surfaces_runtime.ytd"
     assert sha256(source.read_bytes()).hexdigest()==ORIGINAL_SHA256
     assert sha256(project_original.read_bytes()).hexdigest()==ORIGINAL_SHA256
     _,body=load_input(source)

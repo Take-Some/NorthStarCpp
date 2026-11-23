@@ -13,6 +13,7 @@ Does not commit or distribute game assets.
 from __future__ import annotations
 import argparse, collections, hashlib, json, math, struct, sys, zlib
 from pathlib import Path
+from shared_asset_locations import ISAAC_SOURCE
 from blake3 import blake3
 import native_ymat as source_mat
 import native_ytd as source_tex
@@ -96,7 +97,7 @@ def extract_rigs(root,paks,force,report):
     return values
 
 def collect_vram(root,paks,force,report):
-    src=root/"source/native_vram"
+    src=ISAAC_SOURCE/"native_vram"
     sources=[]
     for name in PART_NAMES:
         pak=paks[name];records=pak.typed("VRAM_DESC")
@@ -304,7 +305,7 @@ def run():
             ytd_info=source_tex.validate_ytd(ytd,len(tex))
             if ytd_info["mip_levels"]<=sum(len(t["mips"]) for t in tex):
                 raise ValueError("Preserved Isaac YTD does not include streaming mips")
-            fullres_report=a.output/"source/fullres-texture-report.json"
+            fullres_report=ISAAC_SOURCE/"fullres-texture-report.json"
             manifest=json.loads(fullres_report.read_text("utf8"))
             if manifest.get("native",{}).get("sha256")!=hashlib.sha256(ytd).hexdigest():
                 raise ValueError("Isaac full-resolution YTD checksum not documented")
@@ -362,7 +363,7 @@ def run():
             "Source physical-character.fx shaders approximated by PBR adapter; viewport QA pending",
             "Imported game assets must NOT be pushed to public repository or distributed"
         ]
-        atomic(a.output/"source/native-isaac-report.json",
+        atomic(ISAAC_SOURCE/"native-isaac-report.json",
                serialized_json(report),a.force)
         print(json.dumps({
             "model":str(a.output/"models/isaac.ydd"),

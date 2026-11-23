@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='utf8'?>
+<AnimationLibrary version="1" character="isaac">
+  <Include src="animations/common/animations.xml" />
+  <Animation name="idle" source="idle.ycd" clip="idle" />
+  <Animation name="walk" source="walk.ycd" clip="walk" />
+  <Animation name="run" source="run.ycd" clip="run" />
+  <Animation name="sprint" source="sprint.ycd" clip="sprint" />
+  <Animation name="walk_backward" source="walk_backward.ycd" clip="walk_backward" />
+  <Animation name="run_backward" source="run_backward.ycd" clip="run_backward" />
+  <Animation name="walk_strafe_left" source="walk_strafe_left.ycd" clip="walk_strafe_left" />
+  <Animation name="walk_strafe_right" source="walk_strafe_right.ycd" clip="walk_strafe_right" />
+  <Animation name="run_strafe_left" source="run_strafe_left.ycd" clip="run_strafe_left" />
+  <Animation name="run_strafe_right" source="run_strafe_right.ycd" clip="run_strafe_right" />
+  <Animation name="jump" source="jump.ycd" clip="jump" />
+  <Animation name="fall" source="fall.ycd" clip="fall" />
+  <Animation name="land_soft" source="land_soft.ycd" clip="land_soft" />
+  <Animation name="land_medium" source="land_medium.ycd" clip="land_medium" />
+  <Animation name="land_hard" source="land_hard.ycd" clip="land_hard" />
+  <Animation name="crouch_idle" source="crouch_idle.ycd" clip="crouch_idle" />
+  <Animation name="obstacle_brace" source="obstacle_brace.ycd" clip="obstacle_brace"/>
+</AnimationLibrary>

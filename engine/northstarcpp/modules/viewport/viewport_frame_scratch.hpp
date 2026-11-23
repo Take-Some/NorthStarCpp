@@ -2,6 +2,7 @@
 // NorthStar per-Viewport CPU frame submission scratch. No provider ABI changes.
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_pick_api.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -26,18 +27,22 @@ struct ViewportFrameScratch {
     std::vector<NorthStarMaterialBatchV2> gpu_materials_v2;
     // Three reusable, provider-neutral sprite batches for transient VFX.
     // GPU providers retain neither the pointer nor the sprites after submit.
-    std::array<std::vector<NorthStarMaterialVertex>,3> weapon_fx_vertices;
+    std::array<std::vector<NorthStarMaterialVertex>,14> weapon_fx_vertices;
+    // Transient triangles projected onto existing world material geometry.
+    std::vector<NorthStarMaterialVertex> projected_decal_vertices;
+    std::vector<std::array<float,3>> projected_decal_origins;
     // These pointers refer to stable material_draws names until submit finishes.
     std::vector<const char*> material_keys;
 
     void begin_frame() {
         pick_triangles.clear();
         pick_cube_entities.clear();
-        for(auto& entry:material_draws)
-            entry.second.clear();
-        // Bound long-running, dynamically authored material-name caches without
-        // limiting rendered material count or geometry detail.
-        if(++frame_epoch==0 || material_indices.size()>8192u) {
+        for (std::size_t i = 0; i < active_material_draws; ++i)
+            material_draws[i].second.clear();
+        // Retain steady-state lookups even in scenes with many materials.
+        // Trim history when cached names grow far beyond the last frame's workload.
+        auto const lookup_budget = std::max<std::size_t>(8192, 2 * active_material_draws);
+        if (++frame_epoch == 0 || material_indices.size() > lookup_budget) {
             material_indices.clear();
             frame_epoch=1;
         }
@@ -45,6 +50,8 @@ struct ViewportFrameScratch {
         gpu_materials.clear();
         gpu_materials_v2.clear();
         for(auto& vertices:weapon_fx_vertices)vertices.clear();
+        projected_decal_vertices.clear();
+        projected_decal_origins.clear();
         material_keys.clear();
     }
 
@@ -65,7 +72,6 @@ struct ViewportFrameScratch {
         std::size_t const index=active_material_draws;
         if(index<material_draws.size()) {
             material_draws[index].first=reference;
-            material_draws[index].second.clear();
         } else {
             material_draws.emplace_back(reference,std::vector<NorthStarMaterialVertex>{});
         }

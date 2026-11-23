@@ -1,7 +1,7 @@
 const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const assert=require("node:assert/strict");
 const ROOT=path.resolve(__dirname,"..");
-const source=fs.readFileSync(path.join(ROOT,"Projects/MovingCitiesPrototype/assets/scripts/main.js"),"utf8");
+const source=fs.readFileSync(path.join(ROOT,"..","Projects/MovingCitiesPrototype/assets/scripts/main.js"),"utf8");
 const Keys={E:69,T:84,I:73,K:75};
 const down=new Set(),events={},moves=new Map(),colors=new Map(),objects=[];
 function add(name,position){const o={name,position:{...position},index:objects.length};objects.push(o);return o;}

@@ -1,4 +1,5 @@
 #include <northstarcpp/animation_graph.hpp>
+#include <northstarcpp/animation_blendspace_2d.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -90,10 +91,51 @@ float AnimationGraphInstance::parameter(std::string const& name) const {
 std::string const& AnimationGraphInstance::state() const noexcept {
     return graph_.states[active_].name;
 }
+std::array<float,3> AnimationGraphInstance::stride_warp() const {
+    auto const& state=graph_.states[active_];
+    if(state.points2d.empty())return {0.f,0.f,1.f};
+    float const vx=get(state.parameter),vz=get(state.parameter_y);
+    auto const speed=std::hypot(vx,vz);
+    if(speed<.05f)return {0.f,0.f,1.f};
+    auto const weights=animation::blend_weights_2d(state.points2d,vx,vz);
+    float blended=0.f;
+    for(auto const& point:weights) {
+        auto const& sample=state.points2d[point.index];
+        blended+=point.weight*std::hypot(sample.x,sample.y);
+    }
+    if(blended<.05f)return {vx/speed,vz/speed,1.f};
+    return {vx/speed,vz/speed,std::clamp(speed/blended,.75f,1.25f)};
+}
 float AnimationGraphInstance::duration(std::string const& ref) const {
     auto it=clips_.find(ref);
     if(it==clips_.end())return 1.f;
     return clip_length(*it->second);
+}
+float AnimationGraphInstance::synchronized_period(std::size_t index) const {
+    auto const& state=graph_.states[index];
+    if(state.sync_group.empty())return 0.f;
+    if(!state.points2d.empty()) {
+        const auto weights=animation::blend_weights_2d(
+            state.points2d,get(state.parameter),get(state.parameter_y));
+        float period=0.f;
+        for(auto const& item:weights)
+            period+=item.weight*duration(state.points2d[item.index].clip);
+        return std::max(.001f,period);
+    }
+    if(state.points.empty())return std::max(.001f,duration(state.clip));
+    auto const& pts=state.points;
+    const auto speed=get(state.parameter);
+    auto upper=std::upper_bound(pts.begin(),pts.end(),speed,
+        [](float value,AnimationBlendPoint const& p){return value<p.at;});
+    const auto right=upper==pts.begin()?std::size_t(0):
+        upper==pts.end()?pts.size()-1:
+            static_cast<std::size_t>(upper-pts.begin());
+    const auto left=right==0?0:right-1;
+    const float w=left==right?0.f:std::clamp(
+        (speed-pts[left].at)/(pts[right].at-pts[left].at),0.f,1.f);
+    // The gait period varies CONTINUOUSLY as the character accelerates.
+    return std::max(.001f,duration(pts[left].clip)*(1.f-w)+
+                         duration(pts[right].clip)*w);
 }
 void AnimationGraphInstance::evaluate_clip(std::string const& ref,float seconds,
     std::vector<JointTransform>& out,std::vector<std::uint8_t>& keyed) {
@@ -122,6 +164,37 @@ void AnimationGraphInstance::evaluate_state(std::size_t index,float time,
     std::vector<JointTransform>& out,std::vector<std::uint8_t>& keyed) {
     auto const& state=graph_.states[index];
     if(state.points.empty()) {
+        if(!state.points2d.empty()) {
+            const auto weights=animation::blend_weights_2d(
+                state.points2d,get(state.parameter),get(state.parameter_y));
+            for(std::size_t i=0;i<out.size();++i)out[i]=rig_->joints[i].bind;
+            std::fill(keyed.begin(),keyed.end(),std::uint8_t{0});
+            std::vector<float> sum(out.size(),0.f);
+            float phase=0.f;
+            if(!state.sync_group.empty()) {
+                const double cycles=index==active_?sync_cycles_:
+                    (transitioning_&&index==old_?old_sync_cycles_:
+                     double(time)/std::max(.001f,synchronized_period(index)));
+                phase=static_cast<float>(cycles-std::floor(cycles));
+            }
+            for(auto const& item:weights) {
+                if(item.weight<=0.f)continue;
+                const auto& ref=state.points2d[item.index].clip;
+                const float seconds=state.sync_group.empty()?
+                    time:phase*duration(ref);
+                evaluate_clip(ref,seconds,scratch_,keyed_a_);
+                for(std::size_t j=0;j<out.size();++j) {
+                    if(!keyed_a_[j])continue;
+                    const float total=sum[j]+item.weight;
+                    if(sum[j]>0.f)
+                        out[j]=blend(out[j],scratch_[j],item.weight/total);
+                    else out[j]=scratch_[j];
+                    sum[j]=total;
+                    keyed[j]=1;
+                }
+            }
+            return;
+        }
         evaluate_clip(state.clip,time,out,keyed);
         return;
     }
@@ -142,7 +215,13 @@ void AnimationGraphInstance::evaluate_state(std::size_t index,float time,
     if(!state.sync_group.empty()) {
         auto const& master=pts[weight<.5f?left:right].clip;
         auto const period=duration(master);
-        auto const phase=std::fmod(time,period)/period;
+        // Integrate normalized gait cycles instead of computing time
+        // modulo a dominant clip that flips at Blend1D midpoint.
+        const double unwrapped=index==active_ ?sync_cycles_:
+            (transitioning_ &&index==old_?old_sync_cycles_:
+             double(time)/std::max(.001f,period));
+        const float phase=static_cast<float>(
+            unwrapped-std::floor(unwrapped));
         a_seconds=phase*duration(pts[left].clip);
         b_seconds=phase*duration(pts[right].clip);
     }
@@ -154,12 +233,27 @@ void AnimationGraphInstance::evaluate_state(std::size_t index,float time,
     if(left!=right && weight>0.f) {
         evaluate_clip(pts[right].clip,b_seconds,scratch_,keyed_a_);
         for(std::size_t i=0;i<out.size();++i) {
-            out[i]=blend(out[i],scratch_[i],weight);
-            keyed[i]=keyed[i]||keyed_a_[i];
+            const bool from=keyed[i]!=0,to=keyed_a_[i]!=0;
+            if(from &&to) {
+                out[i]=blend(out[i],scratch_[i],weight);
+            } else if(!from &&to) {
+                // The missing left-hand channel cannot contribute its
+                // YMT bind pose. Preserve the last animated pose while
+                // the right-hand channel smoothly gains influence.
+                auto const& start=has_last_evaluated_pose_?
+                    last_evaluated_pose_[i]:rig_->joints[i].bind;
+                out[i]=blend(start,scratch_[i],weight);
+            }
+            // Left-only keyed channel remains authored instead of being
+            // blended halfway to a bind/A-pose through a missing right
+            // channel. Both unkeyed channels are restored later.
+            keyed[i]=from||to;
         }
     }
 }
-void AnimationGraphInstance::emit_notifies(std::size_t index,float from,float to) {
+void AnimationGraphInstance::emit_notifies(
+    std::size_t index,float from,float to,
+    double sync_from,double sync_to) {
     if(to<=from)return;
     auto const& state=graph_.states[index];
     std::array<std::string_view,48> emitted{};
@@ -176,7 +270,19 @@ void AnimationGraphInstance::emit_notifies(std::size_t index,float from,float to
             if(marker.clip!=ref)continue;
             auto const point=marker.normalized_time*period;
             auto count=std::uint64_t{0};
-            if(!it->second->loop) {
+            if(sync_period>0.f) {
+                const auto begin=std::floor(
+                    sync_from-double(marker.normalized_time));
+                const auto end=std::floor(
+                    sync_to-double(marker.normalized_time));
+                if(it->second->loop &&end>begin)
+                    count=static_cast<std::uint64_t>(
+                        std::min(1024.,end-begin));
+                else if(!it->second->loop &&
+                        sync_from<marker.normalized_time &&
+                        sync_to>=marker.normalized_time)
+                    count=1u;
+            } else if(!it->second->loop) {
                 count=from<point && to>=point?1u:0u;
             } else {
                 auto const first=std::floor(
@@ -194,7 +300,19 @@ void AnimationGraphInstance::emit_notifies(std::size_t index,float from,float to
         }
     };
     if(state.points.empty()) {
-        emit(state.clip,0.f);
+        if(!state.points2d.empty()) {
+            const auto weights=animation::blend_weights_2d(
+                state.points2d,get(state.parameter),get(state.parameter_y));
+            // Use one foot-contact timeline even though the skeleton
+            // blends several sources. Contradictory plant/lift events from
+            // multiple clips in the same tick would destabilize Foot IK.
+            if(!weights.empty()) {
+                const auto dominant=std::max_element(weights.begin(),weights.end(),
+                    [](auto const& a,auto const& b){return a.weight<b.weight;});
+                const auto& ref=state.points2d[dominant->index].clip;
+                emit(ref,state.sync_group.empty()?0.f:duration(ref));
+            }
+        } else emit(state.clip,state.sync_group.empty()?0.f:duration(state.clip));
     } else {
         auto const& pts=state.points;
         auto const speed=get(state.parameter);
@@ -230,8 +348,15 @@ void AnimationGraphInstance::advance(float dt) {
             if(t.operation==AnimationTransitionOp::greater_equal?
                 value<t.threshold:value>t.threshold)continue;
             old_=active_;old_clock_=clock_;
+            old_sync_cycles_=sync_cycles_;
             for(std::size_t i=0;i<graph_.states.size();++i)
                 if(graph_.states[i].name==t.to) {active_=i;break;}
+            // Synchronized state-to-state transitions retain foot phase;
+            // unrelated action states begin on their authored first frame.
+            if(graph_.states[active_].sync_group.empty() ||
+               graph_.states[active_].sync_group!=
+                   graph_.states[old_].sync_group)
+                sync_cycles_=0.;
             clock_=0.f;
             fade_duration_=t.fade_seconds;fade_elapsed_=0.f;
             transitioning_=fade_duration_>0.f;
@@ -239,9 +364,14 @@ void AnimationGraphInstance::advance(float dt) {
         }
     }
     auto const old_time=clock_;
+    auto const previous_cycles=sync_cycles_;
+    if(auto const period=synchronized_period(active_);period>0.f)
+        sync_cycles_+=double(dt)/period;
     clock_+=dt;
-    emit_notifies(active_,old_time,clock_);
+    emit_notifies(active_,old_time,clock_,previous_cycles,sync_cycles_);
     if(transitioning_) {
+        if(auto const old_period=synchronized_period(old_);old_period>0.f)
+            old_sync_cycles_+=double(dt)/old_period;
         old_clock_+=dt;
         fade_elapsed_+=dt;
         if(fade_elapsed_>=fade_duration_)transitioning_=false;
@@ -251,7 +381,8 @@ void AnimationGraphInstance::evaluate(SkeletonPose& output) {
     evaluate_state(active_,clock_,pose_,keyed_);
     if(transitioning_) {
         evaluate_state(old_,old_clock_,previous_,keyed_old_);
-        auto const t=std::clamp(fade_elapsed_/fade_duration_,0.f,1.f);
+        float t=std::clamp(fade_elapsed_/fade_duration_,0.f,1.f);
+        t=t*t*(3.f-2.f*t); // C1 pose transition velocity endpoints
         for(std::size_t i=0;i<pose_.size();++i) {
             bool const from=keyed_old_[i]!=0,to=keyed_[i]!=0;
             // A missing track is NOT a request to return that joint to

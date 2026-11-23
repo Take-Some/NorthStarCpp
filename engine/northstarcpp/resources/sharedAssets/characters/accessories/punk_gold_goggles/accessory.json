@@ -1,0 +1,42 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "punk_gold_goggles",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.ydd",
+  "sourceMeshes": [
+    "i1_090_wa_full__jewlery_necklace_02",
+    "i1_020_pwa_neck__goggles"
+  ],
+  "materialLibrary": "characters/accessories/punk_gold_goggles/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/punk_gold_goggles/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "necklace_valentino",
+    "goggles_nomad"
+  ],
+  "vertices": 1789,
+  "triangles": 2270,
+  "sections": 2,
+  "source_materials": {
+    "necklace_valentino": {
+      "setup": "ml_i1_090_wa_full__jewlery",
+      "original_template": "base\\surfaces\\materials\\metal\\gold\\gold_bare_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_valentino\\item\\i1_090_full__jewlery\\textures\\i1_090_wa_full__jewlery_n01.xbm"
+    },
+    "goggles_nomad": {
+      "setup": "ml_i1_020_wa_neck__goggles",
+      "original_template": "base\\surfaces\\materials\\plastic\\rubber_bumper\\rubber_bumper_damaged_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_nomad\\item\\i1_020_neck__goggles\\textures\\i1_020_wa_neck__goggles_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.ydd": "e80242cefabe81df06f3d8948b57d7eb9971ba62e64057b2122f68f4ae56a0c2",
+    "characters/accessories/punk_gold_goggles/materials/appearance.ymat.xml": "60feb9b645ed039509fa03376055a108aaf2a247fd4fcf1798e9f9f999868eaf",
+    "characters/accessories/punk_gold_goggles/materials/appearance.ymat": "72c6f9a80d6d60cac688360fd7277123a100ef6f2bfe4f00fd90c3a5a13430e7",
+    "characters/accessories/punk_gold_goggles/textures/appearance.ytd": "2a2336c0fbbed3b1da93f736719654a373df2b1a5d681a2e8de6aa6382ccce2f",
+    "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

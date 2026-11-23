@@ -1,0 +1,23 @@
+{
+  "width": 496,
+  "height": 345,
+  "pixel_rgb_channels": 513360,
+  "mae_rgb_8bit": 17.0818,
+  "rmse_rgb_8bit": 25.1994,
+  "psnr_db": 20.103,
+  "absolute_error_p95": 75,
+  "absolute_error_p99": 104,
+  "exact_channel_fraction": 7.8e-06,
+  "d3d12_mean_rgb": [
+    121.753,
+    143.082,
+    164.107
+  ],
+  "vulkan_mean_rgb": [
+    115.888,
+    136.406,
+    158.625
+  ],
+  "status": "measured; parity not asserted",
+  "note": "First verify-mode-1 GPU probe frame. Same scene input, different provider render paths and HDR configurations."
+}

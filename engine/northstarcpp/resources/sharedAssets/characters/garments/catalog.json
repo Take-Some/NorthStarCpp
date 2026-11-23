@@ -1,0 +1,29 @@
+{
+  "schema": "northstar.character.garment.catalog.v1",
+  "slot": "UpperBody",
+  "garments": {
+    "formal_vest": {
+      "model": "characters/garments/formal_vest/models/formal_vest.ydd",
+      "source_original_mesh": "t1_102_wa_shirt__vest"
+    },
+    "lab_shirt": {
+      "model": "characters/garments/lab_shirt/models/lab_shirt.ydd",
+      "source_original_mesh": "t1_094_wa_shirt__scientist"
+    },
+    "misty_blouse": {
+      "model": "characters/garments/misty_blouse/models/misty_blouse.ydd",
+      "source_original_mesh": "t1_084_wa_shirt__misty"
+    },
+    "casual_tank": {
+      "model": "characters/garments/casual_tank/models/casual_tank.ydd",
+      "source_original_mesh": "t1_082_wa_tank__casual"
+    }
+  },
+  "source_game_install_untouched": true,
+  "visualApproval": {
+    "formal_vest": "experimental-incomplete",
+    "lab_shirt": "experimental-incomplete",
+    "misty_blouse": "candidate",
+    "casual_tank": "candidate"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "schema": "northstar.character.v1",
+  "id": "characters/isaac",
+  "display_name": "Isaac",
+  "model": "characters/isaac/models/isaac.ydd",
+  "skeleton": "characters/isaac/models/isaac.ymt",
+  "appearance": {
+    "material": "characters/isaac/materials/isaac.ymat",
+    "textures": "characters/isaac/textures/isaac.ytd"
+  },
+  "animations": [
+    {
+      "state": "idle",
+      "source": "characters/isaac/animations/idle.ycd",
+      "clip": "idle"
+    },
+    {
+      "state": "walk",
+      "source": "characters/isaac/animations/walk.ycd",
+      "clip": "walk"
+    },
+    {
+      "state": "run",
+      "source": "characters/isaac/animations/run.ycd",
+      "clip": "run"
+    },
+    {
+      "state": "sprint",
+      "source": "characters/isaac/animations/sprint.ycd",
+      "clip": "sprint"
+    },
+    {
+      "state": "walk_backward",
+      "source": "characters/isaac/animations/walk_backward.ycd",
+      "clip": "walk_backward"
+    },
+    {
+      "state": "run_backward",
+      "source": "characters/isaac/animations/run_backward.ycd",
+      "clip": "run_backward"
+    },
+    {
+      "state": "walk_strafe_left",
+      "source": "characters/isaac/animations/walk_strafe_left.ycd",
+      "clip": "walk_strafe_left"
+    },
+    {
+      "state": "walk_strafe_right",
+      "source": "characters/isaac/animations/walk_strafe_right.ycd",
+      "clip": "walk_strafe_right"
+    },
+    {
+      "state": "run_strafe_left",
+      "source": "characters/isaac/animations/run_strafe_left.ycd",
+      "clip": "run_strafe_left"
+    },
+    {
+      "state": "run_strafe_right",
+      "source": "characters/isaac/animations/run_strafe_right.ycd",
+      "clip": "run_strafe_right"
+    },
+    {
+      "state": "jump",
+      "source": "characters/isaac/animations/jump.ycd",
+      "clip": "jump"
+    },
+    {
+      "state": "fall",
+      "source": "characters/isaac/animations/fall.ycd",
+      "clip": "fall"
+    },
+    {
+      "state": "land_soft",
+      "source": "characters/isaac/animations/land_soft.ycd",
+      "clip": "land_soft"
+    },
+    {
+      "state": "land_medium",
+      "source": "characters/isaac/animations/land_medium.ycd",
+      "clip": "land_medium"
+    },
+    {
+      "state": "land_hard",
+      "source": "characters/isaac/animations/land_hard.ycd",
+      "clip": "land_hard"
+    },
+    {
+      "state": "crouch_idle",
+      "source": "characters/isaac/animations/crouch_idle.ycd",
+      "clip": "crouch_idle"
+    }
+  ],
+  "animation_library": "characters/isaac/animations/animations.xml",
+  "generated_from": "characters/isaac/character.xml"
+}

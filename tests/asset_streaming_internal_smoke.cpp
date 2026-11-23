@@ -183,6 +183,134 @@ void test_shutdown_cancels_pending()
     wait(running);
 }
 
+void test_pressure_and_aging()
+{
+    AssetStreaming streaming;
+    std::promise<void> entered, resume;
+    auto gate = resume.get_future().share();
+    auto running = streaming.request(4, "running", AssetPriority::normal, [&] {
+        entered.set_value();
+        if (gate.wait_for(5s) != std::future_status::ready)
+            throw std::runtime_error("Worker gate timed out");
+        return StreamValue{std::make_shared<int const>(1), sizeof(int)};
+    });
+    require(entered.get_future().wait_for(5s) == std::future_status::ready,
+        "Pressure fixture did not enter worker");
+
+    std::vector<int> order;
+    auto queue = [&](int id, AssetPriority priority) {
+        return streaming.request(4, std::to_string(id), priority, [&, id] {
+            order.push_back(id);
+            return StreamValue{std::make_shared<int const>(id), sizeof(int)};
+        });
+    };
+    std::vector<std::shared_ptr<AssetStreaming::Record>> background;
+    for (int i=0; i<1024; ++i)
+        background.push_back(queue(i, AssetPriority::background));
+    require(background.back() && !queue(2048, AssetPriority::normal),
+        "Queue exceeded its normal admission limit");
+    background.back().reset();
+    auto replacement = queue(2048, AssetPriority::normal);
+    require(bool(replacement), "Queue did not reclaim an abandoned pending request");
+
+    std::vector<std::shared_ptr<AssetStreaming::Record>> critical;
+    for (int i=0; i<32; ++i)
+        critical.push_back(queue(4096+i, AssetPriority::critical));
+    require(critical.back() && !queue(8192, AssetPriority::critical),
+        "Critical reserve did not provide bounded admission");
+    resume.set_value();
+    wait(running);
+    for (auto const& item : background)
+        if (item) wait(item);
+    for (auto const& item : critical)
+        wait(item);
+    wait(replacement);
+    require(order.front()==4096 && order.at(16)==0 && order.at(17)==4112 &&
+            order.size()==1056,
+        "Dispatch fairness or FIFO order under sustained demand failed");
+}
+
+void test_inflight_invalidation()
+{
+    AssetStreaming streaming;
+    std::promise<void> entered, resume;
+    auto gate = resume.get_future().share();
+    auto old = streaming.request(4, "asset", AssetPriority::normal, [&] {
+        entered.set_value();
+        if (gate.wait_for(5s) != std::future_status::ready)
+            throw std::runtime_error("Worker gate timed out");
+        return StreamValue{std::make_shared<int const>(1), sizeof(int)};
+    });
+    require(entered.get_future().wait_for(5s) == std::future_status::ready,
+        "Invalidation fixture did not enter worker");
+    streaming.invalidate();
+    auto refreshed = streaming.request(4, "asset", AssetPriority::critical, [] {
+        return StreamValue{std::make_shared<int const>(2), sizeof(int)};
+    });
+    resume.set_value();
+    wait(refreshed);
+    require(old != refreshed && !old->generation->load() &&
+        *static_cast<int const*>(refreshed->result.get().get()) == 2 &&
+        streaming.stats().resident == 1,
+        "Stale completion overwrote a new-generation cache record");
+    try {
+        (void)old->result.get();
+    } catch (std::runtime_error const& error) {
+        require(std::string(error.what()) == "Asset mounts changed while loading",
+            "Stale in-flight request reported the wrong failure");
+        return;
+    }
+    throw std::runtime_error("Stale in-flight request published its result");
+}
+
+void test_parallel_decode_and_telemetry()
+{
+    AssetStreaming streaming(3);
+    std::atomic<int> active{0}, started{0}, peak{0};
+    std::promise<void> release;
+    auto const gate=release.get_future().share();
+    std::vector<std::shared_ptr<AssetStreaming::Record>> jobs;
+    for(int i=0;i<3;++i) {
+        auto record=streaming.request(6,std::to_string(i),
+            AssetPriority::normal,[&,i] {
+                auto const count=++active;
+                ++started;
+                int current=peak.load();
+                while(current<count && !peak.compare_exchange_weak(current,count)) {}
+                if(gate.wait_for(3s)!=std::future_status::ready)
+                    throw std::runtime_error("Parallel decode gate timed out");
+                --active;
+                return StreamValue{std::make_shared<int const>(i),sizeof(int)};
+            });
+        require(bool(record),"Multilane scheduler refused a valid request");
+        jobs.push_back(std::move(record));
+    }
+    // This fixture cannot progress on a single worker; prove real concurrent
+    // dispatch and never call result.get() while jobs are pending.
+    auto const deadline=std::chrono::steady_clock::now()+2s;
+    while(started<3 && std::chrono::steady_clock::now()<deadline)
+        std::this_thread::sleep_for(1ms);
+    auto const ran_concurrently=started.load()==3 && peak.load()==3;
+    release.set_value();
+    for(auto const& job:jobs)wait(job);
+    require(ran_concurrently,"Async decode workers executed serially");
+    const auto before=streaming.stats();
+    require(before.submitted==3 && before.completed==3 &&
+            before.peak_loading==3 && before.queued==0 &&
+            before.loading==0,"Missing streaming profiler counters");
+    auto same=streaming.request(6,"0",AssetPriority::critical,[]()->StreamValue {
+        throw std::runtime_error("Repeated streaming load should be cached");
+    });
+    wait(same);
+    const auto after=streaming.stats();
+    require(after.cache_hits==1 && after.deduplicated==1,
+            "Cache hit and request deduplication counters incorrect");
+    bool rejected=false;
+    try {AssetStreaming invalid(0);}
+    catch(std::invalid_argument const&) {rejected=true;}
+    require(rejected,"Zero worker budget should be rejected");
+}
+
 void test_bulk_eviction()
 {
     AssetStreaming streaming;
@@ -214,7 +342,10 @@ int main()
         test_priority_and_dedup();
         test_pinning_and_failed_retry();
         test_shutdown_cancels_pending();
+        test_pressure_and_aging();
+        test_inflight_invalidation();
         test_bulk_eviction();
+        test_parallel_decode_and_telemetry();
         std::cout << "asset streaming regressions: PASS\n";
         return 0;
     } catch (std::exception const& error) {

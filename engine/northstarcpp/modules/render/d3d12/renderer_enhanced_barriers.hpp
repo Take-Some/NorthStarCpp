@@ -2,7 +2,7 @@
 // D3D12 Enhanced Barrier lowering from backend-neutral RenderGraph usages.
 // Capability-checked optional path. Existing production frame recorder still
 // uses legacy barriers until state interop/device-loss QA is completed.
-#include "../shared/render_graph.hpp"
+#include "../shared/graph/render_graph.hpp"
 #include <d3d12.h>
 #include <stdexcept>
 
@@ -21,6 +21,14 @@ inline EnhancedUsage enhanced_usage(northstarcpp::render::ResourceAccess type) {
     case ResourceAccess::ShaderRead:
         return {D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                 D3D12_BARRIER_LAYOUT_SHADER_RESOURCE};
+    case ResourceAccess::StorageRead:
+        return {D3D12_BARRIER_SYNC_ALL_SHADING,
+                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS};
+    case ResourceAccess::StorageWrite:
+        return {D3D12_BARRIER_SYNC_ALL_SHADING,
+                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS};
     case ResourceAccess::ColorAttachment:
         return {D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET,
                 D3D12_BARRIER_LAYOUT_RENDER_TARGET};
@@ -49,6 +57,23 @@ inline bool enhanced_barriers_supported(ID3D12Device* device) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS12 options{};
     return SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,
         &options,sizeof(options))) && options.EnhancedBarriersSupported;
+}
+inline D3D12_BUFFER_BARRIER enhanced_buffer_barrier(
+    ID3D12Resource* buffer,
+    northstarcpp::render::AccessTransition const& transition,
+    std::uint64_t offset=0,std::uint64_t size=UINT64_MAX) {
+    if(!buffer ||
+       buffer->GetDesc().Dimension!=D3D12_RESOURCE_DIMENSION_BUFFER ||
+       size==0)
+        throw std::invalid_argument("Enhanced buffer barrier requires GPU buffer");
+    const auto before=enhanced_usage(transition.before);
+    const auto after=enhanced_usage(transition.after);
+    D3D12_BUFFER_BARRIER barrier{};
+    barrier.SyncBefore=before.sync;barrier.SyncAfter=after.sync;
+    barrier.AccessBefore=before.access;barrier.AccessAfter=after.access;
+    barrier.pResource=buffer;barrier.Offset=offset;
+    barrier.Size=size;
+    return barrier;
 }
 inline D3D12_TEXTURE_BARRIER enhanced_texture_barrier(
     ID3D12Resource* image, const northstarcpp::render::AccessTransition& transition) {

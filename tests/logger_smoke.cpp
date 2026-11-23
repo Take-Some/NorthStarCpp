@@ -80,6 +80,22 @@ static void default_provider(fs::path folder) {
     check(count_occurrences(ulog,"\"channel\":\"worker\"")==250,"Concurrent structured log lost records");
     check(count_occurrences(ulog,"\"channel\":")==253,"Expected one structured record per call");
 
+    // Structured-only sessions must emit JSON without producing a text log.
+    LoggerOptions structured_only=options;
+    structured_only.session="structured-only-smoke";
+    structured_only.sinks=NORTHSTAR_LOG_SINK_STRUCTURED;
+    {
+        Logger writer(structured_only);
+        writer.info("json-only","payload\nfragment");
+        writer.flush();
+    }
+    auto const structured_stem="structured-only-smoke-"+std::to_string(GetCurrentProcessId());
+    check(!fs::exists(folder/(structured_stem+".log")),
+          "Structured-only mode unexpectedly created a text log");
+    check(read_all(folder/(structured_stem+".ulog")).find(
+        "\"message\":\"payload\\nfragment\"")!=std::string::npos,
+          "Structured-only JSON payload was not preserved");
+
     // Rotations retain backups and operate independently on .log and .ulog.
     LoggerOptions rotating=options;
     rotating.session="rotate-smoke";

@@ -3,7 +3,7 @@
 #include "qt_asset_preview_dialog.hpp"
 #include "qt_editor_viewport.hpp"
 #include "qt_particle_simulation_dialog.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include "qt_prefab_preview.hpp"
 #include "qt_prefab_collision_editor.hpp"
 #include "qt_material_function_editor.hpp"
@@ -13,6 +13,8 @@
 #include "../models/character_asset_namespace.hpp"
 #include "editor_asset_thumbnails.hpp"
 #include "editor_asset_material_source.hpp"
+#include "editor_vfs_session_manager.hpp"
+#include "../host/vehicle_rig_xml.hpp"
 #include <northstarcpp/shared_assets.hpp>
 #include <northstarcpp/assets.hpp>
 #include <northstarcpp/material.hpp>
@@ -33,6 +35,7 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPointer>
 #include <QPushButton>
@@ -171,18 +174,12 @@ LoadedAsset loadAsset(fs::path const& root,std::string const& reference,
             result.material_textures=std::move(source.textures);
             result.supported=true;
         } else if(!name.empty() && (kind==AssetKind::texture || kind==AssetKind::mesh)) {
-            std::ifstream input(physical,std::ios::binary);
-            if(!input)throw std::runtime_error("Cannot open ListFile");
-            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-            if(!input.read(reinterpret_cast<char*>(bytes.data()),
-                           static_cast<std::streamsize>(bytes.size())))
-                throw std::runtime_error("Truncated ListFile");
+            auto assets=EditorVfsSessionManager::instance()
+                .acquire_content(root);
             if(kind==AssetKind::texture) {
-                auto parsed=shared_assets::load_textures_from_bytes(bytes,relative);
-                auto found=std::find_if(parsed.begin(),parsed.end(),
-                    [&](auto const& t){return t.name==name;});
-                if(found==parsed.end())throw std::runtime_error("Texture not found in YTD");
-                result.texture=std::move(*found);
+                // Provider resolves a single named YTD entry; do not decode
+                // every texture only to discard all but one.
+                result.texture=assets->load_texture(reference);
                 auto const& tex=*result.texture;
                 result.image=imageFrom(
                     editor_tools::preview_texture(tex,2048,0));
@@ -198,11 +195,8 @@ LoadedAsset loadAsset(fs::path const& root,std::string const& reference,
                     "\nTexture payload: "+sizeString(tex.data.size());
                 result.supported=true;
             } else {
-                auto parsed=shared_assets::load_drawables_from_bytes(bytes,relative);
-                auto found=std::find_if(parsed.begin(),parsed.end(),
-                    [&](auto const& d){return d.name==name;});
-                if(found==parsed.end())throw std::runtime_error("Drawable not found in YDD");
-                result.drawable=std::move(*found);
+                // Reuse the same AssetStore and cache as thumbnail workers.
+                result.drawable=assets->load_drawable(reference);
                 auto const& mesh=*result.drawable;
                 std::size_t vertices=0,triangles=0;
                 for(auto const& part:mesh.meshes) {
@@ -861,6 +855,24 @@ int openNativeRigInspector(QWidget* parent,fs::path const& content_root,
 
 int openAssetPreviewModal(QWidget* parent,fs::path const& content_root,
                           std::string const& asset_reference,AssetKind kind) {
+    if(kind==AssetKind::vehicle) {
+        try {
+            auto assets=EditorVfsSessionManager::instance().acquire_content(content_root);
+            auto const bytes=assets->read(asset_reference);
+            auto rig=parse_vehicle_rig_xml(std::string_view(
+                reinterpret_cast<char const*>(bytes.data()),bytes.size()));
+            if(rig.visual_mesh.empty())
+                throw std::runtime_error("Vehicle has no <Visual mesh=...> binding");
+            // Use the native 3D GPU orbit inspector for the rig's source mesh.
+            // The card thumbnail composes the complete body + all wheels.
+            return openAssetPreviewModal(parent,content_root,
+                                         rig.visual_mesh,AssetKind::mesh);
+        }catch(std::exception const& error) {
+            QMessageBox::warning(parent,"Vehicle Preview",
+                                 QString::fromUtf8(error.what()));
+            return QDialog::Rejected;
+        }
+    }
     if(kind==AssetKind::particle)
         return openParticleSimulationPreview(parent,content_root,asset_reference);
     if(kind==AssetKind::skeleton || kind==AssetKind::animation)
@@ -1019,10 +1031,10 @@ int openAssetPreviewModal(QWidget* parent,fs::path const& content_root,
             try {
                 loaded.prefab=prefab_preview::load(content_root,
                                                    asset_reference);
-                AssetManager assets;
-                assets.mount_content_assets(content_root);
+                auto assets=EditorVfsSessionManager::instance()
+                    .acquire_content(content_root);
                 loaded.composition=prefab_preview::load_composition(
-                    *loaded.prefab,assets);
+                    *loaded.prefab,*assets);
             } catch(std::exception const& e) {
                 loaded.error=qt(e.what());
             }

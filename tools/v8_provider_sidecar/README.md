@@ -89,5 +89,5 @@ Run Player clamped-DT comparison using D3D11 WARP:
 
     python tools/v8_provider_sidecar/frame_benchmark.py
 
-Full report: docs/V8_ASYNC_IPC_POOL_FRAME_PROFILING_2026-11-14.md.
+Full report: docs/scripting/V8_ASYNC_IPC_POOL_FRAME_PROFILING_2026-11-14.md.
 No public release status or safety attestation is implied.

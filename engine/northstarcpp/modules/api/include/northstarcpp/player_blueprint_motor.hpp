@@ -17,7 +17,7 @@ inline std::string serialize_motor(Motor const& motor) {
                  motor.acceleration,motor.air_control,motor.gravity_scale})
         player_character::detail::pushfloat(bytes,x);
     if(!player_character::detail::motor_valid(
-        nullptr,player_character::version,bytes.data(),bytes.size()))
+        nullptr,player_character::motor_version_current,bytes.data(),bytes.size()))
         throw std::invalid_argument("Invalid character motor tuning");
     return bytes;
 }
@@ -27,10 +27,11 @@ inline std::uint64_t motor_entity(Scene const& scene,std::uint64_t pawn) {
         if(o.node.parent==pawn)
             for(auto const& c:scene.components)
                 if(c.entity_id==o.node.id &&
-                   c.type==player_character::motor_type &&
-                   c.version==player_character::version &&
-                   player_character::detail::motor_valid(
-                       nullptr,c.version,c.payload.data(),c.payload.size())) {
+                   c.type==player_character::motor_type) {
+                    if(!player_character::detail::motor_valid(
+                        nullptr,c.version,c.payload.data(),c.payload.size()))
+                        throw std::invalid_argument(
+                            "Invalid CharacterMotor on child entity");
                     if(id && id!=o.node.id)
                         throw std::invalid_argument(
                             "Pawn has multiple CharacterMotor entities");
@@ -46,7 +47,8 @@ inline Motor motor(Scene const& scene,std::uint64_t pawn) {
     for(auto const& c:scene.components)
         if(c.entity_id==owner &&
            c.type==player_character::motor_type &&
-           c.version==player_character::version) {
+           (c.version==player_character::motor_version_legacy ||
+            c.version==player_character::motor_version_current)) {
             if(!player_character::detail::motor_valid(
                 nullptr,c.version,c.payload.data(),c.payload.size()))
                 throw std::invalid_argument("Invalid CharacterMotor data");
@@ -60,6 +62,32 @@ inline Motor motor(Scene const& scene,std::uint64_t pawn) {
             return value;
         }
     return value;
+}
+enum class MotorMigrationResult { Missing, AlreadyCurrent, Migrated };
+// Explicit schema-only upgrade; retain the exact 24-byte authored payload.
+// Call only as a user-visible document migration/save action. Loading a
+// v1 project never changes tuning or serialization in memory.
+inline MotorMigrationResult migrate_motor_schema(Scene& scene,std::uint64_t pawn) {
+    if(scene.version!=3 || !pawn)
+        throw std::invalid_argument("CharacterMotor migration requires a V3 Pawn ID");
+    const auto child=motor_entity(scene,pawn);
+    const auto owner=child?child:pawn;
+    std::size_t found=0;
+    SceneComponentBlob* selected=nullptr;
+    for(auto& c:scene.components)
+        if(c.entity_id==owner && c.type==player_character::motor_type) {
+            if(++found>1)
+                throw std::invalid_argument("Multiple CharacterMotor components");
+            if(!player_character::detail::motor_valid(
+                nullptr,c.version,c.payload.data(),c.payload.size()))
+                throw std::invalid_argument("Invalid legacy CharacterMotor payload");
+            selected=&c;
+        }
+    if(!selected)return MotorMigrationResult::Missing;
+    if(selected->version==player_character::motor_version_current)
+        return MotorMigrationResult::AlreadyCurrent;
+    selected->version=player_character::motor_version_current;
+    return MotorMigrationResult::Migrated;
 }
 inline void set_motor(Scene& scene,std::uint64_t motor_id,Motor const& value) {
     assign(scene,motor_id,player_character::motor_type,serialize_motor(value));

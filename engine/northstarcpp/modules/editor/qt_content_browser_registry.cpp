@@ -1,7 +1,7 @@
 #include "qt_content_browser.hpp"
 #include "asset_dependency_registry.hpp"
 #include "asset_browser_git_ops.hpp"
-#include "qt_asset_card_delegate.hpp"
+#include "content_browser/qt_asset_card_delegate.hpp"
 #include <QtConcurrent/QtConcurrent>
 #include <QFutureWatcher>
 #include <QFileSystemWatcher>

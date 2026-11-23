@@ -1,0 +1,76 @@
+{
+  "schema": "northstar.character.garment.v1",
+  "id": "casual_tank",
+  "slot": "UpperBody",
+  "runtimeModel": "characters/garments/casual_tank/models/casual_tank.ydd",
+  "source": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\citizen_casual\\torso\\t1_082_tank__casual\\t1_082_wa_tank__casual.glb",
+  "source_sha256": "f5dbb5dc399c5cd2002ea08aecd945394c0d9342d5439d58ffe42af800e7c8ed",
+  "source_original_mesh": "t1_082_wa_tank__casual",
+  "original_mlsetup": "ml_t1_082_wa_tank__casual",
+  "original_template": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30.mltemplate",
+  "original_normal": "base\\characters\\garment\\citizen_casual\\torso\\t1_082_tank__casual\\textures\\t1_082_wa_tank__casual_n01.xbm",
+  "original_uv_repeat": 6.07000017,
+  "original_colorScale": "6d0ef7_b0f317",
+  "native_joint_count": 71,
+  "vertices": 15965,
+  "triangles": 25587,
+  "sections": 8,
+  "material_refs": 5,
+  "source_decal_materials": {
+    "shirt_casual_tank_1": {
+      "albedo": "shirt_casual_tank_1_albedo",
+      "normal": "shirt_casual_tank_1_normal",
+      "source_material": "dec_stitches1"
+    }
+  },
+  "PBR_first_original_layer": true,
+  "red4_all_layers": false,
+  "authentic_inner_business_shirt": false,
+  "fitProfile": {
+    "schema": "northstar.character.coverage-mask.v1",
+    "garment": "casual_tank",
+    "exposedSkinRules": [
+      {
+        "region": "stomach",
+        "y_min": 1.09,
+        "y_max": 1.153
+      },
+      {
+        "region": "hips",
+        "y_min": 1.035,
+        "y_max": 1.089
+      },
+      {
+        "region": "shoulders",
+        "abs_x_min": 0.152
+      },
+      {
+        "region": "forearms"
+      }
+    ],
+    "coveredSkinRegions": [
+      "chest"
+    ],
+    "exposedSkinTriangles": {
+      "upper_exposed_skin_stomach_skinned": 216,
+      "upper_exposed_skin_hips_skinned": 164,
+      "upper_exposed_skin_shoulders_skinned": 1400,
+      "upper_exposed_skin_forearms_skinned": 1720
+    },
+    "innerSource": null,
+    "visibleInnerTriangles": {},
+    "originalUVWeightsRetained": true,
+    "experimental": false,
+    "gpuVisualVerified": false
+  },
+  "sourceOriginalBodyHqlSha256": "e4a8799408e41a349d8e57ae968a2a8684711b0484a19ff198e0c5be73a20285",
+  "sourceOriginalBodyHqlMesh": "t0_000_wa_base__full_hql.mesh",
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/garments/casual_tank/models/casual_tank.ydd": "bea72ab4e405e16411acca9f0f9d831d746919203a6bf2a387c760f93d464380",
+    "characters/garments/casual_tank/models/casual_tank.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91",
+    "characters/garments/casual_tank/materials/appearance.ymat.xml": "b27290da21bf42083472484e0d4c55a28d891e232e3e05ee239fa28067bfde79",
+    "characters/garments/casual_tank/materials/appearance.ymat": "ea81ef70383100593b1055b012f6120135a2809923d7f713a81b65a00cbe97ff",
+    "characters/garments/casual_tank/textures/appearance.ytd": "4997079fd48709ebd39e333eaaf90df7ed267088011dcb9a693998b5b5279f48"
+  }
+}

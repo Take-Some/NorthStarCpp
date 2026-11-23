@@ -79,7 +79,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="northstar-fps-profiler-") as folder:
         working = Path(folder)
         project = working / "project"
-        shutil.copytree(ROOT/"Projects/AbbyPistolDemo",project)
+        shutil.copytree(ROOT.parent/"Projects/AbbyPistolDemo",project)
         script = project/"assets/scripts/main.js"
         if not script.is_file():
             raise FileNotFoundError(f"Missing canonical project script asset: {script}")

@@ -121,7 +121,7 @@ int main(int argc,char** argv) {
         // remain inspectable without a crashing modal error.
         for(auto const& reference:{
                 "characters/abby/materials/abby.ymat@m00",
-                "materials/weapon_pistol.ymat@m00"}) {
+                "materials/weapon/pistol.ymat@m00"}) {
             auto const selected=northstarcpp::editor::loadMaterialPreviewSource(
                 std::filesystem::u8path(argv[1]),std::string(reference));
             if(!selected.material || selected.material->name!="m00")

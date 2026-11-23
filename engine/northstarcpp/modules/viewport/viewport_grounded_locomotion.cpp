@@ -74,6 +74,8 @@ GroundedLocomotionController::GroundedLocomotionController(Skeleton const& rig,
 }
 void GroundedLocomotionController::reset() noexcept {
     pelvis_offset_=torso_tilt_=0.f;
+    stride_x_=stride_z_=0.f;
+    stride_scale_=1.f;
     for(auto& foot:feet_) {
         foot.heel_ticket=foot.toe_ticket=0;
         foot.contacts={};
@@ -81,6 +83,7 @@ void GroundedLocomotionController::reset() noexcept {
         foot.locked_platform=UINT32_MAX;
         foot.toe_pitch=0.f;
         foot.phase_explicit=foot.phase_planted=false;
+        foot.awaiting_lift=false;
         foot.time_without_contact=foot.plant_age=foot.contact_age=0.f;
     }
     reports_.clear();
@@ -103,6 +106,7 @@ bool GroundedLocomotionController::set_foot_phase(
         foot.phase_explicit=true;
         foot.phase_planted=planting;
         if(!planting) {
+            foot.awaiting_lift=false;
             foot.planted=false;
             foot.locked_platform=UINT32_MAX;
         }
@@ -110,13 +114,74 @@ bool GroundedLocomotionController::set_foot_phase(
     }
     return false;
 }
-void GroundedLocomotionController::finish_toes(SkeletonPose& pose) {
+void GroundedLocomotionController::set_stride_warp(
+    float local_x,float local_z,float scale) noexcept {
+    const float magnitude=std::hypot(local_x,local_z);
+    if(!valid(magnitude)||magnitude<.001f||!valid(scale)) {
+        stride_x_=stride_z_=0.f;stride_scale_=1.f;return;
+    }
+    stride_x_=local_x/magnitude;
+    stride_z_=local_z/magnitude;
+    stride_scale_=std::clamp(scale,.75f,1.25f);
+}
+void GroundedLocomotionController::clear_foot_phases() noexcept {
+    for(auto& foot:feet_) {
+        foot.phase_explicit=false;
+        foot.phase_planted=false;
+        foot.awaiting_lift=false;
+    }
+}
+void GroundedLocomotionController::measure_anchor_slip(
+    SkeletonPose const& pose,math::float4x4 const& rig_to_world) {
+    if(pose.joints_world().size()!=rig_->joints.size() ||
+       reports_.size()!=feet_.size())return;
+    for(std::size_t i=0;i<feet_.size();++i) {
+        auto& report=reports_[i];
+        if(!report.planted ||!feet_[i].planted) {
+            report.anchor_slip_meters=0.f;
+            report.heel_slip_meters=0.f;
+            report.toe_slip_meters=0.f;
+            continue;
+        }
+        const auto& foot=feet_[i];
+        auto const& ankle_joint=pose.joints_world()[foot.ankle];
+        auto const ankle_world=rig_to_world.transform_position(
+            translation(ankle_joint));
+        auto const heel_world=rig_to_world.transform_position(
+            ankle_joint.transform_position(foot.def.heel_offset));
+        auto const toe_world=rig_to_world.transform_position(
+            ankle_joint.transform_position(foot.def.toe_offset));
+        // Both samples use EXACTLY the same sole offsets as Jolt probes.
+        // Anchors are already relocated into moving-platform world space.
+        report.anchor_slip_meters=
+            (ankle_world-foot.locked_world).magnitude();
+        report.heel_slip_meters=
+            (heel_world-foot.locked_heel_world).magnitude();
+        report.toe_slip_meters=
+            (toe_world-foot.locked_toe_world).magnitude();
+    }
+}
+void GroundedLocomotionController::finish_toes(SkeletonPose& pose,
+    math::float4x4 const* rig_to_world) {
     if(pose.joints_world().size()!=rig_->joints.size())return;
-    for(auto const& foot:feet_)
+    math::float4x4 world_to_rig;
+    const bool can_lock_orientation=rig_to_world &&
+        world_to_rig.try_invert(*rig_to_world);
+    for(auto const& foot:feet_) {
+        // A planted sole must keep its WORLD orientation across a
+        // body turn. Two-bone IK controls ankle position; the second
+        // orientation stage locks heel + toe rotation without moving Pawn.
+        if(can_lock_orientation &&foot.planted &&foot.phase_explicit &&
+           foot.phase_planted) {
+            auto const desired=foot.locked_ankle_world_matrix*world_to_rig;
+            pose.orient_wrist(*rig_,foot.def.ankle.c_str(),desired,1.4f);
+        }
         if(foot.toe<rig_->joints.size() &&
-           std::abs(foot.toe_pitch)>.0001f)
+           std::abs(foot.toe_pitch)>.0001f &&
+           (!foot.planted ||!foot.phase_explicit))
             pose.adjust_local_joint(*rig_,foot.def.toe_bone,
                 {0,0,0},{1,0,0},foot.toe_pitch);
+    }
 }
 
 void GroundedLocomotionController::update(PhysicsScene const* physics,
@@ -183,7 +248,15 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
                     foot.locked_platform_local);
                 if((relocated-foot.locked_world).magnitude()>1.f)
                     invalidated=true;
-                else foot.locked_world=relocated;
+                else {
+                    foot.locked_world=relocated;
+                    foot.locked_heel_world=body->transform_position(
+                        foot.locked_heel_platform_local);
+                    foot.locked_toe_world=body->transform_position(
+                        foot.locked_toe_platform_local);
+                    foot.locked_ankle_world_matrix=
+                        foot.locked_ankle_platform_local_matrix*(*body);
+                }
             }
         }
         if(invalidated) {
@@ -191,6 +264,7 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
             foot.locked_platform=UINT32_MAX;
             foot.contacts={};
             foot.phase_explicit=false;
+            foot.awaiting_lift=false;
             foot.toe_pitch=0.f;
         }
         foot.contact_age=foot.has_contact?0.f:foot.contact_age+dt;
@@ -214,6 +288,11 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
         report.chain=foot.def.chain;
         report.heel_hit=h;
         report.toe_hit=t;
+        report.authored_stance=foot.phase_explicit&&foot.phase_planted;
+        report.heel_gap_meters=h?
+            std::abs(heel.y-foot.contacts.heel->point.y):0.f;
+        report.toe_gap_meters=t?
+            std::abs(toe.y-foot.contacts.toe->point.y):0.f;
         if(supported) {
             auto const heel_delta=h?
                 foot.contacts.heel->point.y-heel.y+
@@ -226,6 +305,16 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
             foot.toe_pitch=(h&&t&&foot.toe<rig_->joints.size())?
                 std::clamp((toe_delta-heel_delta)*1.2f,-.16f,.16f):0.f;
             output.target_world=ankle+float3{0,output.correction,0};
+            // Stride warping is applied ONLY to a supported swinging foot.
+            // Contact-locked heels/toes never inherit this correction: the
+            // moving base and Jolt capsule remain physics-authoritative.
+            if(foot.phase_explicit && !foot.phase_planted && !foot.planted &&
+               std::abs(stride_scale_-1.f)>.001f) {
+                const float offset=std::clamp(
+                    (stride_scale_-1.f)*.18f,-.05f,.065f);
+                const auto local=float3{stride_x_*offset,0.f,stride_z_*offset};
+                output.target_world+=rig_to_world.transform_direction(local);
+            }
             output.normal_world=unit(
                 (h?float3(foot.contacts.heel->normal):float3{0,0,0})+
                 (t?float3(foot.contacts.toe->normal):float3{0,0,0}));
@@ -236,17 +325,33 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
             if(foot.planted) {
                 foot.plant_age+=dt;
                 auto const separation=(ankle-foot.locked_world).magnitude();
-                if((foot.phase_explicit&&!foot.phase_planted)||
-                   (foot.locked_platform==UINT32_MAX&&
-                    (speed>1.1f||separation>.42f))||
+                // This applies to ground AND to a moving support body.
+                // Platform velocity is not foot slip, but exceeding leg
+                // reach relative to the relocated support anchor is.
+                const bool unreachable=separation>.35f;
+                if(unreachable) {
+                    report.unreachable_release=true;
+                    if(foot.phase_explicit &&foot.phase_planted)
+                        foot.awaiting_lift=true;
+                }
+                if((foot.phase_explicit&&!foot.phase_planted) ||
+                   unreachable ||
+                   (!foot.phase_explicit &&foot.locked_platform==UINT32_MAX&&
+                    speed>1.1f) ||
                    std::abs(output.correction)>.28f)
                     foot.planted=false;
-            } else if(foot.has_last &&
+            } else if(foot.has_last &&!foot.awaiting_lift &&
                 (foot.phase_explicit?foot.phase_planted:
                  (speed<.32f&&std::abs(output.correction)<.14f))) {
                 foot.planted=true;
                 foot.plant_age=0.f;
                 foot.locked_world=output.target_world;
+                foot.locked_ankle_world_matrix=
+                    pose.joints_world()[foot.ankle]*rig_to_world;
+                foot.locked_heel_world=heel+
+                    float3{0,output.correction,0};
+                foot.locked_toe_world=toe+
+                    float3{0,output.correction,0};
                 foot.locked_platform=UINT32_MAX;
                 auto const platform=h?foot.contacts.heel->object_index:
                     foot.contacts.toe->object_index;
@@ -254,8 +359,14 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
                     auto const body=physics->body_transform(platform);
                     math::float4x4 inverse;
                     if(body && inverse.try_invert(*body)) {
+                        foot.locked_ankle_platform_local_matrix=
+                            foot.locked_ankle_world_matrix*inverse;
                         foot.locked_platform_local=inverse.transform_position(
                             foot.locked_world);
+                        foot.locked_heel_platform_local=inverse.transform_position(
+                            foot.locked_heel_world);
+                        foot.locked_toe_platform_local=inverse.transform_position(
+                            foot.locked_toe_world);
                         foot.locked_platform=platform;
                     }
                 }
@@ -270,8 +381,10 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
             report.planted=foot.planted;
             report.anchor_world=foot.planted?foot.locked_world:output.target_world;
             report.support_body=foot.planted?foot.locked_platform:UINT32_MAX;
-            report.anchor_slip_meters=foot.planted?
+            report.pre_ik_anchor_error_meters=foot.planted?
                 (ankle-foot.locked_world).magnitude():0.f;
+            // Overwritten with the actual corrected ankle position after IK.
+            report.anchor_slip_meters=report.pre_ik_anchor_error_meters;
         }
         foot.last_world=ankle;
         foot.has_last=true;

@@ -1,11 +1,54 @@
 #include "viewport_internal.hpp"
+#include <cctype>
+#include "../shared/console_diagnostics.hpp"
 #include "viewport_sky_layers.hpp"
+#include "ui_input_capture.hpp"
 #include <northstarcpp/sky_project_config.hpp>
 
 namespace northstarcpp {
 
 Viewport::Viewport(HWND window, bool software) : state(std::make_unique<State>(window, software)) {}
 Viewport::~Viewport() = default;
+
+void Viewport::share_character_appearance_registry(
+    std::shared_ptr<CharacterAppearanceRegistry> registry) {
+    if(!registry)throw std::invalid_argument("Appearance registry is null");
+    if(state->native_model_preloader)
+        throw std::logic_error("Appearance registry must be shared before mounting");
+    state->appearance_registry=std::move(registry);
+}
+std::string Viewport::set_scene_appearance_slot(
+    std::uint64_t entity_id,std::string const& baseline,
+    std::string_view slot,std::string const& model,std::string const& section) {
+    if(!state->project_assets)
+        throw std::runtime_error("Modular appearance requires a mounted asset VFS");
+    auto const parsed=parse_appearance_slot(slot);
+    if(!parsed)throw std::invalid_argument("Unknown modular appearance slot");
+    // Lightweight VFS existence checks before atomically recording an edit;
+    // heavy mesh/material decoding is deferred to the preloader worker.
+    if(state->project_assets->size(baseline)==0 ||
+       state->project_assets->size(model)==0)
+        throw std::out_of_range("Appearance source YDD not in active VFS");
+    return state->appearance_registry->equip(entity_id,baseline,*parsed,{model,section});
+}
+std::string Viewport::clear_scene_appearance_slot(
+    std::uint64_t entity_id,std::string_view slot) {
+    auto const parsed=parse_appearance_slot(slot);
+    if(!parsed)throw std::invalid_argument("Unknown modular appearance slot");
+    return state->appearance_registry->unequip(entity_id,*parsed);
+}
+std::string Viewport::scene_appearance_slot(
+    std::uint64_t entity_id,std::string_view slot) const {
+    auto const parsed=parse_appearance_slot(slot);
+    if(!parsed)throw std::invalid_argument("Unknown modular appearance slot");
+    auto snapshot=state->appearance_registry->inspect(entity_id);
+    if(!snapshot)return {};
+    auto const& part=snapshot->parts[static_cast<std::size_t>(*parsed)];
+    return part.section.empty()?part.model:part.model+"@"+part.section;
+}
+void Viewport::release_scene_appearance(std::uint64_t entity_id) {
+    state->appearance_registry->erase(entity_id);
+}
 
 void Viewport::set_scene_animation_override(
     std::uint64_t entity_id, std::string const& clip_reference, float playback_rate) {
@@ -29,12 +72,44 @@ void Viewport::set_scene_animation_override(
     active.playback_rate=playback_rate;
 }
 
+void Viewport::set_scene_animation_graph(
+    std::uint64_t entity_id,std::string const& graph_reference) {
+    if(!entity_id)throw std::invalid_argument("Animation graph requires entity ID");
+    if(graph_reference.empty()) {
+        state->script_graph_overrides.erase(entity_id);
+        state->script_graph_parameters.erase(entity_id);
+        return;
+    }
+    if(graph_reference.size()>512 ||
+       (graph_reference.rfind("characters/",0)!=0 &&
+        graph_reference.rfind("animations/",0)!=0) ||
+       graph_reference.size()<12 ||
+       graph_reference.substr(graph_reference.size()-12)!=".nagraph.xml" ||
+       graph_reference.find("..")!=std::string::npos ||
+       graph_reference.find('\\')!=std::string::npos ||
+       graph_reference.find(':')!=std::string::npos)
+        throw std::invalid_argument("Invalid BlendSpace graph VFS reference");
+    state->script_graph_overrides[entity_id]=graph_reference;
+}
+void Viewport::set_scene_animation_graph_parameter(
+    std::uint64_t entity_id,std::string const& parameter,float value) {
+    if(!entity_id ||parameter.empty()||parameter.size()>64 ||
+       !std::isalpha(static_cast<unsigned char>(parameter.front())) ||
+       !std::all_of(parameter.begin(),parameter.end(),[](unsigned char c){
+           return std::isalnum(c)||c=='_';
+       }) ||!std::isfinite(value) ||std::abs(value)>1000.f)
+        throw std::invalid_argument("Invalid BlendSpace parameter");
+    auto& parameters=state->script_graph_parameters[entity_id];
+    if(parameters.size()>=32 &&!parameters.count(parameter))
+        throw std::invalid_argument("Too many BlendSpace parameters");
+    parameters[parameter]=value;
+}
 void Viewport::set_detail_level(std::string_view value) {
     if(value!="balanced" && value!="high" && value!="ultra" &&
        value!="cinematic")
         throw std::invalid_argument("Unknown rendering detail level");
     state->detail_level=std::string(value);
-    std::fprintf(stderr,"[INFO] [engine.render] detail_level=%s full_mesh_resolution=true\n",
+    northstarcpp::diagnostics::console::logf("[INFO] [engine.render] detail_level=%s full_mesh_resolution=true\n",
                  state->detail_level.c_str());
 }
 
@@ -59,6 +134,33 @@ std::optional<Viewport::CapturedFrame> Viewport::read_scene_frame_capture() cons
                   static_cast<std::uint32_t>(image.rgba.size()),&w,&h))
         return std::nullopt;
     return image;
+}
+
+void Viewport::set_material_layer_override(std::uint64_t entity_id,
+    std::string const& layer_id,NorthStarMaterialLayerParams const& params) {
+    if(!entity_id || layer_id.empty() || layer_id.size()>128 ||
+       layer_id.find_first_of("\\/:")!=std::string::npos ||
+       layer_id.find("..")!=std::string::npos)
+        throw std::invalid_argument("Invalid multilayer entity or layer ID");
+    for(float x:params.base_color)
+        if(!std::isfinite(x)||x<0.f||x>1.f)
+            throw std::invalid_argument("Invalid multilayer override tint");
+    for(unsigned i=0;i<3;++i)
+        if(!std::isfinite(params.factors[i])||
+           params.factors[i]<0.f||params.factors[i]>1.f)
+            throw std::invalid_argument("Invalid multilayer override factor");
+    for(float x:params.uv)
+        if(!std::isfinite(x)||std::abs(x)>4096.f)
+            throw std::invalid_argument("Invalid multilayer override UV");
+    if(params.uv[0]==0.f || params.uv[1]==0.f ||
+       params.flags[0]>3 ||
+       params.flags[1]>NORTHSTARCPP_MATERIAL_BLEND_MULTIPLY)
+        throw std::invalid_argument("Invalid multilayer override mask/blend");
+    state->rigid_layer_overrides[entity_id][layer_id]=params;
+}
+void Viewport::clear_material_layer_overrides(std::uint64_t entity_id) {
+    if(!entity_id)throw std::invalid_argument("Invalid layer override entity");
+    state->rigid_layer_overrides.erase(entity_id);
 }
 
 std::string Viewport::renderer_provider_name() const
@@ -155,6 +257,9 @@ std::optional<int> Viewport::pick_actor_gpu(
         return std::nullopt;
     return state->cube_actor_map[static_cast<std::size_t>(draw_index)];
 }
+void Viewport::set_hlod_preload_budget(std::size_t starts) noexcept {
+    state->hlod_preload_starts=std::clamp<std::size_t>(starts,1u,64u);
+}
 void Viewport::set_preview_static_cache(bool enabled) {
     if(state->preview_static_cache_enabled==enabled)return;
     state->preview_static_cache_enabled=enabled;
@@ -188,35 +293,14 @@ void Viewport::load_character(AssetStore const& assets, CharacterAssetSpec const
     // not see the head/torso; preserve all original skinned vertex ordering
     // because the RenderCharacter ABI updates a contiguous pose array.
     actor->arm_indices.reserve(actor->model.parts.size());
-    std::vector<bool> arm_joint(actor->skeleton.joints.size(),false);
-    for(std::size_t i=0;i<arm_joint.size();++i) {
-        int ancestor=static_cast<int>(i);
-        for(std::size_t depth=0;ancestor>=0 &&
-            depth<arm_joint.size();++depth) {
-            auto const& joint=actor->skeleton.joints[ancestor];
-            auto const& n=joint.name;
-            if(n.rfind("l_clavicle",0)==0 ||
-               n.rfind("r_clavicle",0)==0) {
-                arm_joint[i]=true;break;
-            }
-            ancestor=joint.parent;
-        }
-    }
     std::size_t arm_triangles=0;
     for(auto const& part:actor->model.parts) {
         auto const& mesh=part.mesh;
-        std::vector<bool> arm_vertex(mesh.vertices.size(),false);
         if(part.skin.size()!=mesh.vertices.size())
             throw std::runtime_error("Character skin weights mismatch");
-        for(std::size_t index=0;index<part.skin.size();++index) {
-            float total=0;
-            auto const& influence=part.skin[index];
-            for(unsigned j=0;j<8;++j)
-                if(influence.joints[j]<arm_joint.size() &&
-                   arm_joint[influence.joints[j]])
-                    total+=influence.weights[j];
-            arm_vertex[index]=total>=0.48f;
-        }
+        // Same clavicle-to-fingertip mask as the scene CPU/GPU paths.
+        auto const arm_vertex=viewport_detail::first_person_arm_visibility(
+            actor->skeleton,part.skin);
         auto& subset=actor->arm_indices.emplace_back();
         for(std::size_t idx=0;idx+2<mesh.indices.size();idx+=3) {
             auto const a=mesh.indices[idx],b=mesh.indices[idx+1],
@@ -232,9 +316,9 @@ void Viewport::load_character(AssetStore const& assets, CharacterAssetSpec const
             subset={0,0,0}; // Required by RenderCharacter ABI; degenerate.
     }
     if(!arm_triangles)
-        std::fprintf(stderr,
+        northstarcpp::diagnostics::console::logf(
             "[WARN] [engine.character] No skinned arm triangles; viewmodel unavailable\n");
-    else std::fprintf(stderr,
+    else northstarcpp::diagnostics::console::logf(
         "[INFO] [engine.character] Native first-person skinned arm triangles=%zu\n",
         arm_triangles);
     s.character=std::move(actor);
@@ -337,6 +421,51 @@ void Viewport::pose_character(Vector3 foot, float heading, float dt,
         throw s.module->error("Cannot upload character pose");
 }
 
+void Viewport::set_play_in_editor_indicator(bool enabled) {
+    if(state->pie_badge_enabled==enabled)return;
+    state->pie_badge_enabled=enabled;
+    state->ui_dirty=true;
+    northstarcpp::diagnostics::console::logf(
+        "[INFO] [engine.pie] gpu_badge=%s provider=%s\n",
+        enabled?"ENABLED":"DISABLED",
+        state->module->provider().c_str());
+}
+void Viewport::set_startup_logo_reveal(
+    bool enabled,float progress,float loudness,
+    std::array<float,3> audio_onsets) {
+    if(!std::isfinite(progress)||progress<0.f||progress>1.f ||
+       !std::isfinite(loudness)||loudness<0.f||loudness>1.f ||
+       !std::all_of(audio_onsets.begin(),audio_onsets.end(),
+           [](float x){return std::isfinite(x)&&x>=0.f&&x<=1.f;}) ||
+       !(audio_onsets[0]<audio_onsets[1]&&
+         audio_onsets[1]<audio_onsets[2]))
+        throw std::invalid_argument("Invalid audio-synced logo GPU parameters");
+    state->startup_logo_reveal_enabled=enabled;
+    state->startup_logo_reveal_progress=enabled?progress:0.f;
+    state->startup_logo_loudness=enabled?loudness:0.f;
+    state->startup_logo_onsets=audio_onsets;
+    // Every frame updates only the 12-float native GPU UI constants.
+}
+
+void Viewport::reset_ui_shader_overrides() {
+    if(state->renderer && state->ui_shaders_api) {
+        if(state->ui_shaders_api->set_hlsl &&
+           !state->ui_shaders_api->set_hlsl(state->renderer,nullptr,0))
+            throw state->module->error("Cannot reset D3D12 GPU UI shader");
+        if(state->ui_shaders_api->set_spirv &&
+           !state->ui_shaders_api->set_spirv(state->renderer,nullptr,0))
+            throw state->module->error("Cannot reset Vulkan GPU UI shader");
+    }
+    if(state->renderer && state->ui_materials_api &&
+       !state->ui_materials_api->set_materials(state->renderer,nullptr,0))
+        throw state->module->error("Cannot reset GPU UI material regions");
+    state->ui_project_shaders_loaded=false;
+    state->ui_shader_spirv_reference.clear();
+    state->ui_materials_serialized.clear();
+    state->ui_materials_reported_count=0;
+    state->ui_dirty=true;
+}
+
 void Viewport::set_ui_document(UiDocument document) {
     if(document.target=="world") {
         if(document.nodes.empty()) {
@@ -368,6 +497,10 @@ void Viewport::set_ui_document(UiDocument document) {
     }
 }
 
+bool Viewport::ui_captures_gameplay_input() const noexcept {
+    return state && ui_input::captures(state->ui_document);
+}
+
 bool Viewport::ui_hit_test(float x,float y) const {
     const auto& s=*state;
     if(!s.ui_active||!s.ui_context||!s.ui_raster||
@@ -375,8 +508,7 @@ bool Viewport::ui_hit_test(float x,float y) const {
     // Only interactive nodes intercept gameplay input. Panels/text do not
     // block camera movement, shooting or world-space picking.
     for(const auto& node:s.ui_applied_document.nodes) {
-        if(node.kind!=NORTHSTAR_UI_BUTTON && node.kind!=NORTHSTAR_UI_INPUT)
-            continue;
+        if(!ui_input::hit_testable(node))continue;
         auto handle=s.ui_handles.find(node.id);
         if(handle==s.ui_handles.end())continue;
         NorthStarUIRect rect{};
@@ -479,8 +611,9 @@ bool Viewport::ui_key(std::uint32_t key,bool down,std::string_view utf8) {
     auto& s=*state;
     if(!s.ui_active||!s.ui_context||!s.ui_input_api)return false;
     NorthStarUIHandle focused=0;
-    if(s.ui_input_api->focused(s.ui_context,&focused)!=NORTHSTAR_UI_OK ||
-       !focused)return false;
+    if(s.ui_input_api->focused(s.ui_context,&focused)!=NORTHSTAR_UI_OK)
+        return false;
+    if(!focused && !ui_input::captures(s.ui_applied_document))return false;
     if(s.ui_input_api->keyboard(s.ui_context,key,down?1u:0u,ui::string(utf8))
        !=NORTHSTAR_UI_OK)
         throw s.ui_module->error("UI keyboard dispatch failed");
@@ -493,6 +626,10 @@ bool Viewport::ui_key(std::uint32_t key,bool down,std::string_view utf8) {
 bool Viewport::ui_wheel(float dx,float dy) {
     auto& s=*state;
     if(!s.ui_active||!s.ui_context||!s.ui_input_api)return false;
+    NorthStarUIHandle focused=0;
+    if(s.ui_input_api->focused(s.ui_context,&focused)!=NORTHSTAR_UI_OK)
+        return false;
+    if(!focused && !ui_input::captures(s.ui_applied_document))return false;
     if(s.ui_input_api->wheel(s.ui_context,dx,dy)!=NORTHSTAR_UI_OK)
         throw s.ui_module->error("UI wheel dispatch failed");
     s.ui_dirty=true;
@@ -549,6 +686,15 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
     // Stop and join the old project's decode worker BEFORE destroying its VFS.
     // A new project never sees stale results from the previous asset mount.
     state->native_model_preloader.reset();
+    state->authored_appearance.reset();
+    state->predictive_models.clear();
+    state->predictive_material_refs.clear();
+    state->predictive_upload_sources.clear();
+    state->predictive_uploaded_staging_bytes=0;
+    state->native_predictive_prefetch_cursor=0;
+    state->native_predictive_prefetch_started=0;
+    state->native_predictive_prefetch_deferred=0;
+    state->light_decode_cache.clear();
     state->project_assets=std::move(assets);
     // Project switches invalidate the previous world's sky and GPU atlas.
     state->retained_sky.reset();
@@ -559,10 +705,72 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
     state->sky_source_layers.reset();
     state->sky_source_preset.clear();
     state->sky_source_checked=false;
+    // Validate the path on the IO worker at the moment of the actual file
+    // read, not on the renderer thread for every still-pending asset.
+    // This retains the original directory/symlink restrictions and reduces
+    // the race window between validation and decoding.
+    const auto native_safety_root=archive.empty() && !root.empty()?
+        std::filesystem::absolute(root):std::filesystem::path{};
+    // Every decoder thread retains its own YTD dictionary cache for the
+    // lifetime of this project mount. Never reuse one between VFS projects.
+    auto const material_mount_epoch=std::make_shared<int>(0);
+    auto const native_cache_mib=[] {
+        auto const* configured=std::getenv(
+            "NORTHSTARCPP_NATIVE_MATERIAL_CACHE_MIB");
+        const auto mib=configured?std::strtoull(configured,nullptr,10):512ull;
+        return std::clamp<std::uint64_t>(mib,128u,2048u);
+    }();
+    auto const shared_material_cache=std::make_shared<NativeMaterialCache>(
+        static_cast<std::size_t>(native_cache_mib*1024ull*1024ull));
+    // Preserve outfit edits queued by V8 before the initial GPU mount.
+    if(state->project_assets)state->appearance_registry->clear();
     state->native_model_preloader=std::make_unique<
         viewport_detail::NativeModelPreloader>(
-        [store=state->project_assets.get()](std::string const& name) {
-            return load_native_model_resource(*store,name,true);
+        [store=state->project_assets.get(),native_safety_root,
+         material_mount_epoch,shared_material_cache,
+         appearance_registry=state->appearance_registry](std::string const& name) {
+            // Composed models are immutable virtual VFS resources, not disk
+            // paths. Resolve them before path safety checks; validate every
+            // actual source YDD against the normal symlink/traversal policy.
+            auto appearance=appearance_registry->snapshot(name);
+            const bool virtual_appearance=
+                name.compare(0,sizeof("characters/_appearance/")-1,
+                             "characters/_appearance/")==0;
+            if(virtual_appearance && !appearance)
+                throw std::out_of_range("Stale native appearance snapshot");
+            if(!virtual_appearance &&
+               !viewport_detail::safe_native_preload_reference(
+                    name,native_safety_root))
+                throw std::invalid_argument("Unsafe native model asset path");
+            static thread_local std::weak_ptr<int> cached_mount;
+            static thread_local std::unique_ptr<MaterialLoadSession> session;
+            if(cached_mount.lock()!=material_mount_epoch) {
+                session=std::make_unique<MaterialLoadSession>(*store);
+                cached_mount=material_mount_epoch;
+            }
+            auto const* disabled=std::getenv(
+                "NORTHSTARCPP_DISABLE_NATIVE_MATERIAL_SINGLEFLIGHT");
+            auto load=[&](std::string const& source) {
+                if(!viewport_detail::safe_native_preload_reference(
+                       source,native_safety_root))
+                    throw std::invalid_argument("Unsafe appearance source YDD");
+                return load_native_model_resource(
+                    *store,source,true,session.get(),
+                    disabled && disabled[0]=='1'?nullptr:shared_material_cache.get());
+            };
+            auto decoded=appearance?
+                compose_native_character_appearance(*appearance,load):load(name);
+            if(std::getenv("NORTHSTARCPP_QA_NATIVE_MATERIAL_SINGLEFLIGHT")) {
+                auto const stats=shared_material_cache->stats();
+                northstarcpp::diagnostics::console::logf(
+                    "[QA] [engine.material.singleflight] hit=%llu miss=%llu"
+                    " shared_waits=%llu retained_mib=%.2f entries=%zu\n",
+                    static_cast<unsigned long long>(stats.hits),
+                    static_cast<unsigned long long>(stats.misses),
+                    static_cast<unsigned long long>(stats.shared_waits),
+                    double(stats.retained_bytes)/1048576.0,stats.entries);
+            }
+            return decoded;
         });
     state->vehicle_models_prewarm_queued=false;
     // Must validate against the NEW mount, not the previous project root.
@@ -599,18 +807,18 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
                 if(!viewport_detail::safe_native_preload_reference(
                     name,state->source_project_root))
                     throw std::invalid_argument("Unsafe model preload path");
-                state->native_model_preloader->enqueue(name);
+                state->native_model_preloader->enqueue(name,true,true);
                 if(++total>=24)break;
             }
             if(total) {
                 state->vehicle_models_prewarm_queued=true;
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [engine.assets] scheduled %zu full-res model preloads\n",
                     total);
             }
         }
     } catch(std::exception const& e) {
-        std::fprintf(stderr,
+        northstarcpp::diagnostics::console::logf(
             "[WARN] [engine.assets] Model prefetch manifest ignored: %s\n",
             e.what());
     }
@@ -622,6 +830,10 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
             state->ui_shaders_api->set_spirv(state->renderer,nullptr,0);
     }
     state->ui_project_shaders_loaded=false;
+    state->ui_shader_spirv_reference.clear();
+    state->ui_materials_serialized.clear();
+    if(state->renderer && state->ui_materials_api)
+        state->ui_materials_api->set_materials(state->renderer,nullptr,0);
     state->ui_image_cache.clear();
     state->ui_dirty=true;
     state->source_project_root=archive.empty() ? std::filesystem::absolute(root) :
@@ -634,9 +846,13 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
     state->cached_native_skins.clear();
     state->native_playback.clear();
     state->script_animation_overrides.clear();
+    state->script_graph_overrides.clear();
+    state->script_graph_parameters.clear();
     state->reported_socket_attachments.clear();
     state->last_native_frame={};
     state->cached_materials.clear();
+    state->rigid_layer_backend_failed=false; // new VFS/scene can retry GPU layers
+    state->rigid_layer_overrides.clear(); // remove stale per-entity project overrides
     // Project remount invalidates authored names and frees retained geometry
     // from the previous scene; normal frames keep their scratch capacity.
     state->frame_scratch.reset_project();
@@ -756,7 +972,27 @@ void Viewport::configure_project_sky(std::string_view scene) {
         }
     }
     if(profile.settings.enabled)
-        set_sky_environment(SkyEnvironment(profile.settings));
+        {
+            SkyEnvironment env{profile.settings};
+            if(!profile.weather_preset.empty())
+                env.set_weather_preset(profile.weather_preset,profile.weather_transition_seconds);
+            if(!profile.timecycle.keys.empty())
+                env.configure_timecycle(std::move(profile.timecycle.keys));
+            if(!profile.timecycle.volumes.empty())
+                env.configure_volumes(std::move(profile.timecycle.volumes));
+            if(profile.cloud_profile.configured())
+                env.configure_cloud_profile(std::move(profile.cloud_profile));
+            set_sky_environment(env);
+        }
+}
+
+void Viewport::preview_sky_time(double hour) {
+    // Reuses the active project's immutable curve and spatial modifiers.
+    // Rendering does not own or increment simulation delta.
+    if(!state->sky_environment.settings().enabled)
+        return;
+    state->sky_environment.set_time(hour);
+    set_sky_environment(state->sky_environment);
 }
 
 bool Viewport::supports_gpu_sky() const noexcept {
@@ -765,8 +1001,13 @@ bool Viewport::supports_gpu_sky() const noexcept {
         state->sky_gpu_api->struct_size>=sizeof(NorthStarRenderSkyApi) &&
         state->sky_gpu_api->set_uniforms;
 }
+void Viewport::set_world_wind(SkyWindFrame wind) noexcept {
+    state->world_wind=wind;
+}
+
 void Viewport::set_sky_environment(SkyEnvironment const& environment) {
     state->sky_environment=environment;
+    set_world_wind(environment.wind_frame());
     const bool gpu=supports_gpu_sky();
     if(gpu) {
         auto const snap=environment.snapshot();
@@ -774,10 +1015,13 @@ void Viewport::set_sky_environment(SkyEnvironment const& environment) {
         uniforms.sun_direction[0]=snap.sun_direction.x;
         uniforms.sun_direction[1]=snap.sun_direction.y;
         uniforms.sun_direction[2]=snap.sun_direction.z;
-        uniforms.sun_direction[3]=float(snap.settings.fog_density);
+        uniforms.sun_direction[3]=state->preview_settings.fog?
+            float(snap.settings.fog_density):0.f;
         uniforms.moon_direction[0]=snap.moon_direction.x;
         uniforms.moon_direction[1]=snap.moon_direction.y;
         uniforms.moon_direction[2]=snap.moon_direction.z;
+        uniforms.moon_direction[3]=float(snap.lightning_flash);
+        uniforms.camera_world[3]=float(snap.convective_clouds);
         uniforms.atmosphere[0]=float(snap.daylight);
         uniforms.atmosphere[1]=float(snap.settings.haze);
         uniforms.atmosphere[2]=float(snap.settings.sun_intensity);
@@ -786,14 +1030,59 @@ void Viewport::set_sky_environment(SkyEnvironment const& environment) {
         uniforms.cloud[1]=float(snap.settings.cloud_speed);
         uniforms.cloud[2]=float(snap.flow_phase);
         uniforms.cloud[3]=float(snap.moon_illumination);
+        // The same continuously integrated world wind that drives weather
+        // particles now advects GPU cloud density on D3D12 and Vulkan.
+        uniforms.wind_world[0]=float(snap.wind_offset_x_m*.001);
+        uniforms.wind_world[1]=float(snap.wind_offset_z_m*.001);
+        uniforms.wind_world[2]=float(snap.wind.speed_mps);
+        uniforms.wind_world[3]=float(snap.wind.gust_multiplier);
         uniforms.flags[0]=snap.settings.enabled?1.f:0.f;
         uniforms.flags[1]=snap.settings.sun?1.f:0.f;
         uniforms.flags[2]=snap.settings.moon?1.f:0.f;
         uniforms.flags[3]=snap.settings.clouds?1.f:0.f;
         // Renderer supplies the live camera each frame; the snapshot is
         // world weather state and deliberately contains no camera position.
-        if(!state->sky_gpu_api->set_uniforms(state->renderer,&uniforms))
-            throw state->module->error("GPU Sky constant update failed");
+        const auto* sky_frame=state->sky_frame_api;
+        int updated=0;
+        if(sky_frame && sky_frame->abi_version==NORTHSTARCPP_RENDER_SKY_FRAME_ABI &&
+           sky_frame->struct_size>=sizeof(NorthStarRenderSkyFrameApi) &&
+           sky_frame->set_frame) {
+            constexpr double radians_per_degree=.017453292519943295;
+            const double latitude=snap.settings.latitude_degrees*radians_per_degree;
+            const NorthStarGpuCelestialUniforms celestial{
+                float(std::sin(latitude)),float(std::cos(latitude)),float(snap.sidereal_angle),
+                snap.settings.stars?float(snap.settings.star_density):0.f};
+            updated=sky_frame->set_frame(state->renderer,&uniforms,&celestial);
+        } else {
+            updated=state->sky_gpu_api->set_uniforms(state->renderer,&uniforms);
+        }
+        if(!updated)throw state->module->error("GPU Sky constant update failed");
+        // Additive cloud layer ABI: independent height/wind/density sampled
+        // from the authoritative world SkySnapshot. No renderer-side clock.
+        if(auto const* layers_api=state->sky_layers_api;
+           layers_api && layers_api->abi_version==NORTHSTARCPP_RENDER_SKY_LAYERS_ABI &&
+           layers_api->struct_size>=sizeof(NorthStarRenderSkyLayersApi) &&
+           layers_api->set_layers) {
+            NorthStarGpuCloudLayers gpu_layers{};
+            if(snap.cloud_profile_active) {
+                for(unsigned i=0;i<NORTHSTARCPP_RENDER_CLOUD_LAYERS;++i) {
+                    const auto& authored=snap.cloud_layers[i];
+                    auto& g=gpu_layers.geometry[i];
+                    auto& w=gpu_layers.dynamics[i];
+                    g[0]=static_cast<float>(authored.bottom_km);
+                    g[1]=static_cast<float>(authored.top_km);
+                    g[2]=static_cast<float>(authored.coverage);
+                    g[3]=static_cast<float>(authored.density);
+                    w[0]=static_cast<float>(authored.wind_x);
+                    w[1]=static_cast<float>(authored.wind_z);
+                    w[2]=static_cast<float>(authored.light_scattering);
+                    w[3]=authored.enabled?1.f:0.f;
+                }
+            }
+            if(!layers_api->set_layers(state->renderer,
+                    snap.cloud_profile_active?&gpu_layers:nullptr))
+                throw state->module->error("GPU cloud layers update failed");
+        }
         // One small UBO update per frame; no shader recompilation or texture
         // re-upload when only sun/cloud motion changes.
         if(snap.settings.enabled && state->sky_gpu_uploaded &&
@@ -818,7 +1107,7 @@ void Viewport::set_sky_environment(SkyEnvironment const& environment) {
             try {
                 state->sky_source_layers=viewport_detail::load_sky_source_layers(
                     *state->project_assets,preset);
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [engine.sky] loaded sky.ytd/clouds.ytd preset=%s "
                     "source_layers=4 provider=%s\\n",
                     preset.c_str(),state->module->provider().c_str());
@@ -962,6 +1251,40 @@ void Viewport::set_sky(shared_assets::DrawableResources const& resources)
 
 
 
+std::uint32_t Viewport::preview_gpu_capabilities() const noexcept {
+    if(!state || !state->preview_api ||
+       state->preview_api->abi_version!=NORTHSTARCPP_RENDER_PREVIEW_ABI ||
+       state->preview_api->struct_size<sizeof(NorthStarRenderPreviewApi) ||
+       !state->preview_api->capabilities ||
+       !state->preview_api->set_enabled)return 0u;
+    return state->preview_api->capabilities(state->renderer) &
+           NORTHSTARCPP_PREVIEW_ALL;
+}
+ViewportPreviewSettings Viewport::preview_settings() const noexcept {
+    return state?state->preview_settings:ViewportPreviewSettings{};
+}
+void Viewport::set_preview_settings(ViewportPreviewSettings const& settings) {
+    if(!state)return;
+    auto const caps=preview_gpu_capabilities();
+    std::uint32_t enabled=0u;
+    if(settings.skylight)enabled|=NORTHSTARCPP_PREVIEW_SKYLIGHT;
+    if(settings.directional_light)enabled|=NORTHSTARCPP_PREVIEW_DIRECTIONAL;
+    if(settings.shadows)enabled|=NORTHSTARCPP_PREVIEW_SHADOWS;
+    if(settings.post_process)enabled|=NORTHSTARCPP_PREVIEW_POSTFX;
+    if(settings.exposure)enabled|=NORTHSTARCPP_PREVIEW_EXPOSURE;
+    if(settings.reflections)enabled|=NORTHSTARCPP_PREVIEW_REFLECTIONS;
+    // Provider-neutral light visibility and fog are applied at frame submit.
+    // Unsupported provider passes are left at their established defaults.
+    if(caps && !state->preview_api->set_enabled(
+            state->renderer,(enabled & caps) | (NORTHSTARCPP_PREVIEW_ALL & ~caps)))
+        throw state->module->error("Render preview effect toggle rejected");
+    const bool fog_changed=state->preview_settings.fog!=settings.fog;
+    state->preview_settings=settings;
+    if(fog_changed && supports_gpu_sky() &&
+       state->sky_environment.settings().enabled)
+        set_sky_environment(state->sky_environment);
+}
+
 bool Viewport::supports_postfx() const noexcept {
     return state && state->postfx_api &&
            state->postfx_api->abi_version==NORTHSTARCPP_RENDER_POSTFX_ABI &&
@@ -983,6 +1306,21 @@ std::optional<NorthStarRenderPostFxSettings> Viewport::postfx_settings() const {
     return result;
 }
 
+std::optional<NorthStarMaterialTimingReport>
+Viewport::gpu_material_timing() const {
+    if(!state || !state->material_timing_api ||
+       state->material_timing_api->abi_version!=
+           NORTHSTARCPP_RENDER_MATERIAL_TIMING_ABI ||
+       state->material_timing_api->struct_size<
+           sizeof(NorthStarRenderMaterialTimingApi) ||
+       !state->material_timing_api->read)return std::nullopt;
+    NorthStarMaterialTimingReport report{};
+    report.struct_size=sizeof(report);
+    if(!state->material_timing_api->read(state->renderer,&report) ||
+       !report.valid || report.scope_count>
+           NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES)return std::nullopt;
+    return report;
+}
 std::optional<NorthStarRenderTimingStats> Viewport::gpu_frame_timing() const {
     if(!state || !state->timing_api ||
        state->timing_api->abi_version!=NORTHSTARCPP_RENDER_TIMING_ABI ||

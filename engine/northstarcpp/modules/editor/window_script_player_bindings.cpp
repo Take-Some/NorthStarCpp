@@ -34,14 +34,16 @@ void collect_player_runtime_script_bindings(
        !service.move_z || !service.scene_generation)
         throw std::invalid_argument("Invalid Player domain capabilities");
         bindings.add("controlledEntity",[service](std::string_view json) {
-            if(!runtime_script_contracts::script_args(json).empty() || !service.physics())
+            if(!runtime_script_contracts::script_args(json).empty())
                 throw std::invalid_argument("player.controlledEntity()");
+            if(!service.physics())return std::string("null");
             auto const id=service.physics()->controlled_entity();
             return id?runtime_project_files::script_json_quote(std::to_string(id)):std::string("null");
         });
         bindings.add("viewTarget",[service](std::string_view json) {
-            if(!runtime_script_contracts::script_args(json).empty() || !service.physics())
+            if(!runtime_script_contracts::script_args(json).empty())
                 throw std::invalid_argument("player.viewTarget()");
+            if(!service.physics())return std::string("null");
             const auto id=service.physics()->view_target();
             return id?runtime_project_files::script_json_quote(std::to_string(id))
                      :std::string("null");
@@ -76,14 +78,18 @@ void collect_player_runtime_script_bindings(
             return std::string("null");
         });
         bindings.add("controlledIndex",[service](std::string_view json) {
-            if(!runtime_script_contracts::script_args(json).empty() || !service.physics())
+            if(!runtime_script_contracts::script_args(json).empty())
                 throw std::invalid_argument("player.controlledIndex()");
+            // Player API can be queried during V8 module bootstrap, before
+            // a physics scene exists. No controlled Pawn is a valid state.
+            if(!service.physics())return std::string("-1");
             auto index=service.physics()->controlled_index();
             return index?std::to_string(*index):std::string("-1");
         });
         bindings.add("animationState",[service](std::string_view json) {
-            if(!runtime_script_contracts::script_args(json).empty()||!service.physics())
+            if(!runtime_script_contracts::script_args(json).empty())
                 throw std::invalid_argument("player.animationState()");
+            if(!service.physics())return std::string("null");
             auto frame=service.physics()->player_animation();
             if(!frame)return std::string("null");
             return std::string("{\"pawn\":")+std::to_string(frame->pawn_id)+
@@ -155,11 +161,29 @@ void collect_player_runtime_script_bindings(
             if(!service.motion_tracker || !service.motion_tracker->active())
                 return std::string("null");
             auto const& m=service.motion_tracker->motion();
+            // Keep world velocity for gameplay, and export a second,
+            // support-relative velocity for in-place YCD locomotion.
+            const auto carrier=service.physics()
+                ?service.physics()->player_support_velocity():Vector3{};
+            const float sx=m.grounded?carrier.x:0.f;
+            const float sz=m.grounded?carrier.z:0.f;
+            const float relative_x=m.velocity_x-sx;
+            const float relative_z=m.velocity_z-sz;
             return std::string("{\"pawn\":")+
                 runtime_project_files::script_json_quote(std::to_string(m.pawn))+
                 ",\"state\":"+runtime_project_files::script_json_quote(m.state)+
                 ",\"horizontalSpeed\":"+std::to_string(m.horizontal_speed)+
                 ",\"verticalSpeed\":"+std::to_string(m.vertical_speed)+
+                ",\"velocity\":{\"x\":"+std::to_string(m.velocity_x)+
+                    ",\"y\":"+std::to_string(m.vertical_speed)+
+                    ",\"z\":"+std::to_string(m.velocity_z)+"}"+
+                ",\"supportVelocity\":{\"x\":"+std::to_string(sx)+
+                    ",\"z\":"+std::to_string(sz)+"}"+
+                ",\"relativeVelocity\":{\"x\":"+std::to_string(relative_x)+
+                    ",\"y\":"+std::to_string(m.vertical_speed)+
+                    ",\"z\":"+std::to_string(relative_z)+"}"+
+                ",\"relativeHorizontalSpeed\":"+
+                    std::to_string(std::hypot(relative_x,relative_z))+
                 ",\"fallDistance\":"+std::to_string(m.fall_distance)+
                 ",\"impactSpeed\":"+std::to_string(m.impact_speed)+
                 ",\"grounded\":"+(m.grounded?"true":"false")+
@@ -231,8 +255,22 @@ void collect_player_runtime_script_bindings(
             auto idx=service.physics()->controlled_index();
             if(!idx || *idx>=objects.size())
                 throw std::runtime_error("No possessed Pawn in scene");
-            auto const eye=gameplay::camera_anchor(
+            Vector3 eye=gameplay::camera_anchor(
                 service.physics()->scene(),objects[*idx].node.id,*service.eye_height);
+            // Jolt's head, not the frozen sensor, is camera authority
+            // during Endorphin. The existing camera rig smooths the result.
+            auto const actor=objects[*idx].node.id;
+            if(service.physics()->ragdoll_motor_suspended(actor)) {
+                auto physical=service.physics()->ragdoll_pose(actor,16);
+                if(physical &&physical->size()>4) {
+                    auto const& head=(*physical)[4];
+                    if(std::isfinite(head.position[0]) &&
+                       std::isfinite(head.position[1]) &&
+                       std::isfinite(head.position[2]))
+                        eye={head.position[0],head.position[1]+.12f,
+                             head.position[2]};
+                }
+            }
             return std::string("{\"x\":")+std::to_string(eye.x)+
                 ",\"y\":"+std::to_string(eye.y)+
                 ",\"z\":"+std::to_string(eye.z)+"}";

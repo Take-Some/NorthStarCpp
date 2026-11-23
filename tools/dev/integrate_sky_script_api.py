@@ -105,7 +105,7 @@ change(rel,
         drawable?:string; // VFS asset reference, e.g. worlds/sky.ydd@layer
         preset?:string;
         enabled?:boolean;paused?:boolean;''')
-manifest=ROOT/"Projects/AbbyPistolDemo/northstarcpp.project.json"
+manifest=ROOT.parent/"Projects/AbbyPistolDemo/northstarcpp.project.json"
 def main():
     apply="--apply" in sys.argv
     print("Validated",len(changes),"engine.sky API source files")

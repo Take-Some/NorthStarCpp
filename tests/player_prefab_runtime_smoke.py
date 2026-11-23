@@ -65,7 +65,7 @@ Events.on("stop", () => save("scripting_stop", {phase:"stop",frames}));
 def verify(player: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="northstar-prefab-qa-") as td:
         project=Path(td)/"project"
-        shutil.copytree(ROOT/"Projects/NorthStarFirstPersonPlatform",project)
+        shutil.copytree(ROOT.parent/"Projects/NorthStarFirstPersonPlatform",project)
         # Source of truth: scripts are project assets. Do not write parallel
         # legacy project/scripts files that the runtime correctly ignores.
         (project/"assets/scripts").mkdir(parents=True,exist_ok=True)

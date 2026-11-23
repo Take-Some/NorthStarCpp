@@ -36,11 +36,13 @@ int main(int argc,char** argv) {
         CameraTarget target;
         target.eye={0.f,1.6f,0.f};
         target.ignore_object=0;
-        director.update(0.f,target);
+        check(director.update(0.f,target).director_mode==CameraMode::first_person,
+              "Render pose lost authoritative FPS camera mode");
         director.push_shot(shot("ui.preview",10,14.f));
         check(director.shot_count()==1,"First shot was not registered");
         auto pose=director.update(.016f,target);
         check(director.active_shot()=="ui.preview" &&
+              pose.director_mode==CameraMode::cinematic &&
               near(pose.position.x,14.f) &&
               near(pose.fov_y_degrees,65.f),
               "Cinema shot did not override active gameplay camera");
@@ -83,6 +85,8 @@ int main(int argc,char** argv) {
         CameraDirector blending(smooth);
         blending.set_mode(CameraMode::third_person,0.f);
         auto gameplay=blending.update(0.f,target);
+        check(gameplay.director_mode==CameraMode::third_person,
+              "Orbiting camera must not activate a saved FPS visual mode");
         blending.push_shot(shot("cinema.slow",50,23.f,.4f));
         auto halfway=blending.update(.2f,target);
         check(halfway.position.x>gameplay.position.x &&
@@ -128,7 +132,7 @@ int main(int argc,char** argv) {
         namespace fs=std::filesystem;
         AssetManager assets;
         auto content=fs::u8path(argv[1])/
-            "Projects/NorthStarFirstPersonPlatform/assets";
+            "../Projects/NorthStarFirstPersonPlatform/assets";
         assets.mount_directory("",content,100);
         auto authored=load_camera_presets(assets);
         check(authored.size()==2 &&

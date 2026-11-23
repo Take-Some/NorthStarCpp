@@ -7,13 +7,14 @@ without claiming to decode the game's codec or fabricate a NorthStar YCD.
 import argparse, hashlib, json, re, struct, sys
 from pathlib import Path
 from native_mesh_preview import BASE
+from shared_asset_locations import ELLIE_SOURCE
 from native_pak import NaughtyDogPak, PakError
 
 MAGIC=bytes.fromhex("020143414c1bbe5a")
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--input",type=Path,default=BASE/"source/actor97/ellie-skel.pak")
-    ap.add_argument("--output",type=Path,default=BASE/"source/native_animations")
+    ap.add_argument("--input",type=Path,default=ELLIE_SOURCE/"actor97/ellie-skel.pak")
+    ap.add_argument("--output",type=Path,default=ELLIE_SOURCE/"native_animations")
     ap.add_argument("--force",action="store_true")
     opts=ap.parse_args()
     try:

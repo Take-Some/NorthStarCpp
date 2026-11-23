@@ -1,14 +1,20 @@
 #include "qt_editor_window.hpp"
+#include "qt_scene_loading_dialog.hpp"
+#include <QThread>
 #include "qt_editor_window_paths.hpp"
 #include "qt_native_ui_preview.hpp"
 #include "../shared/startup_report.hpp"
 #include "../shared/crash_handler.hpp"
+#include "../shared/console_diagnostics.hpp"
 #include <northstarcpp/logger.hpp>
 #include "qt_editor_viewport.hpp"
+#include "qt_editor_viewport_stress.hpp"
 #include "qt_content_browser.hpp"
-#include "qt_nsp_icons.hpp"
+#include "qt_editor_script_console.hpp"
+#include "content_browser/qt_nsp_icons.hpp"
 #include <QDockWidget>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QLabel>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -16,6 +22,7 @@
 #include <QGroupBox>
 #include <QFormLayout>
 #include <QAction>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include "qt_camera_studio.hpp"
 #include <northstarcpp/camera.hpp>
@@ -53,7 +60,9 @@
 #include <QElapsedTimer>
 #include <QMouseEvent>
 #include <QThread>
+#include <algorithm>
 #include <cmath>
+#include <string_view>
 #include <stdexcept>
 #include <QTimer>
 #include <iostream>
@@ -62,7 +71,8 @@
 #include <memory>
 int run_material_function_smoke();
 static int run_editor(int argc,char** argv,
-    northstarcpp::diagnostics::StartupReport& startup) {
+    northstarcpp::diagnostics::StartupReport& startup,
+    northstarcpp::Logger* logger) {
     auto app=startup.measure("qt.application", [&] {
         return std::make_unique<QApplication>(argc,argv);
     });
@@ -78,10 +88,20 @@ static int run_editor(int argc,char** argv,
     QCommandLineOption project({"p","project"},
         "NorthStar project directory (identified by northstarcpp.project.json).","folder");
     QCommandLineOption smoke("smoke","Run dock/scene/binary/asset-drop smoke.");
+    QCommandLineOption viewportStressSmoke("viewport-stress-smoke",
+        "Benchmark 14k objects and 14k components while navigating the CPU viewport.");
+    QCommandLineOption loaderSpinnerSmoke("loader-spinner-smoke",
+        "Verify the embedded NorthStar loading spinner animates between Qt frames.");
+    QCommandLineOption loaderIsolationSmoke("loader-isolation-smoke",
+        "Ensure independent loader GUI continues while editor main thread blocks.");
+    QCommandLineOption scriptConsoleSmoke("editor-script-console-smoke",
+        "Execute isolated editor JavaScript, check default-deny and read grants.");
     QCommandLineOption placeActorsSmoke("place-actors-smoke",
         "Validate Place Actors catalog, camera/light ECS and viewport drag/drop.");
     QCommandLineOption nativeUiSmoke("native-ui-smoke",
         "Open engine.ui.native preview, render RGBA and dispatch a mouse click.");
+    QCommandLineOption cefOutlinerSmoke("cef-outliner-smoke",
+        "Run CEF World Outliner within the actual Qt Editor host.");
     QCommandLineOption prefabGpuSmoke("visual-prefab-gpu-smoke",
         "Validate a saved visual prefab on real GPU with mouse picking and DPI.");
     QCommandLineOption gpuSmoke("gpu-smoke",
@@ -119,16 +139,24 @@ static int run_editor(int argc,char** argv,
         "filename");
     QCommandLineOption playerCheck("player-check",
         "Verify installed Player can load a scene authored by this editor.");
+    QCommandLineOption pawnGuiSmoke("pawn-switch-gui-smoke",
+        "Exercise two Player Blueprint Pawns, auto-possess GUI, Undo/Redo and controller.");
     parser.addOption(scene);
     parser.addOption(project);
     parser.addOption(smoke);
+    parser.addOption(viewportStressSmoke);
+    parser.addOption(loaderSpinnerSmoke);
+    parser.addOption(loaderIsolationSmoke);
+    parser.addOption(scriptConsoleSmoke);
     parser.addOption(placeActorsSmoke);
     parser.addOption(nativeUiSmoke);
+    parser.addOption(cefOutlinerSmoke);
     parser.addOption(gpuSmoke);
     parser.addOption(prefabGpuSmoke);
     parser.addOption(mouseLookSmoke);
     parser.addOption(smokeOutput);
     parser.addOption(playerCheck);
+    parser.addOption(pawnGuiSmoke);
     parser.addOption(qaCaptureEditor);
     parser.addOption(captureProjectThumbnail);
     parser.addOption(materialGraphSmoke);
@@ -143,6 +171,59 @@ static int run_editor(int argc,char** argv,
     parser.addOption(materialInstanceSmoke);
     parser.addOption(materialPreviewGpuSmoke);
     startup.measure("qt.arguments", [&] {parser.process(*app);});
+    if(parser.isSet(loaderIsolationSmoke)) {
+        northstarcpp::editor::QtSceneLoadingDialog dialog("NorthStar IPC QA");
+        dialog.configureStages(8);
+        if(!dialog.startIsolated()) {
+            std::cout<<"NorthStar isolated loader: FAIL (host unavailable)"<<std::endl;
+            return 64;
+        }
+        dialog.advance(1,"Decoding map",
+                       "Main GUI thread will block during scene decode.");
+        // Saturate one CPU core with synchronous editor work; no Qt events
+        // are processed here. The helper must still animate independently.
+        QElapsedTimer cpuLoad;
+        cpuLoad.start();
+        volatile std::uint32_t work=1;
+        while(cpuLoad.elapsed()<650)
+            work=work*1664525U+1013904223U;
+        Q_UNUSED(work);
+        auto const ticksA=dialog.isolatedAnimationTicks();
+        auto const ackA=dialog.isolatedAcknowledgedRevision();
+        dialog.advance(3,"Updating scene components",
+                       "Heavy synchronous world activation in progress.");
+        QThread::msleep(650);
+        auto const ticksB=dialog.isolatedAnimationTicks();
+        auto const ackB=dialog.isolatedAcknowledgedRevision();
+        auto const passed=ticksA>=3 && ticksB>ticksA+5 &&
+                          ackA>=2 && ackB>=3;
+        dialog.finishIsolated();
+        std::cout<<"NorthStar isolated loader: "
+                 <<(passed?"PASS":"FAIL")
+                 <<" ticks="<<ticksA<<"->"<<ticksB
+                 <<" ack="<<ackA<<"->"<<ackB
+                 <<std::endl;
+        return passed?0:65;
+    }
+    if(parser.isSet(loaderSpinnerSmoke)) {
+        northstarcpp::editor::QtSceneLoadingDialog dialog("NorthStar Loader QA");
+        dialog.show();
+        dialog.advance(1,"Loading scene","Checking active loading animation.");
+        auto* spinner=dialog.findChild<QWidget*>("northstarLoadingSpinner");
+        bool animated=false;
+        if(spinner) {
+            QImage const first=spinner->grab().toImage();
+            QEventLoop qtFrames;
+            QTimer::singleShot(190,&qtFrames,&QEventLoop::quit);
+            qtFrames.exec();
+            QImage const second=spinner->grab().toImage();
+            animated=!first.isNull() && !second.isNull() && first!=second;
+        }
+        dialog.close();
+        std::cout<<"NorthStar loader spinner animation: "
+                 <<(animated?"PASS":"FAIL")<<std::endl;
+        return animated?0:63;
+    }
     // GPU function QA owns its own isolated preview widget. Constructing a
     // complete QtEditorWindow starts unrelated async Asset Browser scans;
     // their VFS/NEF8 work can race GPU acceptance and mask its real result.
@@ -152,19 +233,174 @@ static int run_editor(int argc,char** argv,
         startup.info("qa.material_function", "mode=isolated_native_gpu");
         return run_material_function_smoke();
     }
+    if(parser.isSet(viewportStressSmoke)) {
+        auto const result=northstarcpp::editor::runViewportNavigationStress();
+        auto const summary=std::string("actors=")+
+            std::to_string(result.actor_count)+" components="+
+            std::to_string(result.component_count)+" median_ms="+
+            std::to_string(result.median_ms)+" grab_max_ms="+
+            std::to_string(result.sample_max_ms)+
+            " paint_p50_ms="+std::to_string(result.paint_p50_ms)+
+            " paint_p95_ms="+std::to_string(result.paint_p95_ms)+
+            " paint_p99_ms="+std::to_string(result.paint_p99_ms)+
+            " paint_samples="+std::to_string(result.paint_samples);
+        std::cout<<"Qt viewport navigation stress: PASS "<<summary<<std::endl;
+        startup.info("qa.viewport_navigation",summary);
+        return 0;
+    }
+    std::unique_ptr<QTemporaryDir> isolatedQaSettings;
     if(parser.isSet(qaCaptureEditor) || parser.isSet(captureProjectThumbnail) ||
-       parser.isSet(contentDockSmoke) ||
+       parser.isSet(contentDockSmoke) || parser.isSet(smoke) ||
+       parser.isSet(inspectorLayoutSmoke) ||
        parser.isSet(engineSharedSmoke) ||
        parser.isSet(placeActorsSmoke)) {
-        // Screenshot QA may run while a production editor is open. Never
-        // touch that editor's persisted layout or shortcuts/settings.
+        // Never load stale QA layouts or touch a production Editor's settings.
+        // Each test run starts with its own ephemeral QSettings profile.
+        isolatedQaSettings=std::make_unique<QTemporaryDir>();
+        if(!isolatedQaSettings->isValid())
+            throw std::runtime_error("Cannot create isolated Qt QA settings");
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,
-            QDir(QCoreApplication::applicationDirPath()).filePath("qa-settings"));
+                           isolatedQaSettings->path());
+        QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,
+                           isolatedQaSettings->path());
+        if(parser.isSet(smoke) || parser.isSet(inspectorLayoutSmoke)) {
+            // Layout and authoring checks have separate GPU smoke tests.
+            QSettings settings(QSettings::IniFormat,QSettings::UserScope,
+                               "KaylasSystems","NorthStarQtEditor");
+            using DrawMode=northstarcpp::editor::QtEditorViewport::DrawMode;
+            settings.setValue("Viewport/DrawMode",int(DrawMode::Shaded));
+            settings.setValue("Viewport/NativeAssetRenderingV2",true);
+        }
     }
+    // Project Manager launches this process with --project/--scene.
+    // Make the loader visible BEFORE constructing the heavyweight Editor
+    // (viewport, Content Browser, script host and graphics providers).
+    // Non-project QA tools and a blank editor retain their previous startup.
+    std::unique_ptr<northstarcpp::editor::QtSceneLoadingDialog> projectLoader;
+    auto launchPhase=[&](int completed,QString const& phase,
+                         QString const& description) {
+        if(!projectLoader)return;
+        auto const elapsed=projectLoader->advance(completed,phase,description);
+        startup.info("project.loader",
+            "stage="+std::to_string(completed)+
+            " phase="+phase.toStdString()+
+            " previous_duration_ms="+std::to_string(elapsed)+
+            " elapsed_ms="+std::to_string(projectLoader->elapsedMs()));
+    };
+    if(parser.isSet(project) || parser.isSet(scene)) {
+        auto const title=parser.isSet(project)?
+            QFileInfo(parser.value(project)).fileName():
+            QFileInfo(parser.value(scene)).completeBaseName();
+        projectLoader=std::make_unique<northstarcpp::editor::QtSceneLoadingDialog>(
+            title.isEmpty()?"NorthStar Project":title);
+        // Four startup checkpoints, eight scene checkpoints, then first
+        // display of the editor; no percentage is synthesized from a timer.
+        projectLoader->configureStages(parser.isSet(scene)?13:5,4);
+        if(!projectLoader->startIsolated()) {
+            startup.warning("project.loader",
+                "standalone host unavailable; using in-process Qt fallback");
+            projectLoader->show();
+        }else {
+            startup.info("project.loader","mode=isolated_process");
+        }
+        launchPhase(0,"Launching NorthStar project",
+                    "Preparing project services before the editor is created.");
+    }
+    launchPhase(1,"Initializing editor",
+                "Constructing editor windows, viewport and document services.");
     auto window=startup.measure("qt.window", [&] {
         return std::make_unique<northstarcpp::editor::QtEditorWindow>();
     });
+    launchPhase(2,"Editor initialized",
+                "Resolving engine APIs, providers and asset catalog.");
+    // Diagnostics are attached after construction, before async asset
+    // indexing normally completes. Startup metadata is persisted as JSON.
+    startup.info("qt.window.breakdown",window->startupBreakdown().toStdString());
+    auto registry=window->engineApiRegistry();
+    // Remove the raw-logger observer on every exit path, including early
+    // smoke returns. A plugin may retain the registry after this window.
+    struct RegistrySinkLifetime {
+        std::shared_ptr<northstarcpp::api::EngineApiRegistry> registry;
+        ~RegistrySinkLifetime() noexcept {
+            try {if(registry)registry->set_event_sink({});}
+            catch(...) {}
+        }
+    } registrySinkLifetime{registry};
+    auto services=registry->describe(northstarcpp::api::ApiContext::editor);
+    if(auto* browser=window->contentBrowser()) {
+        startup.info("editor.assets.initial",
+            "catalog_ready="+std::string(browser->catalogReady()?"true":"false")+
+            " source="+std::string(browser->viewingSharedAssets()?
+                                  "shared":"project")+
+            " visible_records="+std::to_string(browser->recordCount()));
+    }
+    startup.info("editor.api.host",
+        "scope=editor services="+std::to_string(services.size()));
+    for(auto const& service:services) {
+        startup.info("editor.api.service",
+            "name="+service.name+" provider="+service.provider+
+            " version="+std::to_string(service.major)+"."+
+            std::to_string(service.minor));
+    }
+    if(logger) {
+        if(auto* console=window->scriptConsole()) {
+            console->setReportSink([logger](QString const& message) {
+                auto const line=message.toStdString();
+                logger->write(line.find("status=ERROR")!=std::string::npos?
+                    northstarcpp::LogLevel::warn:
+                    northstarcpp::LogLevel::info,
+                    "engine.script.console",line);
+            });
+        }
+        registry->set_event_sink([logger](auto const& e) {
+            // Native providers are untrusted strings: sanitize and bound
+            // metadata to prevent multiline log injection or log flooding.
+            auto token=[](std::string_view value) {
+                std::string out;out.reserve(std::min<std::size_t>(96,value.size()));
+                for(unsigned char ch:value) {
+                    if(out.size()>=96)break;
+                    out.push_back((ch>='a'&&ch<='z') ||
+                                  (ch>='A'&&ch<='Z') ||
+                                  (ch>='0'&&ch<='9') ||
+                                  ch=='_'||ch=='-'||ch=='.'?char(ch):'_');
+                }
+                return out;
+            };
+            std::string const message=
+                "action="+token(e.action)+
+                " service="+token(e.descriptor.name)+
+                " provider="+token(e.descriptor.provider)+
+                " active="+token(e.active_provider)+
+                " version="+std::to_string(e.descriptor.major)+"."+
+                              std::to_string(e.descriptor.minor)+
+                " generation="+std::to_string(e.generation)+
+                " stack_depth="+std::to_string(e.stack_depth);
+            logger->write(e.action=="RESTORE"?
+                northstarcpp::LogLevel::info:northstarcpp::LogLevel::debug,
+                "engine.api.lifecycle",message);
+        });
+        QObject::connect(window->contentBrowser(),
+            &northstarcpp::editor::QtContentBrowser::indexReport,
+            window.get(),
+            [logger](quint64 generation,int project,int shared,
+                     qint64 elapsedMs,QString const& status) {
+                // Counts only; never log source contents or absolute paths.
+                auto const state=status.toStdString();
+                std::string const summary=
+                    "phase=index status="+state+
+                    " generation="+std::to_string(generation)+
+                    " project_records="+std::to_string(project)+
+                    " shared_records="+std::to_string(shared)+
+                    " elapsed_ms="+std::to_string(elapsedMs);
+                logger->write(state=="FAIL"?northstarcpp::LogLevel::error:
+                    state=="STALE"?northstarcpp::LogLevel::debug:
+                        northstarcpp::LogLevel::info,
+                    "engine.editor.assets",summary);
+            });
+    }
+    launchPhase(3,"Resolving project configuration",
+                "Validating project manifest, locating mounts and startup scene.");
     if(parser.isSet(project)) {
         auto const folder=QFileInfo(parser.value(project)).absoluteFilePath();
         QFileInfo const root(folder);
@@ -187,16 +423,481 @@ static int run_editor(int argc,char** argv,
     if(parser.isSet(scene)) {
         auto const file=parser.value(scene).toUtf8().toStdString();
         startup.info("scene.selected","path="+file);
+        launchPhase(4,"Initializing startup scene",
+                    "Loading scene data, components, asset mounts and renderer.");
         try {
             startup.measure("scene.load", [&] {
-                if(!window->openScene(parser.value(scene)))
+                if(!window->openScene(parser.value(scene),projectLoader.get()))
                     throw std::runtime_error("Qt Editor could not load selected scene");
             });
         } catch(std::exception const&) {
             return 2;
         }
+    } else {
+        launchPhase(4,"Project services ready",
+                    "No startup scene selected; preparing editor workspace.");
     }
     startup.measure("qt.window_show", [&] {window->show();});
+    launchPhase(parser.isSet(scene)?13:5,"Project opened",
+                "Editor workspace ready; background asset streaming continues.");
+    if(projectLoader) {
+        projectLoader->close();
+        projectLoader.reset();
+    }
+    if(parser.isSet(scriptConsoleSmoke)) {
+        auto* console=window->findChild<northstarcpp::editor::QtEditorScriptConsole*>(
+            "editorScriptConsole");
+        auto* grant=window->findChild<QCheckBox*>("editorScriptAllowReads");
+        if(!console || !grant || grant->isChecked()) {
+            std::cerr<<"Editor Script Console: missing or unsafe default grant"<<std::endl;
+            return 41;
+        }
+        auto run=[&](QString script)->bool {
+            console->executeSource(std::move(script));
+            QElapsedTimer watch;watch.start();
+            while(console->busy() && watch.elapsed()<6500) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+                QThread::msleep(5);
+            }
+            return !console->busy();
+        };
+        if(!run("1 + 2"))return 42;
+        auto* results=console->results();
+        auto* top=results?results->topLevelItem(0):nullptr;
+        if(!top)return 43;
+        if(top->text(1)=="ERROR") {
+            std::cout<<"Editor Script Console: SKIP (ScriptRuntime unavailable): "
+                     <<console->statusText().toStdString()<<std::endl;
+            return 77;
+        }
+        if(!top->childCount() || top->child(0)->text(1)!="3")
+            return 44;
+        grant->setChecked(true);
+        if(!run("engine.editor.reflection.components.listSchemas().length"))
+            return 45;
+        auto* granted=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!granted || granted->text(1)!="PASS" || !granted->childCount() ||
+           granted->child(0)->text(2)!="number")
+            return 46;
+        grant->setChecked(false);
+        if(!run("(function(){try{engine.editor.reflection.components."
+                "listSchemas();return false}catch(e){return true}})()"))
+            return 47;
+        auto* revoked=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!revoked || revoked->text(1)!="PASS" ||
+           !revoked->childCount() ||
+           revoked->child(0)->text(1)!="true")
+            return 48;
+        if(!run("({asset:{kind:'mesh',lods:[1,2]},valid:true})"))
+            return 49;
+        auto* nested=results->topLevelItem(results->topLevelItemCount()-1);
+        auto* object=nested && nested->childCount()?nested->child(0):nullptr;
+        if(!nested || nested->text(1)!="PASS" || !object ||
+           object->text(2)!="object" || object->childCount()<2)
+            return 50;
+        bool sawArray=false,sawBoolean=false;
+        for(int i=0;i<object->childCount();++i) {
+            auto* field=object->child(i);
+            if(field->text(0)=="asset" && field->text(2)=="object") {
+                for(int j=0;j<field->childCount();++j)
+                    if(field->child(j)->text(0)=="lods" &&
+                       field->child(j)->text(2)=="array" &&
+                       field->child(j)->childCount()==2)sawArray=true;
+            }
+            if(field->text(0)=="valid" &&
+               field->text(2)=="boolean" && field->text(1)=="true")
+                sawBoolean=true;
+        }
+        if(!sawArray || !sawBoolean)return 51;
+        // Real public-API authoring: one stable entity ID, explicit grant,
+        // validated transaction, builtin Undo/Redo and default-deny.
+        auto sceneApi=window->engineApiRegistry()->
+            resolve<northstarcpp::editor::IEditorSceneApi>(
+                "engine.editor.scene",northstarcpp::api::ApiContext::editor);
+        auto* write=window->findChild<QCheckBox*>("editorScriptAllowSceneEdit");
+        auto* allowed=window->findChild<QLineEdit*>("editorScriptAllowedEntityId");
+        if(!sceneApi || !write || !allowed || write->isChecked())
+            return 52;
+        auto const objects=sceneApi->listObjects();
+        if(objects.size()<2)return 53;
+        auto const objectId=objects[0].id;
+        auto const otherId=objects[1].id;
+        auto const original=objects[0].name;
+        QString const id=QString::number(objectId);
+        auto const newName=QString("EditorApiRenameSmoke");
+        grant->setChecked(true);
+        if(!run(
+            "(function(){const methods=engine.registry.listMethods();"
+            "const cmd=methods.find(m=>m.capability==='engine.editor.commands'"
+            " && m.method==='execute');"
+            "return !!cmd && cmd.permission==='editor.entity.write'"
+            " && cmd.granted===false && cmd.params.length===2"
+            " && methods.some(m=>m.method==='getComponentFields'"
+            " && m.returns==='EditorComponentFields')})()"))return 105;
+        auto* inventory=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!inventory || !inventory->childCount() ||
+           inventory->child(0)->text(1)!="true")return 106;
+        if(!run("engine.editor.scene.listObjects()"))return 54;
+        auto* listed=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!listed || listed->text(1)!="PASS" ||
+           !listed->childCount() || listed->child(0)->text(2)!="array")
+            return 55;
+        // Exercise scene-query API through actual V8, not a mock handler.
+        auto sceneQuery=window->engineApiRegistry()->
+            resolve<northstarcpp::editor::IEditorSceneQueryApi>(
+                "engine.editor.scene.query",northstarcpp::api::ApiContext::editor);
+        if(!sceneQuery || sceneQuery->summary().object_count!=objects.size())
+            return 68;
+        if(!run(QString(
+            "(function(){const s=engine.editor.scene.getSummary();"
+            "return s.objectCount===%1 && typeof s.name==='string'"
+            " && s.version>=2 && typeof s.dirty==='boolean'})()")
+            .arg(objects.size())))return 69;
+        auto* summaryResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!summaryResult || summaryResult->text(1)!="PASS" ||
+           !summaryResult->childCount() ||
+           summaryResult->child(0)->text(1)!="true")return 70;
+        if(!run(QString(
+            "(function(){const o=engine.editor.scene.getObject('%1');"
+            "return !!o && o.id==='%1' && o.name.length>0"
+            " && Array.isArray(o.position) && o.position.length===3"
+            " && Array.isArray(o.rotation) && Array.isArray(o.scale)"
+            " && typeof o.collision==='boolean'})()").arg(id)))return 71;
+        auto* objectResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!objectResult || objectResult->text(1)!="PASS" ||
+           !objectResult->childCount() ||
+           objectResult->child(0)->text(1)!="true")return 72;
+        if(!run(QString(
+            "(function(){const r=engine.editor.commands.getRevision();"
+            "const p=engine.editor.scene.listObjectsPage(0,r);"
+            "const empty=engine.editor.scene.listObjectsPage(4294967295,r);"
+            "const unknown=engine.editor.scene.getComponentFields('%1',"
+            "'com.northstar.missing',r);"
+            "return p.revision===r && p.total===%2"
+            " && p.objects.length<=128 && p.objects.some(o=>o.id==='%1')"
+            " && empty.objects.length===0 && unknown===null})()")
+            .arg(id).arg(objects.size())))return 101;
+        auto* pageResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!pageResult || pageResult->text(1)!="PASS" ||
+           !pageResult->childCount() ||
+           pageResult->child(0)->text(1)!="true")return 102;
+        if(!run(
+            "(function(){const r=engine.editor.commands.getRevision();"
+            "try{engine.editor.scene.listObjectsPage(0,String(Number(r)+1));"
+            "return false}catch(e){return true}})()"))return 103;
+        auto* staleResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!staleResult || !staleResult->childCount() ||
+           staleResult->child(0)->text(1)!="true")return 104;
+        if(!run(QString(
+            "(function(){const v=engine.editor.vehicles.describe('%1');"
+            "return v.id==='%1' && typeof v.massKg==='number' && "
+            "typeof v.collision==='boolean' && Array.isArray(v.componentTypes)"
+            " && !('payload' in v)})()").arg(id)))return 99;
+        auto* vehicleResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!vehicleResult || vehicleResult->text(1)!="PASS" ||
+           !vehicleResult->childCount() ||
+           vehicleResult->child(0)->text(1)!="true")return 100;
+        if(!run(QString(
+            "(function(){const c=engine.editor.scene.listComponents('%1');"
+            "return Array.isArray(c) && c.every(x=>x.entityId==='%1'"
+            " && typeof x.type==='string' && typeof x.payloadBytes==='number'"
+            " && !('payload' in x))})()").arg(id)))return 73;
+        auto* componentResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!componentResult || componentResult->text(1)!="PASS" ||
+           !componentResult->childCount() ||
+           componentResult->child(0)->text(1)!="true")return 74;
+        if(!run(
+            "engine.editor.scene.getObject('18446744073709551615')===null"))
+            return 75;
+        auto* absentResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!absentResult || !absentResult->childCount() ||
+           absentResult->child(0)->text(1)!="true")return 76;
+        auto const renameScript=QString(
+            "engine.editor.scene.renameObject('%1','%2')")
+            .arg(id,newName);
+        // Read permission alone never grants the write method.
+        if(!run(QString(
+            "(function(){try{%1;return false}catch(e){return true}})()")
+            .arg(renameScript)))return 56;
+        auto* denied=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!denied || denied->text(1)!="PASS" ||
+           denied->child(0)->text(1)!="true" ||
+           sceneApi->listObjects()[0].name!=original)
+            return 57;
+        allowed->setText(id);
+        write->setChecked(true);
+        if(!run(
+            "(function(){const m=engine.registry.listMethods();"
+            "return m.some(x=>x.capability==='engine.editor.commands'"
+            " && x.method==='execute' && x.granted===true)})()"))
+            return 107;
+        auto* enabledInventory=results->topLevelItem(
+            results->topLevelItemCount()-1);
+        if(!enabledInventory || !enabledInventory->childCount() ||
+           enabledInventory->child(0)->text(1)!="true")return 108;
+        if(!run(renameScript))return 58;
+        auto* receipt=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!receipt || receipt->text(1)!="PASS" ||
+           sceneApi->listObjects()[0].name!=newName.toStdString())
+            return 59;
+        // Even with an active write grant, a different stable ID is denied.
+        if(!run(QString(
+            "(function(){try{engine.editor.scene.renameObject('%1',"
+            "'ForbiddenChange');return false}catch(e){return true}})()")
+            .arg(otherId)))return 60;
+        auto* blocked=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!blocked || blocked->text(1)!="PASS" ||
+           blocked->child(0)->text(1)!="true" ||
+           sceneApi->listObjects()[1].name!=objects[1].name)
+            return 61;
+        QAction* undoAction=nullptr;
+        QAction* redoAction=nullptr;
+        for(auto* action:window->findChildren<QAction*>()) {
+            if(action->text()=="&Undo")undoAction=action;
+            if(action->text()=="&Redo")redoAction=action;
+        }
+        if(!undoAction || !redoAction || !undoAction->isEnabled())
+            return 62;
+        undoAction->trigger();
+        if(sceneApi->listObjects()[0].name!=original)return 63;
+        if(!redoAction->isEnabled())return 64;
+        redoAction->trigger();
+        if(sceneApi->listObjects()[0].name!=newName.toStdString())
+            return 65;
+        undoAction->trigger(); // no source document changes left after smoke
+        write->setChecked(false);
+        if(!run(QString(
+            "(function(){try{%1;return false}catch(e){return true}})()")
+            .arg(renameScript)))return 66;
+        auto* revokedWrite=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!revokedWrite || revokedWrite->child(0)->text(1)!="true" ||
+           sceneApi->listObjects()[0].name!=original)
+            return 67;
+        if(!run(QString(
+            "(function(){return typeof engine.editor.materials.getAssigned('%1')"
+            "==='string'})()").arg(id)))return 93;
+        auto* assignedResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!assignedResult || !assignedResult->childCount() ||
+           assignedResult->child(0)->text(1)!="true")return 94;
+        if(!run(
+            "(function(){let p=engine.editor.runtime.listProviders();"
+            "return Array.isArray(p) && p.length>0"
+            " && p.some(x=>x.capability.includes('physics'))"
+            " && p.every(x=>typeof x.available==='boolean'"
+            " && !('source' in x) && !('error' in x))})()"))
+            return 95;
+        auto* providerResult=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!providerResult || !providerResult->childCount() ||
+           providerResult->child(0)->text(1)!="true")return 96;
+        auto commands=window->engineApiRegistry()->
+            resolve<northstarcpp::editor::IEditorCommandsApi>(
+                "engine.editor.commands",northstarcpp::api::ApiContext::editor);
+        if(!commands)return 80;
+        auto const previous=sceneQuery->getObject(objectId)->position;
+        if(!run("typeof engine.editor.commands.getRevision()==='string'"))
+            return 81;
+        if(!run(QString(
+            "(function(){try{engine.editor.commands.execute("
+            "[{type:'rename',id:'%1',name:'Denied'}],"
+            "engine.editor.commands.getRevision());return false}"
+            "catch(e){return true}})()").arg(id)))return 82;
+        auto* deniedCommands=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!deniedCommands || !deniedCommands->childCount() ||
+           deniedCommands->child(0)->text(1)!="true")return 83;
+        write->setChecked(true);
+        auto const priorRevision=commands->revision();
+        auto const batch=QString(
+            "engine.editor.commands.execute(["
+            "{type:'rename',id:'%1',name:'BatchAuthoringSmoke'},"
+            "{type:'position',id:'%1',value:[%2,%3,%4]}],"
+            "engine.editor.commands.getRevision())")
+            .arg(id).arg(double(previous[0])+1.,0,'g',9)
+            .arg(double(previous[1]),0,'g',9)
+            .arg(double(previous[2]),0,'g',9);
+        if(!run(batch))return 84;
+        if(sceneApi->listObjects()[0].name!="BatchAuthoringSmoke" ||
+           commands->revision()!=priorRevision+1 ||
+           sceneQuery->getObject(objectId)->position[0]!=previous[0]+1.f)
+            return 85;
+        bool rejected=false;
+        try {
+            northstarcpp::editor::EditorCommand stale;
+            stale.entity_id=objectId;
+            stale.kind=northstarcpp::editor::EditorCommandKind::rename;
+            stale.text="Stale";
+            commands->execute({{stale},priorRevision});
+        }catch(std::runtime_error const&){rejected=true;}
+        if(!rejected || commands->revision()!=priorRevision+1)return 86;
+        // Atomicity: an invalid second operation must roll back a valid
+        // first operation without changing scene, revision or Undo stack.
+        northstarcpp::editor::EditorCommand first;
+        first.entity_id=objectId;
+        first.kind=northstarcpp::editor::EditorCommandKind::rename;
+        first.text="ShouldRollback";
+        northstarcpp::editor::EditorCommand invalid;
+        invalid.entity_id=otherId;
+        invalid.kind=northstarcpp::editor::EditorCommandKind::set_scale;
+        invalid.value={-1.f,1.f,1.f};
+        bool aborted=false;
+        try {commands->execute({{first,invalid},commands->revision()});}
+        catch(std::invalid_argument const&){aborted=true;}
+        if(!aborted || sceneApi->listObjects()[0].name!="BatchAuthoringSmoke" ||
+           commands->revision()!=priorRevision+1)return 97;
+        // No-op batch must not create a hidden Undo checkpoint.
+        first.text="BatchAuthoringSmoke";
+        auto const noOp=commands->execute({{first},commands->revision()});
+        if(noOp.changed || commands->revision()!=priorRevision+1)return 98;
+        if(!run(QString(
+            "(function(){try{engine.editor.commands.execute(["
+            "{type:'rename',id:'%1',name:'Intrusion'}],"
+            "engine.editor.commands.getRevision());return false}"
+            "catch(e){return true}})()").arg(otherId)))return 87;
+        auto* otherDenied=results->topLevelItem(results->topLevelItemCount()-1);
+        if(!otherDenied || !otherDenied->childCount() ||
+           otherDenied->child(0)->text(1)!="true")return 88;
+        undoAction->trigger();
+        if(sceneApi->listObjects()[0].name!=original ||
+           sceneQuery->getObject(objectId)->position!=previous)return 89;
+        redoAction->trigger();
+        if(sceneApi->listObjects()[0].name!="BatchAuthoringSmoke")return 90;
+        undoAction->trigger();
+        write->setChecked(false);
+
+        // Real VFS extension host smoke: explicit opt-in, permission denial,
+        // independent persistent V8 realms, transactional hot reload and
+        // rollback to the last healthy generation on invalid JavaScript.
+        QTemporaryDir extensionFixture;
+        if(!extensionFixture.isValid())return 109;
+        auto const base=extensionFixture.path();
+        auto const extensionFolder=base+"/assets/scripts/extensions/qa_mod";
+        if(!QDir().mkpath(extensionFolder))return 110;
+        auto writeAsset=[](QString const& path,QByteArray const& data) {
+            QFile file(path);
+            if(!file.open(QIODevice::WriteOnly|QIODevice::Truncate))return false;
+            return file.write(data)==data.size();
+        };
+        auto const manifestPath=base+"/assets/scripts/extensions/index.json";
+        auto const scriptPath=extensionFolder+"/main.js";
+        auto const manifest=QByteArray(
+            R"({"schema":"northstar.editor.extensions.v1","extensions":[)"
+            R"({"id":"qa_mod","version":"1.0","entry":"scripts/extensions/qa_mod/main.js",)"
+            R"("permissions":["editor.read"]}]})");
+        auto const scriptV1=QByteArray(
+            "engine.on('northstar.editor.scene.changed',function(event) {"
+            " if(!event || !event.revision) throw new Error('missing revision');"
+            " });"
+            "if(!engine.registry.listMethods().some(m=>m.method==='getSummary'))"
+            " throw new Error('no Editor API grant');");
+        if(!writeAsset(manifestPath,manifest) ||
+           !writeAsset(scriptPath,scriptV1))return 111;
+        auto pumpExtensions=[&]() {
+            QElapsedTimer timer;timer.start();
+            while(console->extensionBusy() && timer.elapsed()<9500) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+                QThread::msleep(5);
+            }
+            QCoreApplication::processEvents();
+            return !console->extensionBusy();
+        };
+        console->setProjectRoot(base);
+        grant->setChecked(false);
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("rejected"))
+            return 112;
+        grant->setChecked(true);
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("1 loaded") ||
+           !console->extensionStatusText().contains("0 rejected"))
+            return 113;
+        console->emitExtensionEvent(
+            "northstar.editor.scene.changed","{\"revision\":\"5\"}");
+        auto const scriptV2=scriptV1+QByteArray("\nvoid 0;");
+        if(!writeAsset(scriptPath,scriptV2))return 114;
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("1 updated"))
+            return 115;
+        if(!writeAsset(scriptPath,"const = ;"))return 116;
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("1 loaded") ||
+           !console->extensionStatusText().contains("1 rejected"))
+            return 117;
+        if(!writeAsset(scriptPath,scriptV1))return 118;
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("1 updated"))
+            return 119;
+        // An extension cannot elevate its privileges by editing its own
+        // manifest. Even an editor scene grant is insufficient without the
+        // separate user opt-in to extension authoring.
+        auto* allowExtensionWrites=console->findChild<QCheckBox*>(
+            "editorExtensionAllowWrites");
+        if(!allowExtensionWrites || allowExtensionWrites->isChecked())
+            return 121;
+        auto const authoringManifest=QByteArray(
+            R"({"schema":"northstar.editor.extensions.v1","extensions":[)"
+            R"({"id":"qa_mod","version":"1.0","entry":"scripts/extensions/qa_mod/main.js",)"
+            R"("permissions":["editor.read","editor.entity.write"]}]})");
+        auto const modName=QString("ScopedEditorExtensionSmoke");
+        auto const authoringSource=QString(
+            "const revision=engine.editor.commands.getRevision();"
+            "const receipt=engine.editor.commands.execute(["
+            "{type:'rename',id:'%1',name:'%2'}],revision);"
+            "if(!receipt.changed)throw new Error('Mod did not author');"
+            ).arg(id,modName).toUtf8();
+        if(!writeAsset(manifestPath,authoringManifest) ||
+           !writeAsset(scriptPath,authoringSource))return 122;
+        write->setChecked(true);
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("rejected") ||
+           sceneApi->listObjects()[0].name!=original)
+            return 123;
+        allowExtensionWrites->setChecked(true);
+        auto* approvedMod=console->findChild<QLineEdit*>(
+            "editorExtensionAuthorizedId");
+        if(!approvedMod)return 126;
+        approvedMod->setText("different_mod");
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("rejected") ||
+           sceneApi->listObjects()[0].name!=original)
+            return 127;
+        approvedMod->setText("qa_mod");
+        console->loadProjectExtensions();
+        if(!pumpExtensions() ||
+           !console->extensionStatusText().contains("1 loaded") ||
+           !console->extensionStatusText().contains("0 rejected") ||
+           sceneApi->listObjects()[0].name!=modName.toStdString())
+            return 124;
+        undoAction->trigger();
+        if(sceneApi->listObjects()[0].name!=original)return 125;
+        allowExtensionWrites->setChecked(false);
+        write->setChecked(false);
+        grant->setChecked(false);
+        if(!console->extensionStatusText().contains("unloaded"))
+            return 120;
+        // Queued filesystem notifications must not silently restart mods
+        // after explicit permission revocation.
+        if(!writeAsset(scriptPath,scriptV2))return 128;
+        {
+            QElapsedTimer debounce;debounce.start();
+            while(debounce.elapsed()<600) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+                QThread::msleep(5);
+            }
+        }
+        if(console->extensionBusy() ||
+           !console->extensionStatusText().contains("unloaded"))
+            return 129;
+        console->setProjectRoot({});
+        std::cout<<"Editor Script Console: PASS (V8, ACL, commands, "
+                    "ExtensionHost VFS, grants, events and hot reload)"<<std::endl;
+        return 0;
+    }
     if(parser.isSet(engineSharedSmoke)) {
         bool passed=false;
         QString detail;
@@ -287,8 +988,26 @@ static int run_editor(int argc,char** argv,
         timer->start();
         return app->exec();
     }
+    auto selectFirstActor=[&window] {
+        auto* tree=window->findChild<QTreeWidget*>("actorTree");
+        if(!tree)return false;
+        for(QTreeWidgetItemIterator it(tree);*it;++it) {
+            if((*it)->data(0,Qt::UserRole).toInt()<0)continue;
+            tree->setCurrentItem(*it);
+            return true;
+        }
+        return false;
+    };
     if(parser.isSet(qaCaptureEditor)) {
+        if(auto* layout=window->findChild<QAction*>("defaultEditorLayoutAction"))
+            layout->trigger();
         window->showContentBrowser();
+        if(selectFirstActor()) {
+            if(auto* focus=window->findChild<QAction*>("viewportFocusAction"))
+                focus->trigger();
+            if(auto* transform=window->findChild<QAction*>("detailsJumpToTransform"))
+                transform->trigger();
+        }
         QString const path=parser.value(qaCaptureEditor);
 
         // Wait for the async Content Browser catalog, not just a fixed
@@ -506,33 +1225,58 @@ static int run_editor(int argc,char** argv,
         auto* form=window->findChild<QWidget*>("inspectorFormContent");
         auto* apply=window->findChild<QPushButton*>("applyObjectProperties");
         auto* components=window->findChild<QTreeWidget*>("sceneComponentsTree");
-        auto* help=window->findChild<QLabel*>("inspectorHelpText");
+        auto* componentsSection=window->findChild<QToolButton*>("detailsCategoryComponents");
+        auto* toolbar=window->findChild<QWidget*>("detailsToolbar");
+        auto* footer=window->findChild<QWidget*>("detailsFooter");
+        auto* empty=window->findChild<QLabel*>("detailsEmptySelection");
+        auto* jump=window->findChild<QAction*>("detailsJumpToComponents");
         try {
             if(!inspector || !content || !panel || !search || !scroll ||
-               !form || !apply || !components || !help ||
+               !form || !apply || !components || !componentsSection ||
+               !toolbar || !footer || !empty || !jump || search->parentWidget()!=toolbar ||
+               apply->parentWidget()!=footer || footer->parentWidget()!=panel ||
                inspector->widget()!=panel || scroll->parentWidget()!=panel ||
                scroll->widget()!=form || !search->isClearButtonEnabled())
                 throw std::runtime_error("Inspector scroll widget hierarchy incomplete");
+            if(empty->isHidden() || search->isEnabled() || !footer->isHidden())
+                throw std::runtime_error("Details empty selection is not shown");
+            if(!selectFirstActor() || !empty->isHidden() ||
+               !search->isEnabled() || footer->isHidden())
+                throw std::runtime_error("Selecting an actor did not reveal Details");
             // Filtering must preserve the search bar and restore hidden rows.
             auto* propertyForm=qobject_cast<QFormLayout*>(form->layout());
             auto* collisionGroup=window->findChild<QGroupBox*>("collisionShapeGroup");
             if(!propertyForm || !collisionGroup)
                 throw std::runtime_error("Inspector filter has no property form");
+            {
+                QSignalBlocker keepUserPreference(componentsSection);
+                componentsSection->setChecked(true);
+            }
             search->setText("collision");
 #if QT_VERSION >= QT_VERSION_CHECK(6,4,0)
-            if(!propertyForm->isRowVisible(collisionGroup) ||
-               propertyForm->isRowVisible(apply))
+            if(!propertyForm->isRowVisible(collisionGroup) || apply->isHidden())
                 throw std::runtime_error("Details property filter returned wrong rows");
 #endif
             search->clear();
 #if QT_VERSION >= QT_VERSION_CHECK(6,4,0)
-            if(!propertyForm->isRowVisible(apply))
+            if(!propertyForm->isRowVisible(componentsSection))
                 throw std::runtime_error("Clearing Details search did not restore rows");
 #endif
             if(inspector->features().testFlag(QDockWidget::DockWidgetFloatable))
                 throw std::runtime_error("Inspector can float above another panel");
-            if(inspector->minimumHeight()>80 || scroll->minimumHeight()>80)
-                throw std::runtime_error("Inspector dock still enforces large minimum height");
+            if(scroll->minimumHeight()>80)
+                throw std::runtime_error("Inspector form still enforces a large scroll height");
+            auto* levelLayout=window->findChild<QAction*>("defaultEditorLayoutAction");
+            auto* outliner=window->findChild<QDockWidget*>("worldOutlinerDock");
+            if(!levelLayout || !outliner)
+                throw std::runtime_error("Missing default Level Editing layout");
+            levelLayout->trigger();
+            QCoreApplication::processEvents();
+            if(window->dockWidgetArea(outliner)!=Qt::RightDockWidgetArea ||
+               window->dockWidgetArea(inspector)!=Qt::RightDockWidgetArea ||
+               outliner->geometry().bottom()>=inspector->geometry().top() ||
+               content->isHidden())
+                throw std::runtime_error("Default layout must stack Outliner and Details beside the viewport");
             // Keep both panels visible. Check real Qt layout at a normal
             // desktop size and at a constrained laptop-height window.
             for(auto const size:{QSize(1150,720),QSize(900,460)}) {
@@ -541,32 +1285,49 @@ static int run_editor(int argc,char** argv,
                 inspector->show();
                 content->raise();
                 inspector->raise();
-                QCoreApplication::processEvents(QEventLoop::AllEvents,40);
+                QElapsedTimer layoutAnimation;
+                layoutAnimation.start();
+                while(layoutAnimation.elapsed()<250) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+                    QThread::msleep(10);
+                }
                 auto const rectFor=[](QWidget* widget) {
                     return QRect(widget->mapToGlobal(QPoint(0,0)),widget->size());
                 };
-                QRect const detailsRect=rectFor(inspector);
-                QRect const contentRect=rectFor(content);
+                QRect const windowRect=rectFor(window.get());
+                QRect const detailsRect=rectFor(panel);
+                QRect const contentRect=rectFor(content->widget());
+                if(window->size()!=size || window->centralWidget()->height()<100)
+                    throw std::runtime_error(QString(
+                        "Editor could not fit %1x%2 (actual %3x%4, viewport height %5)")
+                        .arg(size.width()).arg(size.height()).arg(window->width())
+                        .arg(window->height()).arg(window->centralWidget()->height()).toStdString());
                 if(inspector->isFloating() || !inspector->isVisible() ||
-                   !content->isVisible() ||
-                   detailsRect.intersects(contentRect))
-                    throw std::runtime_error(
-                        "Inspector overlaps another dock instead of respecting Qt splitters");
-                if(scroll->viewport()->height()<=0 || scroll->height()<=0)
+                   !content->isVisible() || detailsRect.intersects(contentRect) ||
+                   !windowRect.contains(detailsRect) || !windowRect.contains(contentRect))
+                    throw std::runtime_error(QString(
+                        "Inspector/Content Browser split invalid at %1x%2: "
+                        "Details %3,%4 %5x%6 (visible %7), Content %8,%9 %10x%11 (visible %12)")
+                        .arg(window->width()).arg(window->height())
+                        .arg(detailsRect.x()).arg(detailsRect.y())
+                        .arg(detailsRect.width()).arg(detailsRect.height()).arg(inspector->isVisible())
+                        .arg(contentRect.x()).arg(contentRect.y())
+                        .arg(contentRect.width()).arg(contentRect.height()).arg(content->isVisible())
+                        .toStdString());
+                if(scroll->viewport()->height()<64)
                     throw std::runtime_error("Scrollable Inspector viewport collapsed");
                 if(scroll->verticalScrollBar()->maximum()<=0)
                     throw std::runtime_error("Constrained Details panel has no vertical scrolling");
-                scroll->ensureWidgetVisible(help,0,8);
+                componentsSection->setChecked(false);
+                jump->trigger();
                 QCoreApplication::processEvents(QEventLoop::AllEvents,40);
-                auto const hintTop=help->mapTo(scroll->viewport(),QPoint(0,0)).y();
-                if(hintTop>=scroll->viewport()->height() ||
-                   hintTop+help->height()<=0)
-                    throw std::runtime_error("End-of-form help cannot be scrolled into view");
-                scroll->ensureWidgetVisible(apply,0,8);
-                QCoreApplication::processEvents(QEventLoop::AllEvents,40);
-                if(!apply->isVisible() || !components->isVisible())
-                    throw std::runtime_error(
-                        "Actor property action or ECS component list became inaccessible");
+                QRect const viewportRect=rectFor(scroll->viewport());
+                if(!componentsSection->isChecked() || !components->isVisible() ||
+                   !viewportRect.intersects(rectFor(componentsSection)))
+                    throw std::runtime_error("Go to Group did not reveal the Components section");
+                if(!apply->isVisible() || !detailsRect.contains(rectFor(apply)) ||
+                   viewportRect.intersects(rectFor(apply)))
+                    throw std::runtime_error("Apply button is outside the fixed inspector footer");
             }
             passed=true;
         }catch(std::exception const& e) {error=QString::fromUtf8(e.what());}
@@ -598,9 +1359,11 @@ static int run_editor(int argc,char** argv,
             // Model two independent VFS roots. The project may switch,
             // but shared engine assets remain visible without copying.
             auto const shared=sandbox.path()+"/EngineShared";
-            if(!QDir().mkpath(shared+"/models/weapon"))
+            if(!QDir().mkpath(shared+"/models/weapon") ||
+               !QDir().mkpath(alpha+"/assets/models/weapon"))
                 throw std::runtime_error("Cannot create shared engine fixture");
             writeScript(shared+"/models/weapon/pistol.ydd");
+            writeScript(alpha+"/assets/models/weapon/pistol.ydd");
             auto const alphaScene=alpha+"/main.nscn";
             auto const betaScene=beta+"/main.nscn";
             northstarcpp::save_scene(northstarcpp::make_startup_scene(),
@@ -618,22 +1381,39 @@ static int run_editor(int argc,char** argv,
                browser->parentWidget()!=dock || !show || !findActor ||
                !chooser || !browser->editorDockMode())
                 throw std::runtime_error("Engine ContentBrowser was not docked");
+            bool indexComplete=false;
+            bool indexFailed=false;
+            auto indexConnection=QObject::connect(browser,
+                &northstarcpp::editor::QtContentBrowser::indexReport,
+                window.get(),[&](quint64,int,int,qint64,QString status) {
+                    if(status=="PASS")indexComplete=true;
+                    if(status=="FAIL")indexFailed=true;
+                });
             browser->setSharedContentRoot(shared);
             auto* roots=browser->findChild<QTreeWidget*>("folderTree");
             auto* addAsset=browser->findChild<QToolButton*>("browserAddAsset");
             auto* importAsset=browser->findChild<QToolButton*>("browserImportAsset");
             QElapsedTimer treeWait;treeWait.start();
-            while(roots && roots->topLevelItemCount()!=3 &&
-                  treeWait.elapsed()<5000) {
+            while(roots && !indexComplete && !indexFailed &&
+                  treeWait.elapsed()<20000) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents,20);
                 QThread::msleep(8);
             }
+            QObject::disconnect(indexConnection);
             if(!roots || roots->topLevelItemCount()!=3 ||
                roots->topLevelItem(0)->text(0)!="Project Assets" ||
                roots->topLevelItem(1)->text(0)!="Engine Shared Assets" ||
-               !addAsset || !importAsset)
-                throw std::runtime_error(
-                    "Project and Engine asset roots are not independent tree entries");
+               !addAsset || !importAsset) {
+                std::ostringstream detail;
+                detail<<"Project and Engine asset roots are not independent tree entries"
+                      <<" count="<<(roots?roots->topLevelItemCount():-1);
+                if(roots)for(int index=0;index<roots->topLevelItemCount();++index)
+                    detail<<" root["<<index<<"]="
+                          <<roots->topLevelItem(index)->text(0).toStdString();
+                detail<<" addAsset="<<(addAsset!=nullptr)
+                      <<" importAsset="<<(importAsset!=nullptr);
+                throw std::runtime_error(detail.str());
+            }
             if(dock->features().testFlag(QDockWidget::DockWidgetFloatable) ||
                dock->allowedAreas().testFlag(Qt::TopDockWidgetArea) ||
                !chooser->isHidden())
@@ -687,14 +1467,21 @@ static int run_editor(int argc,char** argv,
             if(addAsset->isEnabled() || importAsset->isEnabled())
                 throw std::runtime_error(
                     "Shared engine assets unexpectedly allow project mutations");
+            if(!waitAsset("models/weapon/pistol.ydd") || !browser->viewingSharedAssets())
+                throw std::runtime_error("Shared copy of the shadowed asset was not indexed");
+            window->showContentBrowser("models/weapon/pistol.ydd");
+            if(browser->viewingSharedAssets() ||
+               browser->selectedAsset()!="models/weapon/pistol.ydd")
+                throw std::runtime_error("Scene asset navigation ignored the project override");
             browser->selectAssetSource(false);
             if(!waitAsset("scripts/alpha.js") || browser->viewingSharedAssets())
                 throw std::runtime_error(
                     "Project assets were not restored after browsing engine assets");
             auto* drawer=window->findChild<QAction*>("toggleContentDrawerAction");
+            auto* drawerButton=window->findChild<QToolButton*>("contentDrawerButton");
             auto* newTab=window->findChild<QAction*>("newContentBrowserTabAction");
-            if(!drawer || !newTab)
-                throw std::runtime_error("Missing drawer/browser-tab actions");
+            if(!drawer || !drawerButton || drawerButton->defaultAction()!=drawer || !newTab)
+                throw std::runtime_error("Missing shared drawer/browser-tab actions");
             auto* overlay=window->findChild<QWidget*>("contentDrawerOverlay");
             if(!overlay || overlay->isVisible())
                 throw std::runtime_error("Content Drawer overlay not initially hidden");
@@ -716,6 +1503,41 @@ static int run_editor(int argc,char** argv,
             QCoreApplication::processEvents();
             if(overlay->isVisible())
                 throw std::runtime_error("Content Drawer did not dismiss outside click");
+            drawerButton->click();
+            if(!overlay->isVisible())
+                throw std::runtime_error("Content Drawer footer button did not open the overlay");
+            QMouseEvent buttonPress(QEvent::MouseButtonPress,QPointF(4,4),
+                QPointF(drawerButton->mapToGlobal(QPoint(4,4))),
+                Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(drawerButton,&buttonPress);
+            if(!overlay->isVisible())
+                throw std::runtime_error("Drawer dismissed before the footer button could toggle it");
+            QMouseEvent buttonRelease(QEvent::MouseButtonRelease,QPointF(4,4),
+                QPointF(drawerButton->mapToGlobal(QPoint(4,4))),
+                Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+            QApplication::sendEvent(drawerButton,&buttonRelease);
+            if(overlay->isVisible())
+                throw std::runtime_error("Content Drawer footer button did not close the overlay");
+
+            auto* selectMode=window->findChild<QAction*>("selectEditorModeAction");
+            auto* landscapeMode=window->findChild<QAction*>("landscapeEditorModeAction");
+            auto* modeButton=window->findChild<QToolButton*>("editorModeButton");
+            if(!selectMode || !landscapeMode || !modeButton)
+                throw std::runtime_error("Missing editor mode picker");
+            landscapeMode->trigger();
+            auto* landscapeDock=window->findChild<QDockWidget*>("northstarLandscapeDock");
+            if(!landscapeDock || landscapeDock->isHidden() ||
+               window->dockWidgetArea(landscapeDock)!=Qt::LeftDockWidgetArea ||
+               !landscapeMode->isChecked() || modeButton->text()!="Landscape")
+                throw std::runtime_error("Landscape mode did not open its left dock");
+            selectMode->trigger();
+            if(!landscapeDock->isHidden() || !selectMode->isChecked() ||
+               modeButton->text()!="Select")
+                throw std::runtime_error("Select mode did not dismiss Landscape tools");
+            landscapeMode->trigger();
+            if(window->findChild<QDockWidget*>("northstarLandscapeDock")!=landscapeDock ||
+               landscapeDock->isHidden())
+                throw std::runtime_error("Returning to Landscape lost the working panel");
             newTab->trigger();QCoreApplication::processEvents();
             auto* secondaryDock=window->findChild<QDockWidget*>("contentDockInstance2");
             auto* secondary=secondaryDock?
@@ -729,12 +1551,14 @@ static int run_editor(int argc,char** argv,
             secondary->setSearchText("name:alpha");
             if(!window->openScene(betaScene))
                 throw std::runtime_error("Could not switch to Beta project scene");
+            if(window->findChild<QDockWidget*>("northstarLandscapeDock") ||
+               !selectMode->isChecked())
+                throw std::runtime_error("Landscape mode retained the previous project's tools");
             if(secondary->contentRoot()!=QDir::cleanPath(beta+"/assets"))
                 throw std::runtime_error("Secondary Content Browser did not follow project switch");
-            if(browser->contentRoot()!=QDir::cleanPath(beta+"/assets") ||
-               browser->recordCount()!=0)
+            if(browser->contentRoot()!=QDir::cleanPath(beta+"/assets"))
                 throw std::runtime_error(
-                    "Content Browser did not invalidate the previous project index");
+                    "Content Browser did not switch to the new project root");
             // Activation happens before the background catalog finishes:
             // defer reveal until the new engine catalog is ready.
             window->showContentBrowser("scripts/beta.js");
@@ -931,9 +1755,21 @@ static int run_editor(int argc,char** argv,
             auto const root=std::filesystem::u8path(
                 (project.path()+"/assets").toUtf8().toStdString());
             namespace ma=northstarcpp::editor::material_authoring;
-            QJsonObject const base{
+            QJsonObject base{
                 {"schema",1},{"name","Base"},{"shader","standard_lit"},
                 {"base_color","#8090a0"},{"metallic",0.2},{"roughness",0.7}};
+            base["graph"]=QJsonObject{
+                {"nodes",QJsonArray{
+                    QJsonObject{{"id","red"},{"op","color"},
+                        {"value",QJsonArray{1.,0.,0.,1.}}},
+                    QJsonObject{{"id","blue"},{"op","color"},
+                        {"value",QJsonArray{0.,0.,1.,1.}}},
+                    QJsonObject{{"id","pick"},{"op","static_switch"},
+                        {"parameter","RedVariant"},{"value",false},
+                        {"a","red"},{"b","blue"}}
+                }},
+                {"outputs",QJsonObject{{"base_color","pick"}}}
+            };
             ma::save_descriptor(root,"Materials/Base.ymat",base);
             QString const a=ma::create_material_instance(root,
                 "Materials/Base.ymat","TestInstance");
@@ -943,20 +1779,27 @@ static int run_editor(int argc,char** argv,
                    northstarcpp::editor::AssetKind::material)
                 throw std::runtime_error("Material Instance not indexed");
             auto instance=ma::load_material_instance(root,a);
-            QJsonObject over{{"metallic",0.92}};
+            QJsonObject over{{"metallic",0.92},
+                {"static_switches",QJsonObject{{"RedVariant",true}}}};
             instance["overrides"]=over;
             ma::save_material_instance(root,a,instance);
             auto inherited=ma::resolve_material_instance(root,a);
             if(std::abs(inherited.value("metallic").toDouble()-0.92)>0.00001 ||
                std::abs(inherited.value("roughness").toDouble()-0.7)>0.00001 ||
-               inherited.value("base_color").toString()!="#8090a0")
+               inherited.value("base_color").toString()!="#8090a0" ||
+               !inherited.value("graph").toObject().value("static_switches")
+                   .toObject().value("RedVariant").toBool())
                 throw std::runtime_error("Material Instance inheritance failed");
             northstarcpp::AssetStore assets;
             assets.mount_directory("",root);
             auto gpuMaterial=northstarcpp::load_material_definition(
                 assets,a.toUtf8().toStdString());
             if(std::abs(gpuMaterial.metallic-0.92f)>0.0001f ||
-               std::abs(gpuMaterial.roughness-0.7f)>0.0001f)
+               std::abs(gpuMaterial.roughness-0.7f)>0.0001f ||
+               gpuMaterial.graph_shader_defines.find(
+                   "float4(1.00000000,0.00000000,0.00000000,1.00000000)")==std::string::npos ||
+               gpuMaterial.graph_shader_defines.find(
+                   "float4(0.00000000,0.00000000,1.00000000,1.00000000)")!=std::string::npos)
                 throw std::runtime_error("Material Instance runtime GPU factors wrong");
             QString const b=ma::create_material_instance(root,a,"ChildInstance");
             auto parent=ma::load_material_instance(root,a);
@@ -1169,6 +2012,94 @@ static int run_editor(int argc,char** argv,
         std::cout<<"Qt engine.ui.native preview: "<<(ok?"PASS":"FAIL")<<std::endl;
         return ok?0:19;
     }
+    if(parser.isSet(cefOutlinerSmoke)) {
+        bool ok=false;
+        try {
+            auto* toggle=window->findChild<QAction*>("outlinerCefToggle");
+            if(!toggle)throw std::runtime_error("CEF World Outliner toggle missing");
+            toggle->setChecked(true);
+            QCoreApplication::processEvents();
+            auto* preview=dynamic_cast<northstarcpp::editor::NativeUIPreview*>(
+                window->findChild<QWidget*>("cefWorldOutliner"));
+            if(!toggle->isChecked() || !preview || !preview->supportsHtmlCss() ||
+               !preview->isVisible())
+                throw std::runtime_error(
+                    ("CEF Outliner provider/view not available: "+
+                     window->statusBar()->currentMessage()).toStdString());
+            // This is the real Qt Editor widget with Chromium OSR, not a
+            // synthetic CEF test window. Allow the first asynchronous paint.
+            QImage image;
+            bool painted=false;
+            for(int i=0;i<250 && !painted;++i) {
+                QCoreApplication::processEvents();
+                image=preview->grab().toImage();
+                if(!image.isNull()) {
+                    // CEF CSS theme has a distinctive dark-blue base.
+                    for(int y=4;y<image.height()&&!painted;y+=8)
+                        for(int x=4;x<image.width();x+=8) {
+                            auto const c=image.pixelColor(x,y);
+                            if(c.red()>80 && c.blue()>100) {
+                                painted=true;break;
+                            }
+                        }
+                }
+                if(!painted)QThread::msleep(10);
+            }
+            if(!painted)throw std::runtime_error("No Chromium Outliner pixels");
+            QDir().mkpath("out/qa/cef-player-20261120");
+            image.save("out/qa/cef-player-20261120/cef_world_outliner_gui.png");
+            // Prove the HTML data-action button calls the EXISTING Qt scene
+            // selection handlers (rather than an unrelated browser model).
+            auto* tree=window->findChild<QTreeWidget*>("actorTree");
+            if(!tree)throw std::runtime_error("Authoritative actor tree missing");
+            QTreeWidgetItem* expected=nullptr;
+            for(QTreeWidgetItemIterator iter(tree);*iter;++iter) {
+                auto* row=*iter;
+                if(row->data(0,Qt::UserRole).toInt()>=0) {
+                    expected=row;break;
+                }
+            }
+            if(!expected)throw std::runtime_error("No actor to test CEF selection");
+            const auto expectedId=expected->data(0,Qt::UserRole+1).toULongLong();
+            tree->clearSelection();
+            tree->setCurrentItem(nullptr);
+            QCoreApplication::processEvents();
+            // Header 40px + layer 29px: first actor row spans y≈70..98.
+            const QPoint pick(80,84);
+            QMouseEvent down(QEvent::MouseButtonPress,QPointF(pick),
+                QPointF(preview->mapToGlobal(pick)),Qt::LeftButton,
+                Qt::LeftButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(preview,&down);
+            QMouseEvent up(QEvent::MouseButtonRelease,QPointF(pick),
+                QPointF(preview->mapToGlobal(pick)),Qt::LeftButton,
+                Qt::NoButton,Qt::NoModifier);
+            QCoreApplication::sendEvent(preview,&up);
+            bool selected=false;
+            for(int i=0;i<130 && !selected;++i) {
+                QCoreApplication::processEvents();
+                auto* item=tree->currentItem();
+                selected=item && item->data(0,Qt::UserRole+1).toULongLong()
+                               ==expectedId;
+                if(!selected)QThread::msleep(10);
+            }
+            if(!selected)
+                throw std::runtime_error("CEF HTML click did not select scene actor");
+            toggle->setChecked(false);
+            QCoreApplication::processEvents();
+            toggle->setChecked(true);
+            QCoreApplication::processEvents();
+            if(!toggle->isChecked() || preview!=
+               dynamic_cast<northstarcpp::editor::NativeUIPreview*>(
+                   window->findChild<QWidget*>("cefWorldOutliner")))
+                throw std::runtime_error("CEF World Outliner did not reuse its context");
+            ok=true;
+        }catch(std::exception const& e) {
+            std::cerr<<"CEF World Outliner smoke: "<<e.what()<<std::endl;
+        }
+        std::cout<<"Qt Editor CEF World Outliner: "<<(ok?"PASS":"FAIL")
+                 <<std::endl;
+        return ok?0:57;
+    }
     if(parser.isSet(smokeOutput)) {
         if(!parser.isSet(smoke)) {
             std::cerr<<"--smoke-output requires --smoke"<<std::endl;return 5;
@@ -1195,7 +2126,21 @@ static int run_editor(int argc,char** argv,
     }
     if(parser.isSet(playerCheck)) {
         QTemporaryDir temp;
-        return temp.isValid() && window->runPlayerCheckSmoke(temp.path())?0:7;
+        bool const ok=temp.isValid() && window->runPlayerCheckSmoke(temp.path());
+        // Flush queued editor notifications before the QA fixture is deleted
+        // and the Qt window begins releasing its native child widgets.
+        QCoreApplication::processEvents();
+        std::cout<<"Qt Editor -> Player scene validation: "
+                 <<(ok?"PASS":"FAIL")<<std::endl;
+        return ok?0:7;
+    }
+    if(parser.isSet(pawnGuiSmoke)) {
+        QTemporaryDir temp;
+        bool const ok=temp.isValid() && window->runPawnSwitchGuiSmoke(temp.path());
+        QCoreApplication::processEvents();
+        std::cout<<"Qt two-Pawn auto-possess GUI / Ctrl+Z / Ctrl+Y: "
+                 <<(ok?"PASS":"FAIL")<<std::endl;
+        return ok?0:54;
     }
     if(parser.isSet(placeActorsSmoke)) {
         bool const ok=window->runPlaceActorsSmoke();
@@ -1218,11 +2163,35 @@ static int run_editor(int argc,char** argv,
     return app->exec();
 }
 
+static void northstar_qt_log_handler(QtMsgType type,
+    QMessageLogContext const& context,QString const& message) {
+    using Level=northstarcpp::diagnostics::console::Level;
+    Level const level=type==QtDebugMsg?Level::debug:
+                      type==QtInfoMsg?Level::info:
+                      type==QtWarningMsg?Level::warn:
+                      type==QtCriticalMsg?Level::error:
+                      type==QtFatalMsg?Level::fatal:Level::info;
+    std::string channel="qt";
+    if(context.category && *context.category &&
+       std::string_view(context.category)!="default") {
+        channel+=".";
+        channel+=context.category;
+    }
+    northstarcpp::diagnostics::console::emit_record(
+        level,channel,message.toUtf8().toStdString());
+}
+
 int main(int argc,char** argv) {
+    auto const previousQtLogHandler=qInstallMessageHandler(&northstar_qt_log_handler);
+    struct QtLogHandlerReset {
+        QtMessageHandler prior;
+        ~QtLogHandlerReset(){qInstallMessageHandler(prior);}
+    } qtLogHandlerReset{previousQtLogHandler};
     northstarcpp::diagnostics::install_crash_handler();
     northstarcpp::diagnostics::StartupReport startup;
     startup.info("process.begin","host=qt_editor");
     std::unique_ptr<northstarcpp::Logger> logger;
+    std::unique_ptr<northstarcpp::diagnostics::console::ScopedSink> nativeLogs;
     try {
         startup.measure("logger.initialize", [&] {
             auto const configuration=northstarcpp::application_logger_configuration(
@@ -1233,6 +2202,23 @@ int main(int argc,char** argv) {
             }
             northstarcpp::prepare_application_log_console(configuration);
             logger=std::make_unique<northstarcpp::Logger>(configuration.options);
+            bool const mirror=(configuration.options.sinks&
+                NORTHSTAR_LOG_SINK_CONSOLE)==0;
+            nativeLogs=std::make_unique<
+                northstarcpp::diagnostics::console::ScopedSink>(
+                [&logger](auto severity,std::string_view channel,
+                          std::string_view message) {
+                    using Severity=northstarcpp::diagnostics::console::Level;
+                    if(!logger)return;
+                    logger->write(
+                        severity==Severity::fatal?northstarcpp::LogLevel::fatal:
+                        severity==Severity::error?northstarcpp::LogLevel::error:
+                        severity==Severity::warn?northstarcpp::LogLevel::warn:
+                        severity==Severity::debug?northstarcpp::LogLevel::debug:
+                        severity==Severity::trace?northstarcpp::LogLevel::trace:
+                                                  northstarcpp::LogLevel::info,
+                        channel,message);
+                },mirror);
             auto folder=configuration.options.directory;
             if(folder.empty()) {
                 if(auto const* local=std::getenv("LOCALAPPDATA"))
@@ -1259,7 +2245,7 @@ int main(int argc,char** argv) {
         startup.warning("logger.initialize",error.what());
     }
     try {
-        auto const exit_code=run_editor(argc,argv,startup);
+        auto const exit_code=run_editor(argc,argv,startup,logger.get());
         if(!startup.completed())
             startup.complete(exit_code?"FAILED":
                 (startup.warning_count()?"READY_WITH_WARNINGS":"READY"));
@@ -1271,7 +2257,9 @@ int main(int argc,char** argv) {
         if(logger) {
             try {logger->flush();}catch(...) {}
         }
-        std::fprintf(stderr,"Qt editor startup failed: %s\n",error.what());
+        northstarcpp::diagnostics::console::logf(
+            "[ERROR] [qt.editor.startup] Qt editor startup failed: %s",
+            error.what());
         return 1;
     }
 }

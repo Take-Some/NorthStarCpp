@@ -1,10 +1,13 @@
 #include "qt_editor_window.hpp"
+#include "../shared/console_diagnostics.hpp"
+#include <cstring>
+#include "qt_editor_script_console.hpp"
 #include "qt_editor_keyboard_shortcuts.hpp"
 #include "qt_editor_command_palette.hpp"
 #include "qt_place_actors_panel.hpp"
 #include <northstarcpp/scene_camera_actor.hpp>
 #include <northstarcpp/camera.hpp>
-#include "../render/shared/render_light_components.hpp"
+#include "../render/shared/lighting/render_light_components.hpp"
 #include <QMimeData>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -12,6 +15,7 @@
 #include <QDropEvent>
 #include <QListWidget>
 #include <northstarcpp/player_character_components.hpp>
+#include <northstarcpp/player_controller.hpp>
 #include "qt_actor_tree_widget.hpp"
 #include "qt_editor_window_paths.hpp"
 #include "qt_native_ui_preview.hpp"
@@ -24,6 +28,7 @@
 #include <windows.h>
 #endif
 #include "qt_editor_viewport.hpp"
+#include "qt_editor_viewport_stress.hpp"
 #include "qt_content_browser.hpp"
 #include "qt_camera_studio.hpp"
 #include "qt_asset_preview_dialog.hpp"
@@ -32,7 +37,7 @@
 #include "editor_prefab.hpp"
 #include "editor_visual_prefab.hpp"
 #include "qt_material_authoring.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include "qt_material_instances.hpp"
 #include "qt_material_graph_editor.hpp"
 #include "qt_material_gpu_preview.hpp"
@@ -131,6 +136,131 @@
 namespace northstarcpp::editor {
 namespace fs=std::filesystem;
 using namespace window_detail;
+bool QtEditorWindow::runPawnSwitchGuiSmoke(QString const& root) {
+    try {
+        QDir dir(root);
+        if(!dir.mkpath("assets/models"))
+            throw std::runtime_error("Cannot create Pawn GUI QA project");
+        QFile source(dir.filePath("assets/models/pawn-switch-smoke.obj"));
+        if(!source.open(QIODevice::WriteOnly|QIODevice::Truncate))
+            throw std::runtime_error("Cannot create Pawn GUI QA mesh");
+        source.write("v -0.2 0 -0.2\nv 0.2 0 -0.2\n"
+                     "v 0 1.8 0\nf 1 2 3\n");
+        source.close();
+        if(!saveScene(dir.filePath("pawn-switch.nscn")))
+            throw std::runtime_error("Cannot create Pawn GUI QA scene");
+        Scene authored=scene_;
+        editor_tools::promote_to_v3(authored);
+        auto first=player_blueprint::create(authored,"TestPawnA",
+            {0.f,0.f,0.f},"models/pawn-switch-smoke.obj",false);
+        auto second=player_blueprint::create(authored,"TestPawnB",
+            {4.f,0.f,0.f},"models/pawn-switch-smoke.obj",false);
+        scene_pawn::set_startup_pawn(authored,first.pawn,true);
+        editScene([&](Scene& scene){scene=std::move(authored);});
+        auto selected=[this](std::uint64_t id) {
+            for(std::size_t i=0;i<scene_.objects.size();++i)
+                if(scene_.objects[i].node.id==id) {
+                    chooseObject(static_cast<int>(i));
+                    return;
+                }
+            throw std::runtime_error("Pawn GUI test lost authored entity");
+        };
+        auto switchViaDialog=[&](std::uint64_t id,bool desired) {
+            selected(id);
+            bool visible=false,initial=false,accepted=false;
+            QTimer::singleShot(0,this,[&] {
+                auto* dialog=qobject_cast<QDialog*>(
+                    QApplication::activeModalWidget());
+                if(!dialog || dialog->objectName()!="playerBlueprintEditor")
+                    return;
+                auto* local=dialog->findChild<QCheckBox*>(
+                    "playerControllerAutoPossess");
+                auto* buttons=dialog->findChild<QDialogButtonBox*>(
+                    "playerBlueprintButtons");
+                if(!local || !buttons)return;
+                visible=true;
+                initial=local->isChecked();
+                local->setChecked(desired);
+                auto* save=buttons->button(QDialogButtonBox::Save);
+                if(save) {
+                    accepted=true;
+                    save->click();
+                }
+                // Never hang a smoke run if model validation rejects Save.
+                if(dialog->isVisible())dialog->reject();
+            });
+            editSelectedPlayerBlueprint(); // Real QDialog, not scene mutation
+            if(!visible || !accepted ||
+               initial==desired ||
+               scene_pawn::is_local(scene_,id)!=desired)
+                throw std::runtime_error("Player Blueprint auto-possess GUI did not commit");
+        };
+        if(scene_pawn::startup_pawn(scene_).id!=first.pawn)
+            throw std::runtime_error("Initial Player Blueprint selection invalid");
+        gameplay::PlayerController controller;
+        if(!controller.auto_possess(scene_) ||
+           controller.controlled_entity()!=first.pawn)
+            throw std::runtime_error("Runtime failed initial Pawn auto-possess");
+        auto const baseline=serialize_scene_v3(scene_);
+        switchViaDialog(second.pawn,true);
+        if(scene_pawn::startup_pawn(scene_).id!=second.pawn)
+            throw std::runtime_error("GUI Pawn switch did not deactivate old Pawn");
+        controller.reconcile(scene_);
+        if(!controller.auto_possess(scene_) ||
+           controller.controlled_entity()!=second.pawn)
+            throw std::runtime_error("Runtime controller failed GUI Pawn handoff");
+        // Validate the same two-Pawn document in the actual standalone Player,
+        // not only the Editor-side PlayerController reference model.
+        if(!saveScene())
+            throw std::runtime_error("Cannot persist switched two-Pawn QA scene");
+        auto const player=playerExecutable();
+        if(player.isEmpty())
+            throw std::runtime_error("Standalone Player unavailable for Pawn QA");
+        QProcess check;
+        check.setProgram(player);
+        check.setArguments({"--runtime-init-smoke","--scene",
+                            dir.filePath("pawn-switch.nscn")});
+        check.setWorkingDirectory(QFileInfo(player).absolutePath());
+        check.start(QIODevice::ReadOnly);
+        if(!check.waitForStarted(8000) || !check.waitForFinished(30000) ||
+           check.exitStatus()!=QProcess::NormalExit || check.exitCode()!=0)
+            throw std::runtime_error("Standalone two-Pawn runtime init failed: "+
+                check.readAllStandardError().right(600).toStdString());
+        auto const changed=serialize_scene_v3(scene_);
+        if(!undoAction_ || !undoAction_->isEnabled())
+            throw std::runtime_error("Ctrl+Z QAction unavailable");
+        undoAction_->trigger();
+        if(serialize_scene_v3(scene_)!=baseline ||
+           scene_pawn::startup_pawn(scene_).id!=first.pawn)
+            throw std::runtime_error("GUI Pawn switch Undo lost auto-possess");
+        if(!redoAction_ || !redoAction_->isEnabled())
+            throw std::runtime_error("Ctrl+Y QAction unavailable");
+        redoAction_->trigger();
+        if(serialize_scene_v3(scene_)!=changed ||
+           scene_pawn::startup_pawn(scene_).id!=second.pawn)
+            throw std::runtime_error("GUI Pawn switch Redo lost auto-possess");
+        switchViaDialog(first.pawn,true);
+        if(scene_pawn::startup_pawn(scene_).id!=first.pawn)
+            throw std::runtime_error("Reverse GUI Pawn switch failed");
+        if(!undoAction_ || !undoAction_->isEnabled())
+            throw std::runtime_error("Ctrl+Z QAction unavailable");
+        undoAction_->trigger();
+        if(scene_pawn::startup_pawn(scene_).id!=second.pawn)
+            throw std::runtime_error("Reverse GUI Pawn Undo failed");
+        if(!redoAction_ || !redoAction_->isEnabled())
+            throw std::runtime_error("Ctrl+Y QAction unavailable");
+        redoAction_->trigger();
+        if(scene_pawn::startup_pawn(scene_).id!=first.pawn)
+            throw std::runtime_error("Reverse GUI Pawn Redo failed");
+        // QA must leave its file untouched; edits are in-memory only.
+        return true;
+    } catch(std::exception const& error) {
+        northstarcpp::diagnostics::console::logf(
+            "[ERROR] [Pawn GUI smoke] %s\\n",error.what());
+        log("smoke: Pawn GUI switching: "+QString::fromUtf8(error.what()));
+        return false;
+    }
+}
 bool QtEditorWindow::runPlaceActorsSmoke() {
     try {
         if(!placeActors_ || !placeActorsDock_ ||
@@ -288,7 +418,7 @@ bool QtEditorWindow::runPlaceActorsSmoke() {
             throw std::runtime_error("Dropped actor is not undoable");
         return true;
     } catch(std::exception const& e) {
-        std::fprintf(stderr,"[ERROR] [Place Actors smoke] %s\n",e.what());
+        northstarcpp::diagnostics::console::logf("[ERROR] [Place Actors smoke] %s\n",e.what());
         log("Place Actors smoke: "+QString::fromUtf8(e.what()));
         return false;
     }
@@ -304,8 +434,31 @@ bool QtEditorWindow::runSmoke(QString const& base) {
             QCoreApplication::processEvents();
         }
         refreshProviderInspector();
+        auto* console=findChild<QtEditorScriptConsole*>("editorScriptConsole");
+        auto* scriptDock=findChild<QDockWidget*>("editorScriptConsoleDock");
+        auto* grant=findChild<QCheckBox*>("editorScriptAllowReads");
+        auto* runScript=findChild<QPushButton*>("editorScriptRun");
+        auto* scriptResults=findChild<QTreeWidget*>("editorScriptResults");
+        if(!console || console->workerStarted() || !scriptDock ||
+           !grant || grant->isChecked() ||
+           !runScript || !runScript->isEnabled() || !scriptResults ||
+           !scriptResults->headerItem() ||
+           scriptResults->headerItem()->text(2)!="Type") {
+            log("smoke: isolated Editor Script Console/permission UI missing");
+            return false;
+        }
+        auto* apiTable=findChild<QTreeWidget*>("publicEngineApiTree");
+        if(!apiTable ||
+           apiTable->topLevelItemCount()!=static_cast<int>(
+               engine_api_registry_->describe(api::ApiContext::editor).size()) ||
+           !engine_api_registry_->resolve<IComponentReflection>(
+               "engine.editor.reflection.components",api::ApiContext::editor)) {
+            log("smoke: public Engine API registry inspector incomplete");
+            return false;
+        }
         // Details search does not change the values or widget identity of
         // existing Inspector controls; it only changes visible form rows.
+        chooseObject(0);
         auto* filter=findChild<QLineEdit*>("detailsPropertySearch");
         auto* transformGroup=findChild<QToolButton*>("detailsCategoryTransform");
         if(!filter || !transformGroup ||
@@ -313,13 +466,8 @@ bool QtEditorWindow::runSmoke(QString const& base) {
             log("smoke: searchable/collapsible Details sections missing");
             return false;
         }
-        QFormLayout* detailsForm=nullptr;
-        for(auto* candidate:filter->parentWidget()->findChildren<QFormLayout*>()) {
-            int matchRow=-1;
-            QFormLayout::ItemRole role;
-            candidate->getWidgetPosition(mass_,&matchRow,&role);
-            if(matchRow>=0) {detailsForm=candidate;break;}
-        }
+        auto* formContent=findChild<QWidget*>("inspectorFormContent");
+        auto* detailsForm=formContent?qobject_cast<QFormLayout*>(formContent->layout()):nullptr;
         if(!detailsForm) {
             log("smoke: Details form no longer accessible");
             return false;
@@ -331,11 +479,14 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         if(massRow<0 || identityRow<0)return false;
         filter->setText("Mass");
         if(!detailsForm->isRowVisible(massRow) ||
-            detailsForm->isRowVisible(identityRow)) {
+            detailsForm->isRowVisible(identityRow) ||
+            !findChild<QPushButton*>("applyObjectProperties") ||
+            findChild<QPushButton*>("applyObjectProperties")->isHidden() ||
+            !findChild<QToolButton*>("detailsFavoritesOnly")) {
             log("smoke: Details field search failed to filter label rows");
             return false;
         }
-        filter->setText("group:Transform field:Mass");
+        filter->setText("group:Physics field:Mass");
         if(!detailsForm->isRowVisible(massRow) ||
            detailsForm->isRowVisible(identityRow)) {
             log("smoke: scoped Details group/field search failed");
@@ -349,6 +500,7 @@ bool QtEditorWindow::runSmoke(QString const& base) {
             return false;
         }
         filter->clear();
+        chooseObject(-1);
         // The real shortcuts registry must reject binding the Play action
         // to an already occupied editor shortcut.
         auto custom=shortcuts::collect(this);
@@ -465,6 +617,210 @@ bool QtEditorWindow::runSmoke(QString const& base) {
             log("smoke: missing original dock layout snapshot");
             return false;
         }
+        // Verify clean docking after optional panels have been opened. Keep
+        // the prior workspace intact for all following smoke checks.
+        if(placeActorsDock_)placeActorsDock_->show();
+        if(providerDock_)providerDock_->show();
+        applyDefaultEditorLayout();
+        QCoreApplication::processEvents();
+        const bool cleanLayout=outlinerDock_ && detailsDock_ && contentDock_ &&
+            dockWidgetArea(outlinerDock_)==Qt::RightDockWidgetArea &&
+            dockWidgetArea(detailsDock_)==Qt::RightDockWidgetArea &&
+            dockWidgetArea(contentDock_)==Qt::BottomDockWidgetArea &&
+            !outlinerDock_->isHidden() && !detailsDock_->isHidden() &&
+            !contentDock_->isHidden() &&
+            (!placeActorsDock_ || placeActorsDock_->isHidden()) &&
+            (!providerDock_ || providerDock_->isHidden()) &&
+            (!dependencyDock_ || dependencyDock_->isHidden());
+        if(!restoreState(beforeImmersive,1) || !cleanLayout) {
+            log("smoke: default level layout lost core docks or leaked diagnostics");
+            return false;
+        }
+        {
+            auto const initial=captureEditorLayout();
+            auto settings=editorSettings();
+            auto const oldPrevious=settings.value("Workspace/PreviousLayoutState");
+            auto* save=findChild<QAction*>("saveNamedEditorLayoutAction");
+            auto* load=findChild<QMenu*>("loadEditorLayoutMenu");
+            auto* previous=findChild<QAction*>("restorePreviousEditorLayoutAction");
+            QString const name="Smoke Assets & Scene";
+            QString const tabId="contentDockInstance9";
+            if(!save || !load || !previous || !createContentBrowserTab(tabId)) {
+                log("smoke: layout menu or extra Content Browser unavailable");return false;
+            }
+            QTimer::singleShot(0,this,[name] {
+                if(auto* dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+                    dialog->setTextValue(name);
+                    dialog->accept();
+                }
+            });
+            save->trigger();
+            auto const snapshot=settings.value("Layouts/"+name).toMap();
+            auto* extra=findChild<QDockWidget*>(tabId);
+            if(!extra || !snapshot.value("ContentBrowserTabs").toStringList().contains(tabId)) {
+                log("smoke: named layout did not save the extra Content Browser");return false;
+            }
+            extra->close();
+            QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+            if(providerDock_)providerDock_->show();
+            assetLayout->trigger();
+            QCoreApplication::processEvents();
+            if(findChild<QDockWidget*>(tabId) ||
+               dockWidgetArea(contentDock_)!=Qt::LeftDockWidgetArea ||
+               !outlinerDock_->isHidden() || (providerDock_ && !providerDock_->isHidden())) {
+                log("smoke: Asset Editing did not restore a clean workspace");return false;
+            }
+            QMetaObject::invokeMethod(load,"aboutToShow",Qt::DirectConnection);
+            QAction* saved=nullptr;
+            for(auto* action:load->actions())
+                if(action->text()=="Smoke Assets && Scene")saved=action;
+            if(!saved) {
+                log("smoke: named layout missing from loading menu");return false;
+            }
+            saved->trigger();
+            extra=findChild<QDockWidget*>(tabId);
+            if(!extra || !tabifiedDockWidgets(contentDock_).contains(extra) ||
+               extra->isHidden() || outlinerDock_->isHidden()) {
+                log("smoke: named layout did not recreate and re-dock its browser tab");return false;
+            }
+            previous->trigger();
+            if(findChild<QDockWidget*>(tabId) ||
+               dockWidgetArea(contentDock_)!=Qt::LeftDockWidgetArea || !outlinerDock_->isHidden()) {
+                log("smoke: Previous Layout did not return to Asset Editing");return false;
+            }
+            previous->trigger();
+            if(!findChild<QDockWidget*>(tabId) || outlinerDock_->isHidden()) {
+                log("smoke: Previous Layout did not swap back to the named layout");return false;
+            }
+            auto const beforeFailure=settings.value("Workspace/PreviousLayoutState");
+            QVariantMap const invalid{{"State",QByteArray("invalid state")},
+                {"ContentBrowserTabs",QStringList{"contentDockInstance8"}}};
+            if(switchEditorLayout(invalid)) {
+                log("smoke: corrupt Qt dock state was accepted");return false;
+            }
+            if(findChild<QDockWidget*>("contentDockInstance8") ||
+               !findChild<QDockWidget*>(tabId) || outlinerDock_->isHidden()) {
+                log("smoke: invalid layout disturbed the active panels");return false;
+            }
+            if(settings.value("Workspace/PreviousLayoutState")!=beforeFailure) {
+                log("smoke: invalid layout overwrote Previous Layout");return false;
+            }
+            if(!restoreEditorLayout(initial.value("State")) || !restoreEditorLayout(initial)) {
+                log("smoke: legacy and current layouts failed to restore");return false;
+            }
+            settings.remove("Layouts/"+name);
+            if(oldPrevious.isValid())settings.setValue("Workspace/PreviousLayoutState",oldPrevious);
+            else settings.remove("Workspace/PreviousLayoutState");
+        }
+        if(!findChild<QToolButton*>("viewportOptionsButton") ||
+           !findChild<QDoubleSpinBox*>("viewportFlySpeed")) {
+            log("smoke: compact viewport options missing");
+            return false;
+        }
+
+        // The UE-style toolbar must live inside the viewport, not as another
+        // main-window toolbar, and all controls must mutate real authoring state.
+        auto* viewportOverlay=viewport_->findChild<QWidget*>(
+            "viewportOverlayToolbar");
+        auto* overflow=viewportOverlay?
+            viewportOverlay->findChild<QScrollArea*>("viewportToolbarScroll"):nullptr;
+        auto* topView=findChild<QAction*>("viewportViewTypeAction1");
+        auto* perspectiveView=findChild<QAction*>("viewportViewTypeAction0");
+        auto* unlitMode=findChild<QComboBox*>("viewportDrawMode");
+        auto* localSpace=findChild<QAction*>("viewportLocalSpaceAction");
+        auto* gridSnap=findChild<QAction*>("viewportGridSnapAction");
+        auto* rotateSnap=findChild<QAction*>("viewportRotateSnapAction");
+        auto* scaleSnap=findChild<QAction*>("viewportScaleSnapAction");
+        auto* cameraFov=findChild<QDoubleSpinBox*>("viewportCameraFov");
+        auto* nearClip=findChild<QDoubleSpinBox*>("viewportCameraNearClip");
+        if(!viewportOverlay || !overflow || !topView || !perspectiveView ||
+           !unlitMode || !localSpace || !gridSnap || !rotateSnap ||
+           !scaleSnap || !cameraFov || !nearClip ||
+           viewportOverlay->parentWidget()!=viewport_ ||
+           viewportOverlay->height()>50) {
+            log("smoke: embedded viewport toolbar incomplete");
+            return false;
+        }
+        // Keep every action legible by icon and accessible by name.
+        for(char const* name:{
+            "viewportProjectionButton","viewportRenderModeButton",
+            "viewportShowButton","viewportSelectToolButton",
+            "viewportMoveToolButton","viewportRotateToolButton",
+            "viewportScaleToolButton","viewportCoordinateSpaceButton",
+            "viewportGridSnapActionButton","viewportRotateSnapActionButton",
+            "viewportScaleSnapActionButton","viewportSpeedButton",
+            "viewportCameraButton","viewportOptionsButton"}) {
+            auto* button=findChild<QToolButton*>(name);
+            if(!button || button->icon().isNull() || button->toolTip().isEmpty() ||
+               button->accessibleName().isEmpty()) {
+                log(QString("smoke: missing viewport command: ")+name);
+                return false;
+            }
+        }
+        auto* projectionLabel=findChild<QToolButton*>("viewportProjectionButton");
+        auto* renderLabel=findChild<QToolButton*>("viewportRenderModeButton");
+        auto const originalToolbarSize=viewportOverlay->size();
+        viewportOverlay->resize(540,originalToolbarSize.height());
+        if(projectionLabel->toolButtonStyle()!=Qt::ToolButtonIconOnly ||
+           renderLabel->toolButtonStyle()!=Qt::ToolButtonIconOnly) {
+            log("smoke: narrow viewport toolbar did not switch to compact controls");
+            return false;
+        }
+        viewportOverlay->resize(1040,originalToolbarSize.height());
+        if(projectionLabel->toolButtonStyle()!=Qt::ToolButtonTextBesideIcon ||
+           renderLabel->toolButtonStyle()!=Qt::ToolButtonTextBesideIcon) {
+            log("smoke: wide viewport toolbar does not expose mode labels");
+            return false;
+        }
+        viewportOverlay->resize(originalToolbarSize);
+        const auto originalPose=viewport_->camera().pose;
+        topView->trigger();
+        const auto leftRay=viewport_->camera().screen_ray(20.f,100.f,
+            float(viewport_->width()),float(viewport_->height()));
+        const auto rightRay=viewport_->camera().screen_ray(90.f,100.f,
+            float(viewport_->width()),float(viewport_->height()));
+        if(viewport_->viewType()!=1 || !viewport_->camera().orthographic ||
+           projectionLabel->text()!="Top" ||
+           std::abs(leftRay.direction.x-rightRay.direction.x)>1.e-5f ||
+           std::abs(leftRay.origin.x-rightRay.origin.x)<.001f) {
+            log("smoke: orthographic Top view projection and picking disagree");
+            return false;
+        }
+        perspectiveView->trigger();
+        if(viewport_->viewType()!=0 || viewport_->camera().orthographic ||
+           std::abs(viewport_->camera().pose.yaw-originalPose.yaw)>.001f) {
+            log("smoke: Perspective camera was not restored");
+            return false;
+        }
+        const int originalDraw=unlitMode->currentIndex();
+        unlitMode->setCurrentIndex(1);
+        if(viewport_->drawMode()!=QtEditorViewport::DrawMode::Unlit ||
+           renderLabel->text()!="Unlit") {
+            log("smoke: Unlit view does not change viewport renderer");
+            return false;
+        }
+        unlitMode->setCurrentIndex(originalDraw);
+        const auto wasLocal=localSpace->isChecked();
+        localSpace->setChecked(!wasLocal);
+        if(gizmoOptions_.local!=(!wasLocal)) {
+            log("smoke: Local/World gizmo state not propagated");
+            return false;
+        }
+        localSpace->setChecked(wasLocal);
+        const auto translation=gridSnap->isChecked();
+        gridSnap->setChecked(!translation);
+        if(gizmoOptions_.translation_snap!=(!translation)) {
+            log("smoke: translation snap action not bound");
+            return false;
+        }
+        gridSnap->setChecked(translation);
+        const float oldFov=viewport_->camera().pose.fov_y_degrees;
+        cameraFov->setValue(58.0);
+        if(std::abs(viewport_->camera().pose.fov_y_degrees-58.f)>.001f) {
+            log("smoke: FOV control did not reach camera");
+            return false;
+        }
+        cameraFov->setValue(oldFov);
 
         // PIE transport controls are a single icon strip backed by Qt
         // resources; verify all nine bundled 64x64 RGBA assets, not a
@@ -636,9 +992,10 @@ bool QtEditorWindow::runSmoke(QString const& base) {
            outliner_->horizontalScrollBarPolicy()!=Qt::ScrollBarAlwaysOff ||
            !outlinerSearch_->isClearButtonEnabled() ||
            !outlinerDock_->findChild<QLabel*>("outlinerCount") ||
-           !outlinerDock_->findChild<QToolButton*>("outlinerExpand") ||
-           !outlinerDock_->findChild<QToolButton*>("outlinerCollapse") ||
-           !outlinerDock_->findChild<QToolButton*>("outlinerSort") ||
+           !outlinerDock_->findChild<QToolButton*>("outlinerViewOptions") ||
+           !outlinerDock_->findChild<QAction*>("outlinerExpand") ||
+           !outlinerDock_->findChild<QAction*>("outlinerCollapse") ||
+           !outlinerDock_->findChild<QAction*>("outlinerSort") ||
            !outlinerDock_->findChild<QToolButton*>("outlinerAdd")) {
             log("smoke: World Outliner layout regression");return false;
         }
@@ -679,7 +1036,63 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         if(locate(actor)) {
             log("smoke: Outliner type qualifier returned non-player");return false;
         }
+        outlinerSearch_->setText("\"HierarchyEditorSmoke\" -type:light");
+        auto* actorCount=outlinerDock_->findChild<QLabel*>("outlinerCount");
+        if(!locate(actor) || !locate(0) ||
+           !actorCount->text().startsWith("1 of ")) {
+            log("smoke: Outliner counted a contextual ancestor as a match");return false;
+        }
+        outlinerSearch_->setText("HierarchyEditorSmoke -type:mesh");
+        if(locate(actor)) {
+            log("smoke: Outliner exclusion failed");return false;
+        }
+        {
+            auto settings=editorSettings();
+            auto const previous=settings.value("Outliner/SavedSearches");
+            settings.setValue("Outliner/SavedSearches",QVariantMap{
+                {"Smoke Filter","type:mesh HierarchyEditorSmoke"}});
+            auto* saved=outlinerDock_->findChild<QMenu*>("outlinerSavedSearches");
+            if(saved)QMetaObject::invokeMethod(saved,"aboutToShow",Qt::DirectConnection);
+            auto* preset=saved && !saved->actions().isEmpty()?saved->actions().front():nullptr;
+            if(preset)preset->trigger();
+            if(previous.isValid())settings.setValue("Outliner/SavedSearches",previous);
+            else settings.remove("Outliner/SavedSearches");
+            if(!preset || outlinerSearch_->text()!="type:mesh HierarchyEditorSmoke" ||
+               !locate(actor)) {
+                log("smoke: saved Outliner search did not restore its query");
+                return false;
+            }
+        }
         outlinerSearch_->clear();
+        auto* locateSelection=findChild<QToolButton*>("outlinerLocateSelection");
+        auto* followViewport=findChild<QAction*>("outlinerFollowViewportSelection");
+        auto selectInViewport=[this](int index) {
+            QMetaObject::invokeMethod(viewport_,"selectionChanged",Qt::DirectConnection,
+                                      Q_ARG(int,index));
+        };
+        outlinerSearch_->setText("type:player HierarchyEditorSmoke");
+        selectInViewport(actor);
+        if(!locateSelection || !followViewport || locate(actor) ||
+           selection_!=actor || outlinerSearch_->text()!="type:player HierarchyEditorSmoke" ||
+           locateSelection->text()!="Reveal" || locateSelection->isHidden()) {
+            log("smoke: viewport selection lost the active Outliner search");return false;
+        }
+        locateSelection->click();
+        if(!outlinerSearch_->text().isEmpty() || !locate(actor) ||
+           !locate(actor)->isSelected() || locateSelection->text()!="Locate") {
+            log("smoke: explicit Outliner reveal failed");return false;
+        }
+        followViewport->setChecked(false);
+        locate(actor)->parent()->setExpanded(false);
+        selectInViewport(actor);
+        if(locate(actor)->parent()->isExpanded()) {
+            log("smoke: disabled Outliner follow expanded a branch");return false;
+        }
+        followViewport->setChecked(true);
+        selectInViewport(actor);
+        if(!locate(actor)->parent()->isExpanded()) {
+            log("smoke: Outliner follow did not reveal a collapsed branch");return false;
+        }
         auto* stable=locate(actor);
         chooseObject(0);
         chooseObject(actor);
@@ -722,6 +1135,48 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         if(scene_.objects[std::size_t(actor)].name!="HierarchyEditorSmoke") {
             log("smoke: inline rename is not undoable");return false;
         }
+        browser_->revealAsset("Meshes/smoke.obj");
+        QElapsedTimer usageReady;
+        usageReady.start();
+        while(browser_->selectedAsset()!="Meshes/smoke.obj" && usageReady.elapsed()<4500) {
+            QCoreApplication::processEvents();
+            QThread::msleep(10);
+        }
+        auto* selectUsers=browser_->findChild<QAction*>("selectActorsUsingAssetAction");
+        if(!selectUsers || browser_->selectedAsset()!="Meshes/smoke.obj") {
+            log("smoke: asset usage action has no indexed model");
+            return false;
+        }
+        editScene([](Scene& scene){scene.objects[1].node.asset="Meshes/smoke.obj";},actor);
+        outlinerSearch_->setText("type:mesh HierarchyEditorSmoke");
+        auto const historyBeforeFind=authoring_cursor_;
+        auto const revisionBeforeFind=scene_api_revision_;
+        selectUsers->trigger();
+        if(selectedActorIds_.size()!=2 || outliner_->selectedItems().size()!=2 ||
+           selection_!=actor || !outlinerSearch_->text().isEmpty() ||
+           authoring_cursor_!=historyBeforeFind || scene_api_revision_!=revisionBeforeFind) {
+            log(QString("smoke: asset usage selection has %1 actors and %2 rows, primary %3, filter %4")
+                .arg(selectedActorIds_.size()).arg(outliner_->selectedItems().size())
+                .arg(selection_).arg(outlinerSearch_->text()));
+            return false;
+        }
+        undo();
+        editScene([actor](Scene& scene) {
+            editor_tools::assign_actor_material(scene,0,"Materials/Usage.ymat@First");
+            editor_tools::assign_actor_material(scene,std::size_t(actor),
+                                                "Materials/Usage.ymat@Second");
+        },actor);
+        selectActorsUsingAsset("Materials/Usage.ymat@First",false,false);
+        if(selectedActorIds_.size()!=1 || selection_!=0) {
+            log("smoke: asset usage selection included a different library entry");
+            return false;
+        }
+        selectActorsUsingAsset("Materials/Usage.ymat",false,true);
+        if(selectedActorIds_.size()!=2 || outliner_->selectedItems().size()!=2) {
+            log("smoke: library asset usage selection missed referenced entries");
+            return false;
+        }
+        undo();
         chooseObject(actor);
         auto* first=locate(0);
         auto* second=locate(actor);
@@ -736,6 +1191,63 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         second->setSelected(true);
         if(selectedActorIds_.size()!=2) {
             log("smoke: multi-selection lost");return false;
+        }
+        {
+            auto* focus=findChild<QAction*>("viewportFocusAction");
+            if(!focus) {
+                log("smoke: viewport focus command missing");return false;
+            }
+            viewport_->setViewType(0);
+            auto const cameraBefore=viewport_->camera().pose;
+            auto const historyBefore=authoring_cursor_;
+            editScene([actor](Scene& scene) {
+                scene.objects[0].position={-80.f,1.f,-5.f};
+                scene.objects[std::size_t(actor)].position={80.f,4.f,12.f};
+            },actor);
+            auto inside=[this](std::size_t index) {
+                float const width=float(viewport_->width());
+                float const height=float(viewport_->height());
+                auto const p=viewport_->camera().project(scene_.objects[index].position,width,height);
+                return p && p->x>width*.03f && p->x<width*.97f &&
+                    p->y>height*.03f && p->y<height*.97f;
+            };
+            focus->trigger();
+            bool const perspectiveFit=inside(0) && inside(std::size_t(actor));
+            viewport_->setViewType(1);
+            focus->trigger();
+            bool const orthoFit=inside(0) && inside(std::size_t(actor));
+            viewport_->setViewType(0);
+            viewport_->setCameraPose(cameraBefore);
+            if(!perspectiveFit || !orthoFit || authoring_cursor_!=historyBefore+1) {
+                log("smoke: focus did not frame the full selection in both projections");
+                return false;
+            }
+            undo();
+        }
+        {
+            auto const saved=scene_.objects[std::size_t(actor)].position;
+            auto const savedFirst=scene_.objects[0].position;
+            auto const historyPosition=authoring_cursor_;
+            auto* reset=findChild<QToolButton*>("detailsResetPosition");
+            if(!reset || px_->prefix()!="X " || py_->prefix()!="Y " || pz_->prefix()!="Z ") {
+                log("smoke: transform axis labels or reset action missing");return false;
+            }
+            reset->click();
+            auto const allZero=[](auto const& position) {
+                return position.x==0 && position.y==0 && position.z==0;
+            };
+            if(authoring_cursor_!=historyPosition+1 ||
+               !allZero(scene_.objects[0].position) ||
+               !allZero(scene_.objects[std::size_t(actor)].position)) {
+                log("smoke: resetting multi-selection position was not atomic");return false;
+            }
+            undo();
+            auto const firstNow=scene_.objects[0].position;
+            auto const current=scene_.objects[std::size_t(actor)].position;
+            if(current.x!=saved.x || current.y!=saved.y || current.z!=saved.z ||
+               firstNow.x!=savedFirst.x || firstNow.y!=savedFirst.y || firstNow.z!=savedFirst.z) {
+                log("smoke: undo did not restore both positions");return false;
+            }
         }
         // Mixed-value Details: explicitly reapplying the primary actor's
         // unchanged value must still update all other selected actors.
@@ -916,6 +1428,37 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         if(std::abs(scene_.objects[std::size_t(actor)].position.x-original-2.f)>.001f){
             log("smoke: grouped gizmo Redo failed");return false;
         }
+        // Vehicle authoring is a typed facade over the same atomic commands:
+        // its mass/collision edits must be undoable and version-conflict safe.
+        {
+            auto vehicleApi=engine_api_registry_->resolve<IEditorVehiclesApi>(
+                "engine.editor.vehicles",api::ApiContext::editor);
+            auto commandApi=engine_api_registry_->resolve<IEditorCommandsApi>(
+                "engine.editor.commands",api::ApiContext::editor);
+            if(!vehicleApi || !commandApi)
+                throw std::runtime_error("Editor Vehicles provider missing");
+            auto const actorId=scene_.objects[std::size_t(actor)].node.id;
+            auto const saved=vehicleApi->describe(actorId);
+            auto const version=commandApi->revision();
+            auto const nextMass=saved.mass_kg+200.f;
+            auto const receipt=vehicleApi->setPhysics(
+                actorId,nextMass,!saved.collision,version);
+            auto const changed=vehicleApi->describe(actorId);
+            if(!receipt.changed || changed.mass_kg!=nextMass ||
+               changed.collision==saved.collision ||
+               commandApi->revision()!=version+1)
+                throw std::runtime_error("Vehicle API physics write failed");
+            bool stale=false;
+            try {vehicleApi->setPhysics(actorId,1.f,false,version);}
+            catch(std::runtime_error const&){stale=true;}
+            if(!stale)
+                throw std::runtime_error("Vehicle API stale revision allowed");
+            undo();
+            auto restored=vehicleApi->describe(actorId);
+            if(restored.mass_kg!=saved.mass_kg ||
+               restored.collision!=saved.collision)
+                throw std::runtime_error("Vehicle physics Undo failed");
+        }
         // Discriminate save/reload failure from a true parent ID codec error.
         if(!saveScene()) {
             log("smoke: hierarchy roundtrip saveScene() failed");return false;
@@ -984,8 +1527,221 @@ bool QtEditorWindow::runSmoke(QString const& base) {
                     savedPose.position.x)>.001f) {
             log("smoke: camera bookmark recall failed");return false;
         }
-        QSettings("KaylasSystems","NorthStarQtEditor").remove(
+        editorSettings().remove(
             sceneCameraKey(file_)+"/Bookmark1");
+        // Typed Editor Commands must preserve unknown payload bytes, apply
+        // two scalar writes as one Undo checkpoint, and roll back atomically.
+        {
+            auto commands=engine_api_registry_->resolve<IEditorCommandsApi>(
+                "engine.editor.commands",api::ApiContext::editor);
+            if(!commands)throw std::runtime_error("Editor Commands provider missing");
+            std::string const type="com.northstar.qa.scalar-fields";
+            auto const validate=[](void*,std::uint32_t version,
+                                   void const* data,std::size_t size) {
+                return version==1 && data && size==12;
+            };
+            if(!register_scene_component_type({
+                type,1,1,validate,nullptr,
+                {{"Count",SceneComponentFieldKind::UInt32,0},
+                 {"Gain",SceneComponentFieldKind::Float32,4}}}))
+                throw std::runtime_error("Typed component schema unavailable");
+            auto const id=scene_.objects[std::size_t(actor)].node.id;
+            std::string payload(12,'\0');
+            auto initialCount=std::uint32_t{3};
+            float initialGain=1.f;
+            std::memcpy(payload.data(),&initialCount,sizeof(initialCount));
+            std::memcpy(payload.data()+4,&initialGain,sizeof(initialGain));
+            payload[8]=char(0xa5);payload[9]=char(0x5c);
+            editScene([&](Scene& target) {
+                target.components.push_back({id,type,1,payload});
+            },actor);
+            auto const before=commands->revision();
+            EditorCommand updateCount;
+            updateCount.kind=EditorCommandKind::set_component_field;
+            updateCount.entity_id=id;updateCount.component_type=type;
+            updateCount.component_version=1;updateCount.field_label="Count";
+            updateCount.field_value=std::uint32_t{7};
+            EditorCommand updateGain=updateCount;
+            updateGain.field_label="Gain";updateGain.field_value=2.5f;
+            auto const receipt=commands->execute({{updateCount,updateGain},before});
+            auto const& after=scene_.components.back();
+            auto count=read_scene_component_field(after,{"Count",
+                SceneComponentFieldKind::UInt32,0});
+            auto gain=read_scene_component_field(after,{"Gain",
+                SceneComponentFieldKind::Float32,4});
+            if(!receipt.changed || receipt.operations_applied!=2 ||
+               commands->revision()!=before+1 ||
+               !count || std::get<std::uint32_t>(*count)!=7 ||
+               !gain || std::get<float>(*gain)!=2.5f ||
+               after.payload[8]!=char(0xa5) || after.payload[9]!=char(0x5c))
+                throw std::runtime_error("Typed component transaction corrupted payload");
+            auto const expectedPayload=after.payload;
+            auto invalid=updateGain;
+            invalid.field_label="UnknownField";
+            bool rejected=false;
+            try {commands->execute({{updateCount,invalid},commands->revision()});}
+            catch(std::invalid_argument const&){rejected=true;}
+            if(!rejected || scene_.components.back().payload!=expectedPayload)
+                throw std::runtime_error("Invalid field batch was not atomic");
+            auto const noOp=commands->execute({{updateCount},commands->revision()});
+            if(noOp.changed || noOp.operations_applied ||
+               commands->revision()!=before+1)
+                throw std::runtime_error("No-op field edit created an Undo");
+            undo();
+            auto restored=read_scene_component_field(scene_.components.back(),
+                {"Count",SceneComponentFieldKind::UInt32,0});
+            if(!restored || std::get<std::uint32_t>(*restored)!=3)
+                throw std::runtime_error("Typed component Undo failed");
+            redo();
+            auto again=read_scene_component_field(scene_.components.back(),
+                {"Count",SceneComponentFieldKind::UInt32,0});
+            if(!again || std::get<std::uint32_t>(*again)!=7)
+                throw std::runtime_error("Typed component Redo failed");
+            undo();
+            // Real V8 tests: no implicit write authority from ordinary
+            // scene grants, exact component field allowlist, revocation.
+            auto* objectWrite=findChild<QCheckBox*>("editorScriptAllowSceneEdit");
+            auto* entityInput=findChild<QLineEdit*>("editorScriptAllowedEntityId");
+            auto* fieldGrant=findChild<QCheckBox*>("editorScriptAllowComponentField");
+            auto* typeInput=findChild<QLineEdit*>("editorScriptAllowedComponentType");
+            auto* fieldInput=findChild<QLineEdit*>("editorScriptAllowedComponentField");
+            if(!console || !grant || !objectWrite || !entityInput ||
+               !fieldGrant || !typeInput || !fieldInput ||
+               fieldGrant->isChecked())
+                throw std::runtime_error("Component field Script Console ACL missing");
+            auto const runScriptField=[&](QString js) {
+                console->executeSource(std::move(js));
+                QElapsedTimer timeout;timeout.start();
+                while(console->busy() && timeout.elapsed()<6500) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+                    QThread::msleep(5);
+                }
+                if(console->busy())
+                    throw std::runtime_error("Component V8 script timed out");
+                auto* tree=console->results();
+                auto* last=tree && tree->topLevelItemCount()?
+                    tree->topLevelItem(tree->topLevelItemCount()-1):nullptr;
+                if(!last || last->text(1)!="PASS" || !last->childCount())
+                    throw std::runtime_error("Component V8 script failed");
+                return last->child(0)->text(1);
+            };
+            grant->setChecked(true);
+            objectWrite->setChecked(true);
+            entityInput->setText(QString::number(id));
+            typeInput->setText(QString::fromStdString(type));
+            fieldInput->setText("Count");
+            auto const script=QString(
+                "engine.editor.commands.execute([{"
+                "type:'componentField',id:'%1',componentType:'%2',"
+                "componentVersion:1,field:'Count',valueKind:'uint32',value:9"
+                "}],engine.editor.commands.getRevision())").arg(id)
+                    .arg(QString::fromStdString(type));
+            if(runScriptField(
+                "(function(){try{"+script+";return false;}"
+                "catch(e){return true}})()")!="true")
+                throw std::runtime_error("Component V8 write was allowed without grant");
+            // Mod-facing JavaScript reads real typed Reflection data,
+            // without a raw payload or a write grant.
+            auto const readFields=QString(
+                "(function(){const r=engine.editor.commands.getRevision();"
+                "const c=engine.editor.scene.getComponentFields('%1','%2',r);"
+                "return c && c.version===1 && c.fields.length===2"
+                " && c.fields.some(f=>f.name==='Count' && f.value===3)"
+                " && c.fields.some(f=>f.name==='Gain' && f.value===1)"
+                " && !('payload' in c)})()").arg(id)
+                    .arg(QString::fromStdString(type));
+            if(runScriptField(readFields)!="true")
+                throw std::runtime_error("V8 typed Reflection query failed");
+            auto const pages=QString(
+                "(function(){const r=engine.editor.commands.getRevision();"
+                "const p=engine.editor.scene.listObjectsPage(0,r);"
+                "return p.revision===r && p.total>0"
+                " && p.objects.some(x=>x.id==='%1')"
+                " && p.objects.length<=128})()").arg(id);
+            if(runScriptField(pages)!="true")
+                throw std::runtime_error("V8 paginated scene query failed");
+            fieldGrant->setChecked(true);
+            if(runScriptField(script).isEmpty())
+                throw std::runtime_error("Allowed V8 component write returned empty result");
+            auto scalar=read_scene_component_field(scene_.components.back(),
+                {"Count",SceneComponentFieldKind::UInt32,0});
+            if(!scalar || std::get<std::uint32_t>(*scalar)!=9)
+                throw std::runtime_error("V8 field write failed to reach scene");
+            auto const unauthorized=QString(
+                "(function(){try{engine.editor.commands.execute([{"
+                "type:'componentField',id:'%1',componentType:'%2',"
+                "componentVersion:1,field:'Gain',valueKind:'float32',value:8"
+                "}],engine.editor.commands.getRevision());return false;}"
+                "catch(e){return true}})()").arg(id)
+                    .arg(QString::fromStdString(type));
+            if(runScriptField(unauthorized)!="true")
+                throw std::runtime_error("Script field allowlist bypassed");
+            fieldGrant->setChecked(false);
+            if(runScriptField(
+                "(function(){try{"+script+";return false;}"
+                "catch(e){return true}})()")!="true")
+                throw std::runtime_error("Revoked component grant remained active");
+            undo();
+            auto returned=read_scene_component_field(scene_.components.back(),
+                {"Count",SceneComponentFieldKind::UInt32,0});
+            if(!returned || std::get<std::uint32_t>(*returned)!=3)
+                throw std::runtime_error("V8 component Undo failed");
+            objectWrite->setChecked(false);
+            grant->setChecked(false);
+            editScene([&](Scene& target) {
+                target.components.erase(std::remove_if(
+                    target.components.begin(),target.components.end(),
+                    [&](SceneComponentBlob const& c){
+                        return c.entity_id==id && c.type==type;
+                    }),target.components.end());
+            },actor);
+            unregister_scene_component_type(type);
+        }
+        // Create/remove component through the same typed transaction route.
+        // An unknown provider's bytes must remain opaque, and the native
+        // transaction must retain the ordinary one-step Undo/Redo semantics.
+        {
+            auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                "engine.editor.commands",api::ApiContext::editor);
+            auto const actorId=scene_.objects[std::size_t(actor)].node.id;
+            SceneComponentBlob blob{actorId,"com.northstar.qa.lifecycle",3,
+                std::string{char(0),char(0xFF),char(0xA5)}};
+            EditorCommand create;
+            create.kind=EditorCommandKind::create_component;
+            create.entity_id=actorId;
+            create.component_blob=blob;
+            auto const countBefore=scene_.components.size();
+            auto const created=service->execute({{create},service->revision()});
+            if(!created.changed || scene_.components.size()!=countBefore+1 ||
+               scene_.components.back().payload!=blob.payload)
+                throw std::runtime_error("Component create command failed");
+            undo();
+            if(scene_.components.size()!=countBefore)
+                throw std::runtime_error("Component create Undo failed");
+            redo();
+            if(scene_.components.size()!=countBefore+1)
+                throw std::runtime_error("Component create Redo failed");
+            EditorCommand remove;
+            remove.kind=EditorCommandKind::remove_component;
+            remove.entity_id=actorId;
+            remove.component_type=blob.type;
+            remove.component_version=blob.version;
+            auto const removed=service->execute({{remove},service->revision()});
+            if(!removed.changed || scene_.components.size()!=countBefore)
+                throw std::runtime_error("Component remove command failed");
+            undo();
+            if(scene_.components.size()!=countBefore+1 ||
+               scene_.components.back().payload!=blob.payload)
+                throw std::runtime_error("Component remove Undo lost opaque bytes");
+            redo();
+            if(scene_.components.size()!=countBefore)
+                throw std::runtime_error("Component remove Redo failed");
+            bool invalidVersion=false;
+            try {service->execute({{remove},service->revision()});}
+            catch(std::out_of_range const&){invalidVersion=true;}
+            if(!invalidVersion)
+                throw std::runtime_error("Missing component removal was accepted");
+        }
         // Unknown ECS components must remain byte-for-byte intact across
         // editing, undo/redo and NEF8 ListFile serialization.
         auto const entityId=scene_.objects[std::size_t(actor)].node.id;
@@ -1311,9 +2067,46 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         }
         auto const beforeCharacters=scene_.objects.size();
         auto const beforeCharacterComponents=scene_.components.size();
+        QFile characterMesh(dir.filePath("assets/character-smoke.obj"));
+        if(!characterMesh.open(QIODevice::WriteOnly|QIODevice::Truncate))
+            throw std::runtime_error("Cannot write Character smoke model");
+        characterMesh.write("v 0 0 0\nv 0 1 0\nv 1 0 0\nf 1 2 3\n");
+        characterMesh.close();
+        bool modelRequired=false;
+        QTimer::singleShot(0,this,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog || dialog->objectName()!="characterModelDialog")return;
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            auto* field=dialog->findChild<QLineEdit*>("characterModelReference");
+            auto* confirm=buttons?buttons->button(QDialogButtonBox::Ok):nullptr;
+            if(confirm && field) {
+                modelRequired=!confirm->isEnabled();
+                field->setText("missing-character-model.ydd");
+                confirm->click();
+                modelRequired=modelRequired && dialog->isVisible();
+            }
+            dialog->reject();
+        });
+        addCharacter->trigger();
+        if(!modelRequired || scene_.objects.size()!=beforeCharacters ||
+           scene_.components.size()!=beforeCharacterComponents)
+            throw std::runtime_error("Model-less Character mutated the scene");
+
+        QTimer::singleShot(0,this,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if(!dialog || dialog->objectName()!="characterModelDialog")return;
+            auto* field=dialog->findChild<QLineEdit*>("characterModelReference");
+            auto* buttons=dialog->findChild<QDialogButtonBox*>();
+            if(field && buttons) {
+                field->setText("character-smoke.obj");
+                buttons->button(QDialogButtonBox::Ok)->click();
+            }
+            if(dialog->isVisible())dialog->reject();
+        });
         addCharacter->trigger();
         if(scene_.objects.size()!=beforeCharacters+1 ||
            scene_.components.size()<=beforeCharacterComponents ||
+           scene_.objects.back().node.asset!="character-smoke.obj" ||
            !player_character::has_pawn(scene_,scene_.objects.back().node.id) ||
            !collision_authoring::lookup(scene_,scene_.objects.back().node.id)) {
             log("smoke: editor Character archetype creation failed");
@@ -1328,6 +2121,103 @@ bool QtEditorWindow::runSmoke(QString const& base) {
            !player_character::has_pawn(scene_,scene_.objects.back().node.id)) {
             log("smoke: Character archetype Redo failed");return false;
         }
+        // Stage 17 regression: compound Collider authoring is one revisioned
+        // command. A malicious prepared Scene cannot edit unrelated Entities.
+        auto const compositeId=scene_.objects.back().node.id;
+        auto const beforeComposite=serialize_scene_v3(scene_);
+        {
+            auto prepared=std::make_shared<Scene>(scene_);
+            auto collider=collision_authoring::for_object(
+                *prepared,prepared->objects.back());
+            collider.dimensions.x=std::max(.25f,collider.dimensions.x)+.125f;
+            collision_authoring::assign(*prepared,compositeId,collider);
+            EditorCommand cmd;
+            cmd.kind=EditorCommandKind::apply_collider_document;
+            cmd.entity_id=compositeId;
+            cmd.authored_document=prepared;
+            auto receipt=applyCommandsViaApi({{std::move(cmd)},scene_api_revision_});
+            if(!receipt.changed)
+                throw std::runtime_error("Composite collider revision did not advance");
+            auto const edited=serialize_scene_v3(scene_);
+            undo();
+            if(serialize_scene_v3(scene_)!=beforeComposite)
+                throw std::runtime_error("Composite collider Undo failed");
+            redo();
+            if(serialize_scene_v3(scene_)!=edited)
+                throw std::runtime_error("Composite collider Redo failed");
+            undo();
+        }
+        {
+            auto malformed=std::make_shared<Scene>(scene_);
+            if(malformed->objects.size()<2)
+                throw std::runtime_error("Composite security QA requires two actors");
+            malformed->objects.front().name="UnrelatedIntrusion";
+            malformed->objects.back().name="PawnComposite";
+            EditorCommand cmd;
+            cmd.kind=EditorCommandKind::apply_player_blueprint_document;
+            cmd.entity_id=compositeId;
+            cmd.authored_document=malformed;
+            bool rejected=false;
+            auto const revision=scene_api_revision_;
+            try {applyCommandsViaApi({{cmd},revision});}
+            catch(std::invalid_argument const&) {rejected=true;}
+            if(!rejected || scene_api_revision_!=revision ||
+               serialize_scene_v3(scene_)!=beforeComposite)
+                throw std::runtime_error("Composite Player Blueprint scope bypass");
+            malformed->objects.front().name=scene_.objects.front().name;
+            cmd.authored_document=malformed;
+            if(!applyCommandsViaApi({{cmd},scene_api_revision_}).changed)
+                throw std::runtime_error("Player Blueprint command did not commit");
+            undo();
+            if(serialize_scene_v3(scene_)!=beforeComposite)
+                throw std::runtime_error("Player Blueprint composite Undo failed");
+        }
+        // Scene and XML Material transactions must obey one Ctrl+Z timeline.
+        if(auto assets=engine_api_registry_->resolve<IEditorAssetTransactionsApi>(
+            "engine.editor.assets",api::ApiContext::editor)) {
+            auto const ref=std::string("Materials/Blue.ymat");
+            auto snapshot=assets->read(ref);
+            auto xml=snapshot.xml;
+            auto const closing=xml.rfind("</");
+            if(closing==std::string::npos)
+                throw std::runtime_error("XML Material lacks root closing tag");
+            xml.insert(closing,"<!-- stage17_scene_asset_undo_smoke -->");
+            auto assetReceipt=assets->replaceYmatXml(ref,xml,snapshot.revision);
+            if(!assetReceipt.changed)
+                throw std::runtime_error("Asset transaction not recorded");
+            EditorCommand rename;
+            rename.kind=EditorCommandKind::rename;
+            rename.entity_id=compositeId;
+            rename.text="PawnAfterMaterial";
+            if(!applyCommandsViaApi({{rename},scene_api_revision_}).changed)
+                throw std::runtime_error("Scene command not recorded after Asset");
+            undo(); // first revert scene
+            if(scene_.objects.back().name=="PawnAfterMaterial" ||
+               assets->read(ref).revision!=assetReceipt.after_revision)
+                throw std::runtime_error("Mixed authoring Undo reversed wrong item");
+            undo(); // next revert asset
+            if(assets->read(ref).revision!=snapshot.revision)
+                throw std::runtime_error("Mixed authoring Undo failed to restore XML");
+            redo(); // asset first
+            if(assets->read(ref).revision!=assetReceipt.after_revision)
+                throw std::runtime_error("Mixed authoring Redo failed on XML");
+            redo(); // then scene
+            if(scene_.objects.back().name!="PawnAfterMaterial")
+                throw std::runtime_error("Mixed authoring Redo reversed wrong item");
+            undo();undo(); // QA leaves original scene and material untouched
+            if(assets->read(ref).revision!=snapshot.revision)
+                throw std::runtime_error("Mixed authoring QA leaked asset edit");
+        }else throw std::runtime_error("Asset Transactions API unavailable in smoke");
+        // Same independent benchmark used by --viewport-stress-smoke.
+        // Report real paintEvent timings; QWidget::grab includes substantial
+        // Qt headless capture overhead and is not a valid FPS metric.
+        auto stress=runViewportNavigationStress();
+        log(QString("Viewport %1 actors + %2 components: paint p50=%3 ms, "
+            "p95=%4 ms, p99=%5 ms (CPU proxy, 960x540)")
+            .arg(stress.actor_count).arg(stress.component_count)
+            .arg(stress.paint_p50_ms,0,'f',2)
+            .arg(stress.paint_p95_ms,0,'f',2)
+            .arg(stress.paint_p99_ms,0,'f',2));
         return outlinerDock_ && detailsDock_ && contentDock_ && dependencyDock_ &&
                browser_ && viewport_;
     } catch(std::exception const& e){log(from8(e.what()));return false;}
@@ -1488,6 +2378,27 @@ bool QtEditorWindow::runGpuSmoke(QString const& root) {
         qWarning() << "GPU QA: initialization failed:"
                    << statusBar()->currentMessage();
         log("smoke: engine.render GPU surface initialization failed");
+        return false;
+    }
+    // Native GPU swapchains own a separate HWND. Verify that the icon
+    // toolbar is a visible native sibling above the swapchain in Win32 Z-order.
+    auto* chrome=viewport_->findChild<QWidget*>("viewportOverlayToolbar");
+    auto* surface=viewport_->findChild<QWidget*>("engineGpuSurface");
+    bool overlayOnTop=false;
+    if(chrome && surface && chrome->isVisible() && surface->isVisible() &&
+       chrome->testAttribute(Qt::WA_NativeWindow)) {
+        const HWND chromeHwnd=reinterpret_cast<HWND>(chrome->winId());
+        const HWND gpuHwnd=reinterpret_cast<HWND>(surface->winId());
+        if(GetParent(chromeHwnd)==GetParent(gpuHwnd)) {
+            for(HWND above=GetWindow(gpuHwnd,GW_HWNDPREV);
+                above;above=GetWindow(above,GW_HWNDPREV)) {
+                if(above==chromeHwnd){overlayOnTop=true;break;}
+            }
+        }
+    }
+    if(!overlayOnTop) {
+        log("smoke: icon viewport toolbar is behind native GPU HWND");
+        viewport_->setDrawMode(QtEditorViewport::DrawMode::Shaded);
         return false;
     }
     auto const rendered=viewport_->renderGpuNow();

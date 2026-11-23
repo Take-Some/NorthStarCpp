@@ -40,7 +40,7 @@ struct TrackInfo {
 bool inspect_file(std::filesystem::path const& file,
                   std::vector<TrackInfo>& tracks, std::string& error);
 
-// Binary layout documented in docs/NAC_FORMAT_V1.md.
+// Binary layout documented in docs/audio/NAC_FORMAT_V1.md.
 // All APIs fail atomically on invalid input.
 bool encode(std::vector<Track> const& tracks,
             std::vector<std::uint8_t>& bytes, std::string& error);

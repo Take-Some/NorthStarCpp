@@ -1,10 +1,12 @@
 // NorthStarCpp provider-neutral engine.scripting C++ SDK.
 #pragma once
 #include <northstarcpp/scripting_plugin.h>
+#include <northstarcpp/scripting_heap_api.h>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -32,6 +34,9 @@ public:
 
     std::string provider_name() const;
     std::string provider_version() const;
+    // Optional provider-sourced V8 memory sample. EXACT and JS_ESTIMATE
+    // have different semantics; never interpret a d8 estimate as heap bytes.
+    std::optional<NorthStarScriptHeapStats> heap_statistics() const;
     // Evaluates JavaScript and returns the JSON-serialized completion value.
     std::string evaluate(std::string_view source, std::string_view origin = "<script>");
     std::string evaluate_file(std::filesystem::path const& file);

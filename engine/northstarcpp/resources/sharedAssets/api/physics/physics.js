@@ -40,7 +40,7 @@
         static onContacts(listener) {
             if (typeof listener !== "function")
                 throw new TypeError("Physics.onContacts requires a listener");
-            if (typeof engine.on !== "function")
+            if (!Events.available())
                 throw new Error("Native engine event provider is unavailable");
             Physics.#contactListeners.add(listener);
             if (!Physics.#contactUpdate) {
@@ -120,6 +120,32 @@
                 throw new RangeError("Invalid physics body surface material");
             if(typeof engine.physics?.bodies?.setBodyMaterial!=="function")return false;
             return Boolean(engine.physics.bodies.setBodyMaterial(index,friction,restitution));
+        }
+        // Ragdoll is opt-in. No implicit get-up while an authored recovery
+        // clip is unavailable: the dynamic body must remain authoritative.
+        static startRagdoll(entityId) {
+            entityId=typeof entityId==="string" && /^\d+$/.test(entityId)? Number(entityId):entityId;
+            if(!Number.isSafeInteger(entityId) ||entityId<=0)
+                throw new RangeError("Invalid ragdoll entity ID");
+            if(typeof engine.physics?.bodies?.startRagdoll!=="function")
+                return false;
+            return Boolean(engine.physics.bodies.startRagdoll(entityId));
+        }
+        static getUpRagdoll(entityId) {
+            entityId=typeof entityId==="string" && /^\d+$/.test(entityId)? Number(entityId):entityId;
+            if(!Number.isSafeInteger(entityId) ||entityId<=0)
+                throw new RangeError("Invalid ragdoll entity ID");
+            if(typeof engine.physics?.bodies?.getUpRagdoll!=="function")
+                return false;
+            return Boolean(engine.physics.bodies.getUpRagdoll(entityId));
+        }
+        static ragdollState(entityId) {
+            entityId=typeof entityId==="string" && /^\d+$/.test(entityId)? Number(entityId):entityId;
+            if(!Number.isSafeInteger(entityId) ||entityId<=0)
+                throw new RangeError("Invalid ragdoll entity ID");
+            return typeof engine.physics?.bodies?.ragdollState==="function"?
+                engine.physics.bodies.ragdollState(entityId):
+                {requested:false,active:false,getupRequested:false};
         }
         static applyImpulse(index, vector) {
             if (!Number.isSafeInteger(index) || index < 0)

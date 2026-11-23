@@ -7,16 +7,16 @@
 #include <northstarcpp/core/math_standalone.h>
 #include <northstarcpp/render_plugin.h>
 #include <northstarcpp/render_editor_grid_api.h>
-#include "../shared/editor_grid_constants.hpp"
-#include "../shared/editor_grid_hlsl.hpp"
+#include "../shared/editor/editor_grid_constants.hpp"
+#include "../shared/editor/editor_grid_hlsl.hpp"
 #include <ui_quad.h>
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_surfaces_api.h>
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_skinning_api.h>
 #include <northstarcpp/render_lights_api.h>
-#include "../shared/material_hlsl.hpp"
-#include "../shared/material_variants.hpp"
+#include "../shared/materials/material_hlsl.hpp"
+#include "../shared/materials/material_variants.hpp"
 #include <northstarcpp/render_character_api.h>
 #include <northstarcpp/scene.hpp>
 #include "module_provider.hpp"
@@ -46,6 +46,7 @@
 #include <future>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 
 
 namespace northstarcpp::render::d3d11::detail {
@@ -129,8 +130,10 @@ static_assert(sizeof(NorthStarSkinMaterialVertex)==80,
 static_assert(sizeof(SkyVertex) == sizeof(NorthStarSkyVertex));
 
 constexpr unsigned grid_vertices = 84;
-constexpr unsigned max_vertex_capacity =
-    grid_vertices + 36 * northstarcpp::max_scene_objects;
+// Dynamic GPU buffer grows with visible geometry, bounded by the D3D11
+// ByteWidth representation, never the number of authored scene objects.
+constexpr std::size_t max_vertex_capacity =
+    std::numeric_limits<UINT>::max()/sizeof(Vertex);
 constexpr unsigned min_vertex_capacity = 4096;
 
 struct CharacterBatch {
@@ -167,7 +170,7 @@ struct RendererState {
     std::vector<SkinnedMaterialDraw> skinned_draws;
     Com<ID3D11PixelShader> authored_ps;
     Com<ID3D11InputLayout> authored_layout;
-    Com<ID3D11BlendState> material_alpha_blend;
+    Com<ID3D11BlendState> material_alpha_blend,material_additive_blend,material_modulate_blend;
     Com<ID3D11DepthStencilState> material_transparent_depth;
     Com<ID3D11Buffer> authored_material,authored_camera,material_gpu_vertices;
     Com<ID3D11Buffer> dynamic_light_buffer;

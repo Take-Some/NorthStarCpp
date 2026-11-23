@@ -1,7 +1,9 @@
 // NorthStarCpp - OBJ resource through the active VFS
 // Copyright (C) 2026 Kayla's Systems - Kayla Verner.
 #include <northstarcpp/mesh_asset.hpp>
+#include "../shared/console_diagnostics.hpp"
 #include <northstarcpp/native_model.hpp>
+#include <northstarcpp/native_material_cache.hpp>
 #include <northstarcpp/assets.hpp>
 #include <northstarcpp/shared_assets.hpp>
 #include "../models/character_asset_namespace.hpp"
@@ -9,6 +11,7 @@
 #include <cmath>
 #include <algorithm>
 #include <chrono>
+#include <atomic>
 #include <cstdio>
 #include <stdexcept>
 
@@ -101,7 +104,8 @@ MeshAsset load_scene_mesh(AssetStore const& store, std::string const& reference)
 }
 NativeModelResource load_native_model_resource(
     AssetStore const& assets, std::string const& reference,
-    bool allow_missing_materials)
+    bool allow_missing_materials,MaterialLoadSession* reusable_session,
+    NativeMaterialCache* shared_material_cache)
 {
     auto const separator=reference.find('@');
     auto const path=reference.substr(0,separator);
@@ -114,7 +118,7 @@ NativeModelResource load_native_model_resource(
     result.mesh=load_scene_mesh(assets,reference);
     auto const mesh_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-mesh_time).count();
-    if(mesh_ms>100)std::fprintf(stderr,
+    if(mesh_ms>100)diagnostics::console::logf(
         "[PERF] [engine.assets] native.mesh %s %lld ms\n",
         path.c_str(),static_cast<long long>(mesh_ms));
     if(result.mesh.sections.empty())
@@ -122,7 +126,9 @@ NativeModelResource load_native_model_resource(
     if(result.mesh.sections.size()>128)
         throw std::length_error("Native Model section budget exceeded");
     auto const material_time=std::chrono::steady_clock::now();
-    MaterialLoadSession material_session(assets);
+    MaterialLoadSession local_material_session(assets);
+    MaterialLoadSession& material_session=reusable_session?
+        *reusable_session:local_material_session;
     for(auto const& section:result.mesh.sections) {
         if(section.material_reference.empty()) {
             if(section.material_required)
@@ -132,30 +138,61 @@ NativeModelResource load_native_model_resource(
         if(result.materials.count(section.material_reference)) continue;
         try {
             auto const slot_begin=std::chrono::steady_clock::now();
-            auto material=material_session.load(section.material_reference);
+            auto material=shared_material_cache?
+                shared_material_cache->load(section.material_reference,[&] {
+                    return material_session.load(section.material_reference);
+                }):
+                material_session.load(section.material_reference);
             auto const slot_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now()-slot_begin).count();
-            if(slot_ms>100)std::fprintf(stderr,
+            if(slot_ms>100)diagnostics::console::logf(
                 "[PERF] [engine.material] slot %s %lld ms\n",
                 section.material_reference.c_str(),static_cast<long long>(slot_ms));
             result.materials.emplace(section.material_reference,std::move(material));
-        } catch(std::exception const&) {
+        } catch(std::exception const& error) {
             if(section.material_required && !allow_missing_materials)throw;
-            if(allow_missing_materials) {
-                result.unresolved_materials.push_back(section.material_reference);
-                MaterialDefinition neutral;
-                neutral.base_color={0.72f,0.74f,0.78f,1.f};
-                result.materials.emplace(section.material_reference,std::move(neutral));
-            }
-            // Optional material slots can use the documented tinted
-            // fallback, without inventing an alternative texture.
+            // Material-load failure previously disappeared silently when
+            // imported YDR sections were optional. This made Cyberpunk
+            // source meshes appear gray despite correctly generated YMAT/YTD.
+            result.unresolved_materials.push_back(section.material_reference);
+            static std::atomic_uint32_t error_reports{0};
+            auto const report=error_reports.fetch_add(1,std::memory_order_relaxed);
+            if(report<48u)
+                diagnostics::console::logf(
+                    "[WARN] [engine.assets] unresolved_material model=%s ref=%s reason=%s\n",
+                    path.c_str(),section.material_reference.c_str(),error.what());
+            MaterialDefinition neutral;
+            neutral.base_color={0.72f,0.74f,0.78f,1.f};
+            result.materials.emplace(section.material_reference,std::move(neutral));
         }
     }
     auto const material_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now()-material_time).count();
-    if(material_ms>100)std::fprintf(stderr,
+    if(material_ms>100)diagnostics::console::logf(
         "[PERF] [engine.assets] native.materials %s %lld ms (%zu sections)\n",
         path.c_str(),static_cast<long long>(material_ms),result.mesh.sections.size());
+    if(path.rfind("models/cp77_official/",0)==0) {
+        std::size_t material_images=0;
+        std::size_t textured_slots=0;
+        for(auto const& [ref,def]:result.materials) {
+            bool textured=false;
+            for(auto const& image:def.textures) {
+                if(image.width && image.height && !image.rgba8.empty()) {
+                    ++material_images;
+                    textured=true;
+                }
+            }
+            if(textured)++textured_slots;
+        }
+        static std::atomic_uint32_t loaded_models{0};
+        auto const seen=loaded_models.fetch_add(1,std::memory_order_relaxed)+1;
+        if(seen<=3 || seen%50==0 || !result.unresolved_materials.empty())
+            diagnostics::console::logf(
+                "[INFO] [engine.assets] cp77_model_materials asset=%s "
+                "materials=%zu textured_slots=%zu images=%zu missing=%zu count=%u\n",
+                path.c_str(),result.materials.size(),textured_slots,
+                material_images,result.unresolved_materials.size(),seen);
+    }
     // YDD/YDR references use a companion .skeleton.ymt if one exists.
     // An ordinary static model must not fail because it has no skeleton.
     auto const dot=path.find_last_of('.');
@@ -207,7 +244,7 @@ NativeModelResource load_native_model_resource(
         result.skeleton=load_skeleton(assets,skeleton_path);
         auto const rig_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now()-rig_begin).count();
-        if(rig_ms>100)std::fprintf(stderr,
+        if(rig_ms>100)diagnostics::console::logf(
             "[PERF] [engine.assets] native.skeleton %s %lld ms\n",
             skeleton_path.c_str(),static_cast<long long>(rig_ms));
         result.skeleton_reference=skeleton_path;
@@ -219,7 +256,7 @@ NativeModelResource load_native_model_resource(
             auto source=load_character_model(assets,path,*result.skeleton);
             auto const weights_ms=std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now()-weights_begin).count();
-            if(weights_ms>100)std::fprintf(stderr,
+            if(weights_ms>100)diagnostics::console::logf(
                 "[PERF] [engine.assets] native.weights %s %lld ms\n",
                 path.c_str(),static_cast<long long>(weights_ms));
             if(source.parts.size()!=result.mesh.sections.size())

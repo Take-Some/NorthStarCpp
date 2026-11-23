@@ -1,8 +1,7 @@
-#include "qt_nsp_icons.hpp"
+#include "content_browser/qt_nsp_icons.hpp"
 #include <northstarcpp/assets.hpp>
 #include <QByteArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QXmlStreamReader>
 #include <QApplication>
 #include <QResource>
 #include <QImage>
@@ -76,16 +75,32 @@ int main(int argc,char** argv)
     for(auto const* name:playback)
         if(!check(QStringLiteral(":/northstar/play/") +
                   QString::fromLatin1(name)))return 3;
+    // Terrain icons must decode through the packaged RCC, independent of source files.
+    static constexpr std::array<const char*,5> terrain{{
+        "raise.png","lower.png","smooth.png","flatten.png","noise.png"}};
+    for(auto const* name:terrain)
+        if(!check(QStringLiteral(":/northstar/icons/terrain/") +
+                  QString::fromLatin1(name)))return 7;
     // The same shared NSP must also contain an actual UI Document asset.
     northstarcpp::AssetStore assets;
     assets.mount_runtime_archives();
     auto const nui=assets.read("ui/default_menu.nui");
-    QJsonDocument const document=QJsonDocument::fromJson(
-        QByteArray(reinterpret_cast<char const*>(nui.data()),
-                   static_cast<qsizetype>(nui.size())));
-    if(nui.empty() || !document.isObject() ||
-       !document.object().value("schema").toString().startsWith("northstar.ui/")) {
-        std::cerr<<"NSP UI Document missing or invalid: ui/default_menu.nui\n";
+    QByteArray const nuiText(reinterpret_cast<char const*>(nui.data()),
+                             static_cast<qsizetype>(nui.size()));
+    QXmlStreamReader document(nuiText);
+    bool hasRoot=false;
+    bool hasElements=false;
+    while(!document.atEnd()) {
+        if(document.readNext()!=QXmlStreamReader::StartElement)continue;
+        if(!hasRoot) {
+            hasRoot=(document.name()==QStringLiteral("NorthStarUI") &&
+                     document.attributes().value("version")==QStringLiteral("3"));
+            if(!hasRoot)break;
+        }
+        if(document.name()==QStringLiteral("Elements"))hasElements=true;
+    }
+    if(nui.empty() || document.hasError() || !hasRoot || !hasElements) {
+        std::cerr<<"NSP UI Document missing or invalid NUI V3 XML: ui/default_menu.nui\n";
         return 4;
     }
     std::cout<<"NSP Qt UI: 22 Asset Browser + 9 Play icons and .nui asset validated\n";

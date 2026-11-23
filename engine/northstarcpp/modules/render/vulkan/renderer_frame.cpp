@@ -1,6 +1,6 @@
 #include "renderer_private.hpp"
-#include "../shared/gpu_capture_ppm.hpp"
-#include "../shared/height_fog.hpp"
+#include "../shared/diagnostics/gpu_capture_ppm.hpp"
+#include "../shared/fog/height_fog.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -17,24 +17,15 @@ void check(VkResult code,const char* action) {
         throw std::runtime_error(std::string(action)+": VkResult="+
                                  std::to_string(static_cast<int>(code)));
 }
-float component(std::uint32_t color,unsigned bits) {
-    return static_cast<float>((color>>bits)&255u)/255.f;
-}
-}
-void Renderer::set_triangles(const NorthStarRenderTriangleVertex* vertices,
-                             std::uint32_t count) {
-    if(count%3!=0 || count>max_vertex_bytes_/sizeof(ColoredVertex))
-        throw std::invalid_argument("Vulkan triangle topology/capacity invalid");
-    if(count && !vertices)throw std::invalid_argument("Null Vulkan triangle data");
-    if(!count)scene_.clear();
-    else scene_.assign(vertices,vertices+count); // Own host data after call.
 }
 void Renderer::set_sky(const NorthStarSky* source) {
     if(!source) {
         sky_enabled_=false;sky_pending_=false;sky_pending_source_={};
-        if(material_sky_index_<material_sources_.size())
+        if(material_sky_index_<material_sources_.size()) {
             material_sources_.erase(material_sources_.begin()+
                                     static_cast<std::ptrdiff_t>(material_sky_index_));
+            ++material_input_revision_;
+        }
         material_sky_index_=static_cast<std::size_t>(-1);
         material_textures_dirty_=true;
         sky_clear_={0.037f,0.055f,0.09f,1.f};return;
@@ -74,14 +65,16 @@ void Renderer::set_sky(const NorthStarSky* source) {
     if(material_sky_index_<material_sources_.size()) {
         material_sources_[material_sky_index_]=std::move(sky);
     }else {
-        material_sky_index_=material_sources_.size();
         material_sources_.push_back(std::move(sky));
+        material_sky_index_=material_sources_.size()-1;
     }
     sky_enabled_=true;sky_pending_=false;
     material_textures_dirty_=true;
+    ++material_input_revision_;
 }
-void Renderer::set_gpu_sky_uniforms(const NorthStarGpuSkyUniforms* source) {
-    if(!source) {gpu_sky_uniforms_={};height_fog_density_=0.f;return;}
+void Renderer::set_gpu_sky_uniforms(const NorthStarGpuSkyUniforms* source,
+    const NorthStarGpuCelestialUniforms* celestial) {
+    if(!source) {gpu_sky_uniforms_={}; gpu_sky_celestial_={0.f,1.f,0.f,0.f};height_fog_density_=0.f;return;}
     auto const* values=reinterpret_cast<float const*>(source);
     for(std::size_t i=0;i<sizeof(*source)/sizeof(float);++i)
         if(!std::isfinite(values[i]))
@@ -89,10 +82,18 @@ void Renderer::set_gpu_sky_uniforms(const NorthStarGpuSkyUniforms* source) {
     if(source->atmosphere[0]<0.f||source->atmosphere[0]>1.f||
        source->atmosphere[1]<0.f||source->atmosphere[1]>1.f||
        source->cloud[0]<0.f||source->cloud[0]>1.f||
-       source->cloud[2]<0.f||source->cloud[2]>=1.f)
+       source->cloud[2]<0.f)
         throw std::invalid_argument("Vulkan Sky uniform value outside range");
     if(source->sun_direction[3]<0.f||source->sun_direction[3]>.25f)
         throw std::invalid_argument("Vulkan sky fog density out of range");
+    if(celestial &&
+       (!std::isfinite(celestial->latitude_sine) || std::abs(celestial->latitude_sine)>1.f ||
+        !std::isfinite(celestial->latitude_cosine) || celestial->latitude_cosine<0.f ||
+        celestial->latitude_cosine>1.f || !std::isfinite(celestial->sidereal_angle) ||
+        std::abs(celestial->sidereal_angle)>3.142f || !std::isfinite(celestial->star_density) ||
+        celestial->star_density<0.f || celestial->star_density>1.f))
+        throw std::invalid_argument("Invalid Vulkan celestial uniforms");
+    gpu_sky_celestial_=celestial?*celestial:NorthStarGpuCelestialUniforms{0.f,1.f,0.f,0.f};
     gpu_sky_uniforms_=*source; // no GPU wait or texture updates
     height_fog_density_=source->flags[0]>.5f?
         source->sun_direction[3]:0.f;
@@ -161,108 +162,44 @@ bool Renderer::timing(NorthStarRenderTimingStats& stats) const noexcept {
     stats=last_timing_;
     return stats.valid!=0;
 }
-void Renderer::collect_vertices(const NorthStarRenderFrame& frame) {
-    if(frame.count && !frame.cubes)
-        throw std::invalid_argument("Vulkan frame cubes pointer is null");
-    if(!world_surface_ids_.empty() &&
-       world_surface_ids_.size()!=frame.count)
-        throw std::invalid_argument("Vulkan cube surface IDs do not match frame count");
-    if(std::any_of(world_surface_ids_.begin(),world_surface_ids_.end(),
-        [](std::uint32_t id){return id>0;})) {
-        if(!std::all_of(world_texture_resident_.begin(),
-           world_texture_resident_.end(),[](bool resident){return resident;}))
-            throw std::runtime_error(
-                "Vulkan world surface was requested before all 9 BCn textures became resident");
-    }
-    frame_vertices_.clear();
-    pick_cube_ranges_.assign(frame.count,{});
-    frame_vertices_.reserve(scene_.size()+static_cast<std::size_t>(frame.count)*36);
-    const float near_clip=frame.camera_near_clip>0.f?frame.camera_near_clip:.1f;
-    const float far_clip=frame.camera_far_clip>near_clip?frame.camera_far_clip:250.f;
-    const float fov=frame.camera_fov_y_degrees>1.f?frame.camera_fov_y_degrees:70.f;
-    const float scale=1.f/std::tan(fov*3.14159265f/(360.f));
-    const float aspect=static_cast<float>(extent_.width)/extent_.height;
-    const float cy=std::cos(frame.camera_yaw),sy=std::sin(frame.camera_yaw);
-    const float cp=std::cos(frame.camera_pitch),sp=std::sin(frame.camera_pitch);
-    const auto project=[&](float x,float y,float z,std::uint32_t color,
-                           ColoredVertex& out)->bool {
-        const float dx=x-frame.camera_x;
-        const float dy=y-frame.camera_y;
-        const float dz=z-frame.camera_z;
-        const float horizontal=dx*cy-dz*sy;
-        const float forward=dx*sy+dz*cy;
-        const float vertical=dy*cp-forward*sp;
-        const float distance=dy*sp+forward*cp;
-        // Let Vulkan clip homogeneous triangles at the near plane. Rejecting
-        // a single vertex removed whole floor triangles during camera motion.
-        out.clip[0]=horizontal*scale/aspect;
-        out.clip[1]=-vertical*scale; // Vulkan framebuffer Y convention
-        out.clip[2]=(far_clip*distance-far_clip*near_clip)/(far_clip-near_clip);
-        out.clip[3]=distance;
-        out.color[0]=component(color,16);
-        out.color[1]=component(color,8);
-        out.color[2]=component(color,0);
-        // Opaque vertex colors retain full alpha. Atmospheric extinction
-        // is evaluated at each fragment using interpolated world XYZ.
-        out.color[3]=1.f;
-        out.world[0]=x;out.world[1]=y;out.world[2]=z;
-        out.surface=0.f;
-        return true;
-    };
-    for(std::size_t i=0;i+2<scene_.size();i+=3) {
-        ColoredVertex vertices[3];
-        bool visible=true;
-        for(unsigned j=0;j<3;++j) {
-            const auto& v=scene_[i+j];
-            visible=project(v.x,v.y,v.z,v.rgb,vertices[j]) && visible;
+bool Renderer::material_timing(NorthStarMaterialTimingReport& result) {
+    result={};
+    result.struct_size=sizeof(result);
+    if(!material_timing_pending_ || !material_timing_queries_ ||
+       !timestamp_period_ns_ || !material_timing_count_)return false;
+    // Diagnostic read explicitly waits for GPU completion; render recording
+    // never waits per draw. The same fence protects the latest submitted pool.
+    check(vkWaitForFences(device_,1,&completed_,VK_TRUE,10'000'000'000ull),
+          "vkWaitForFences(material timing)");
+    std::array<std::uint64_t,2u*NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES> ticks{};
+    auto const count=2u*material_timing_count_;
+    auto status=vkGetQueryPoolResults(device_,material_timing_queries_,
+        0,count,sizeof(std::uint64_t)*count,ticks.data(),
+        sizeof(std::uint64_t),VK_QUERY_RESULT_64_BIT);
+    if(status!=VK_SUCCESS)return false;
+    auto const mask=timestamp_valid_bits_>=64?
+        UINT64_MAX:((std::uint64_t{1}<<timestamp_valid_bits_)-1);
+    result.scope_count=material_timing_count_;
+    result.truncated=material_timing_truncated_;
+    result.timestamp_frequency_hz=static_cast<std::uint64_t>(
+        1e9/timestamp_period_ns_);
+    for(unsigned i=0;i<material_timing_count_;++i) {
+        auto entry=material_timing_scopes_[i];
+        const auto start=ticks[2u*i]&mask;
+        const auto end=ticks[2u*i+1u]&mask;
+        const auto delta=(end-start)&mask;
+        if(start && delta) {
+            entry.gpu_ms=double(delta)*timestamp_period_ns_/1e6;
+            entry.valid=1;
         }
-        if(visible)frame_vertices_.insert(frame_vertices_.end(),vertices,vertices+3);
+        result.scopes[i]=entry;
     }
-    static constexpr float corners[8][3]{
-        {-1,-1,-1},{1,-1,-1},{1,1,-1},{-1,1,-1},
-        {-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}};
-    static constexpr unsigned triangles[36]{
-        0,1,2,0,2,3, 4,6,5,4,7,6, 0,4,5,0,5,1,
-        1,5,6,1,6,2, 2,6,7,2,7,3, 3,7,4,3,4,0};
-    static constexpr float cube_face_shade[6]{
-        .74f,1.f,.60f,.82f,.95f,.68f};
-    for(std::uint32_t i=0;i<frame.count;++i) {
-        const auto& cube=frame.cubes[i];
-        if(!std::isfinite(cube.size)||cube.size<=0.f)continue;
-        auto const cube_first=static_cast<std::uint32_t>(frame_vertices_.size());
-        const bool native_surface=!world_surface_ids_.empty() && world_surface_ids_[i]!=0;
-        for(unsigned k=0;k<36;k+=3) {
-            ColoredVertex vertices[3];
-            bool visible=true;
-            const auto& one=corners[triangles[k]];
-            const auto& two=corners[triangles[k+1]];
-            const auto& three=corners[triangles[k+2]];
-            // Same D3D12 authoring convention: cube base at y=cube.y,
-            // row-major rotation and six face luminance coefficients.
-            const unsigned face=one[1]==two[1]&&one[1]==three[1]?
-                (one[1]>0.f?1u:0u):
-                one[2]==two[2]&&one[2]==three[2]?
-                (one[2]>0.f?4u:2u):(one[0]>0.f?3u:5u);
-            const auto color=frame.selected==static_cast<int>(i)?
-                0xffd474u:cube.rgb;
-            for(unsigned j=0;j<3;++j) {
-                const auto& p=corners[triangles[k+j]];
-                const float scale_factor=cube.size*.5f;
-                const float a=p[0]*scale_factor,b=p[1]*scale_factor,c=p[2]*scale_factor;
-                const float x=(native_surface ? cube.x+cube.rotation[0]*a+cube.rotation[3]*b+cube.rotation[6]*c : cube.x+cube.rotation[0]*a+cube.rotation[1]*b+cube.rotation[2]*c);
-                const float y=(native_surface ? cube.y+cube.rotation[1]*a+cube.rotation[4]*b+cube.rotation[7]*c : cube.y+cube.size*.5f+cube.rotation[3]*a+cube.rotation[4]*b+cube.rotation[5]*c);
-                const float z=(native_surface ? cube.z+cube.rotation[2]*a+cube.rotation[5]*b+cube.rotation[8]*c : cube.z+cube.rotation[6]*a+cube.rotation[7]*b+cube.rotation[8]*c);
-                visible=project(x,y,z,color,vertices[j])&&visible;
-                if(!native_surface) for(int channel=0;channel<3;++channel)
-                    vertices[j].color[channel]*=cube_face_shade[face];
-                vertices[j].surface=world_surface_ids_.empty()?0.f:
-                    static_cast<float>(world_surface_ids_[i]);
-            }
-            if(visible)frame_vertices_.insert(frame_vertices_.end(),vertices,vertices+3);
-        }
-        pick_cube_ranges_[i]={cube_first,
-            static_cast<std::uint32_t>(frame_vertices_.size())-cube_first};
-    }
+    result.valid=1;
+    return true;
+}
+void Renderer::collect_vertices(const NorthStarRenderFrame& frame,
+                                const FrameProjection& projection) {
+    prepare_primitive_draws(frame,projection);
     if(frame_vertices_.size()*sizeof(ColoredVertex)>max_vertex_bytes_)
         throw std::runtime_error("Vulkan vertex staging capacity exceeded");
     render_vertices_=static_cast<std::uint32_t>(frame_vertices_.size());
@@ -327,20 +264,28 @@ void Renderer::record_opaque(VkCommandBuffer cmd,std::uint32_t image,
             fog.haze[c]=night_haze[c]+daylight*(day_haze[c]-night_haze[c]);
         vkCmdPushConstants(cmd,textured_world?world_pipeline_layout_:pipeline_layout_,
             VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(fog),&fog);
-        if(textured_world)
+        if(textured_world) {
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                 world_pipeline_layout_,0,1,&world_set_,0,nullptr);
+            if(csm_enabled_)
+                vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    world_pipeline_layout_,1,1,&csm_descriptor_set_,0,nullptr);
+        }
         const VkDeviceSize offset=0;
         vkCmdBindVertexBuffers(cmd,0,1,&vertices_buffer_,&offset);
         vkCmdDraw(cmd,render_vertices_,1,0,0);
     }
-    if(!material_draws_.empty()||!skin_draws_.empty()) {
+    if(!material_draws_.empty()||!skin_draws_.empty()||!rigid_draws_.empty()) {
         VkViewport viewport{0.f,0.f,static_cast<float>(extent_.width),
                             static_cast<float>(extent_.height),0.f,1.f};
         VkRect2D scissor{};scissor.extent=extent_;
         vkCmdSetViewport(cmd,0,1,&viewport);
         vkCmdSetScissor(cmd,0,1,&scissor);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,material_pipeline_);
+        if(csm_enabled_)
+            vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+                material_pipeline_layout_,1,1,&csm_descriptor_set_,0,nullptr);
+        draw_rigid_materials(cmd,false,frame);
         const VkDeviceSize offset=0;
         vkCmdBindVertexBuffers(cmd,0,1,&material_vertices_buffer_,&offset);
         // Draw opaque/masked before translucent irrespective of host order.
@@ -357,7 +302,7 @@ void Renderer::record_opaque(VkCommandBuffer cmd,std::uint32_t image,
                 vkCmdBindVertexBuffers(cmd,0,1,&material_vertices_buffer_,&offset);
             }
             for(const auto& batch:material_draws_) {
-                if((batch.blend_mode==2)!=(pass==1))continue;
+                if((batch.blend_mode>=2)!=(pass==1))continue;
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,batch.pipeline);
                 vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                     material_pipeline_layout_,0,1,&batch.textures,0,nullptr);
@@ -480,15 +425,27 @@ void Renderer::validate_readback(const NorthStarRenderFrame& frame) {
         bool valid=id>=1&&id<=3&&center+3<bytes;
         if(valid) {
             const int expected=id==1?2:id==2?1:0; // BGRA swapchain.
-            valid=pixels[center+expected]>85;
+            // Compare dominant BCn selector hue, not a fixed absolute
+            // intensity. SDR and HDR apply different exposure/tone curves:
+            // the same correct selector can yield 48 in SDR and >85 in HDR.
+            unsigned const dominant=pixels[center+expected];
+            valid=dominant>32;
             for(int channel=0;channel<3;++channel)
-                if(channel!=expected&&pixels[center+channel]>50)
+                if(channel!=expected&&pixels[center+channel]>
+                   std::max(30u,unsigned(float(dominant)*.60f)))
                     valid=false;
         }
+        // Preserve actual RGB in the error, not just a binary mismatch.
+        const unsigned r=center+3<bytes?pixels[center+0]:0u;
+        const unsigned g=center+3<bytes?pixels[center+1]:0u;
+        const unsigned b=center+3<bytes?pixels[center+2]:0u;
         vkUnmapMemory(device_,readback_memory_);
         if(!valid)
             throw std::runtime_error(
-                "Vulkan BC1/BC5 world surface GPU color/selector mismatch");
+                "Vulkan BC1/BC5 world surface GPU color/selector mismatch: "
+                "id="+std::to_string(id)+" rgb=("+
+                std::to_string(r)+","+std::to_string(g)+","+
+                std::to_string(b)+")");
         return;
     }
     if(frame.verify_pixels==5) {
@@ -543,7 +500,11 @@ void Renderer::draw(const NorthStarRenderFrame& frame) {
     if(!device_||!swapchain_)throw std::runtime_error("Vulkan renderer not initialized");
     check(diagnostics_.time_wait(VulkanWaitKind::frame_fence, [&] { return vkWaitForFences(device_,1,&completed_,VK_TRUE,10'000'000'000ull); }),
           "vkWaitForFences");
+    collect_rigid_uploads();
+    upload_rigid_transforms();
     complete_capture();
+    poll_hiz_cull_qa(); // GPU output from the fenced preceding frame
+    collect_material_transfers(); // poll fences; never wait for transfer jobs
     if(timing_pending_) {
         collect_completed_gpu_timing();
         timing_pending_=false;
@@ -588,23 +549,32 @@ void Renderer::draw(const NorthStarRenderFrame& frame) {
     if(acquired!=VK_SUCCESS&&acquired!=VK_SUBOPTIMAL_KHR)
         check(acquired,"vkAcquireNextImageKHR");
     pick_camera_=frame; // Copy camera scalars for the ID pass; no pointers dereferenced.
-    collect_vertices(frame);
+    const FrameProjection projection(frame,extent_.width,extent_.height);
+    collect_vertices(frame,projection);
     upload_light_buffer();
     if(sky_uniform_memory_) {
         gpu_sky_uniforms_.camera_world[0]=frame.camera_x;
         gpu_sky_uniforms_.camera_world[1]=frame.camera_y;
         gpu_sky_uniforms_.camera_world[2]=frame.camera_z;
-        gpu_sky_uniforms_.camera_world[3]=1.f;
+        // w is the provider-neutral cloud morphology; don't overwrite it.
         void* mapped=nullptr;
+        static_assert(sizeof(NorthStarGpuCloudLayers)==96);
         check(vkMapMemory(device_,sky_uniform_memory_,0,
-            sizeof(gpu_sky_uniforms_),0,&mapped),"vkMapMemory(Sky UBO)");
+            sizeof(gpu_sky_uniforms_)+sizeof(gpu_cloud_layers_)+sizeof(gpu_sky_celestial_),0,&mapped),
+            "vkMapMemory(Sky UBO v2)");
         std::memcpy(mapped,&gpu_sky_uniforms_,sizeof(gpu_sky_uniforms_));
+        std::memcpy(static_cast<std::uint8_t*>(mapped)+
+                        sizeof(gpu_sky_uniforms_),&gpu_cloud_layers_,
+                    sizeof(gpu_cloud_layers_));
+        std::memcpy(static_cast<std::uint8_t*>(mapped)+
+                        sizeof(gpu_sky_uniforms_)+sizeof(gpu_cloud_layers_),
+                    &gpu_sky_celestial_,sizeof(gpu_sky_celestial_));
         vkUnmapMemory(device_,sky_uniform_memory_);
     }
 
     if(deferred_enabled_)update_deferred_tiles(frame);
     upload_material_textures();
-    collect_material_vertices(frame);
+    collect_material_vertices(projection);
     upload_skin_geometry();
     if(std::getenv("NORTHSTARCPP_TRACE_VULKAN_MATERIALS")) {
         static unsigned trace_frame=0;
@@ -612,29 +582,40 @@ void Renderer::draw(const NorthStarRenderFrame& frame) {
             std::fprintf(stderr,
                 "[QA.VK] deferred=%u scene_tri=%u material_sources=%zu"
                 " material_draws=%zu skin_sources=%zu skin_draws=%zu"
-                " skin_vertices=%llu material_sets=%zu\\n",
+                " skin_vertices=%llu material_sets=%zu material_projection_reuse_hits=%llu revision=%llu cached_revision=%llu\\n",
                 unsigned(deferred_enabled_),render_vertices_,
                 material_sources_.size(),material_draws_.size(),
                 skinned_sources_.size(),skin_draws_.size(),
                 static_cast<unsigned long long>(skin_vertex_count_),
-                material_sets_.size());
+                material_sets_.size(),
+                static_cast<unsigned long long>(material_projection_reuse_hits_),
+                static_cast<unsigned long long>(material_input_revision_),
+                static_cast<unsigned long long>(material_projection_input_revision_));
     }
     ensure_ui_resources();
     check(vkResetCommandPool(device_,command_pool_,0),"vkResetCommandPool");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(command_,&begin),"vkBeginCommandBuffer");
+    material_timing_count_=0;
+    material_timing_truncated_=0;
+    material_timing_pending_=false;
+    if(material_timing_queries_)
+        vkCmdResetQueryPool(command_,material_timing_queries_,0,
+            2u*NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES);
     if(timing_queries_) {
         vkCmdResetQueryPool(command_,timing_queries_,0,5);
         vkCmdWriteTimestamp2(command_,VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                             timing_queries_,0);
     }
+    record_rigid_uploads(command_);
     record_skin_compute(command_,frame);
     // World BCn surfaces retain the proven forward path until their
     // texture/material attributes have dedicated MRT emitters.
     bool const textured_world=std::any_of(world_surface_ids_.begin(),
         world_surface_ids_.end(),[](std::uint32_t id){return id!=0;});
     bool const deferred=deferred_enabled_&&!textured_world;
+    prepare_hiz_cull_candidates(deferred,frame,projection);
     bool const forward_hdr=hdr_enabled_&&textured_world;
     auto const& execution=deferred?deferred_graph_plan_:
         (forward_hdr?hdr_forward_graph_plan_:graph_plan_);
@@ -713,6 +694,44 @@ void Renderer::draw(const NorthStarRenderFrame& frame) {
             " lifetimes="+std::to_string(execution.lifetimes.size())+
             " deferred="+std::to_string(deferred)+
             " gbuffer_v2="+std::to_string(gbuffer_v2_));
+    if(csm_enabled_ && !deferred) {
+        // Reuse the deferred CSM depth array in the textured forward graph.
+        VkImageMemoryBarrier2 to_depth{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        to_depth.srcStageMask=csm_forward_ready_?
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT:VK_PIPELINE_STAGE_2_NONE;
+        to_depth.srcAccessMask=csm_forward_ready_?
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT:VK_ACCESS_2_NONE;
+        to_depth.dstStageMask=VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|
+                              VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        to_depth.dstAccessMask=VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        to_depth.oldLayout=csm_forward_ready_?
+            VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+            VK_IMAGE_LAYOUT_UNDEFINED;
+        to_depth.newLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        to_depth.image=csm_image_;
+        to_depth.subresourceRange.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;
+        to_depth.subresourceRange.levelCount=1;
+        to_depth.subresourceRange.layerCount=csm_cascades_;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.imageMemoryBarrierCount=1;dep.pImageMemoryBarriers=&to_depth;
+        vkCmdPipelineBarrier2(command_,&dep);
+        record_csm_pass(command_);
+        VkImageMemoryBarrier2 to_read=to_depth;
+        to_read.srcStageMask=VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|
+                             VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        to_read.srcAccessMask=VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        to_read.dstStageMask=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        to_read.dstAccessMask=VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        to_read.oldLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        to_read.newLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        dep.pImageMemoryBarriers=&to_read;
+        vkCmdPipelineBarrier2(command_,&dep);
+        csm_forward_ready_=true;
+    } else if(deferred) {
+        csm_forward_ready_=false; // RenderGraph owns deferred transitions.
+    }
+    // Previous-frame Hi-Z reads and GPU indirect commands run before MRT.
+    if(deferred)record_hiz_cull_pass(command_);
     northstarcpp::render::record_vulkan_graph(
         command_,vkCmdPipelineBarrier2,execution,bindings.data(),binding_count,
         [&](northstarcpp::render::PassId pass,VkCommandBuffer cmd) {
@@ -852,6 +871,9 @@ void Renderer::draw(const NorthStarRenderFrame& frame) {
     VkSemaphore const presented_signal=present_ready_.at(image);
     submit.pSignalSemaphores=&presented_signal;
     check(vkQueueSubmit(queue_,1,&submit,completed_),"vkQueueSubmit");
+    rigid_uploads_pending_.swap(rigid_uploads_in_flight_);
+    if(hiz_recorded_this_frame_ && hiz_cull_enabled_)
+        hiz_history_.published();
     if(capture_requested_) {
         capture_requested_=false;
         capture_inflight_=true;
@@ -859,6 +881,8 @@ void Renderer::draw(const NorthStarRenderFrame& frame) {
         capture_height_=extent_.height;
     }
     timing_pending_=timing_queries_!=VK_NULL_HANDLE;
+    material_timing_pending_=material_timing_queries_!=VK_NULL_HANDLE &&
+        material_timing_count_!=0;
     swapchain_seen_[image]=true;
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     present.waitSemaphoreCount=1;
@@ -898,19 +922,20 @@ void Renderer::collect_completed_gpu_timing() {
         if(result==VK_SUCCESS) {
             const auto mask=timestamp_valid_bits_>=64?
                 UINT64_MAX:((std::uint64_t{1}<<timestamp_valid_bits_)-1);
-            bool monotonic=true;
-            for(unsigned i=1;i<5;++i)
-                if((ticks[i]&mask)<(ticks[i-1]&mask))monotonic=false;
-            if(monotonic&&ticks[4]>ticks[0]) {
+            auto const delta=[&](unsigned begin,unsigned end) {
+                return (ticks[end]-ticks[begin])&mask;
+            };
+            const auto elapsed=delta(0,4);
+            if(elapsed && delta(0,1)+delta(1,2)+delta(2,3)+delta(3,4)==elapsed) {
                 const auto ms=timestamp_period_ns_/1e6;
                 last_timing_={};
                 last_timing_.gpu_timestamp_frequency_hz=static_cast<std::uint64_t>(
                     1e9/timestamp_period_ns_);
-                last_timing_.total_gpu_ms=(ticks[4]-ticks[0])*ms;
-                last_timing_.opaque_gpu_ms=(ticks[1]-ticks[0])*ms;
-                last_timing_.deferred_gpu_ms=(ticks[2]-ticks[1])*ms;
-                last_timing_.postfx_gpu_ms=(ticks[3]-ticks[2])*ms;
-                last_timing_.hud_gpu_ms=(ticks[4]-ticks[3])*ms;
+                last_timing_.total_gpu_ms=delta(0,4)*ms;
+                last_timing_.opaque_gpu_ms=delta(0,1)*ms;
+                last_timing_.deferred_gpu_ms=delta(1,2)*ms;
+                last_timing_.postfx_gpu_ms=delta(2,3)*ms;
+                last_timing_.hud_gpu_ms=delta(3,4)*ms;
                 last_timing_.valid=1;
             }else last_timing_={};
         }else last_timing_={};

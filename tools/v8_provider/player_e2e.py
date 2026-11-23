@@ -64,7 +64,9 @@ def run(player: Path, provider: Path | None, project: Path,
             result = subprocess.run(cmd, cwd=exe_dir, env=env, capture_output=True,
                                     text=True, errors="replace", timeout=seconds)
         except subprocess.TimeoutExpired as e:
-            raise RuntimeError(f"{mode} player did not quit within {seconds}s") from e
+            out=(e.stdout or b"").decode("utf-8",errors="replace") if isinstance(e.stdout,bytes) else (e.stdout or "")
+            err=(e.stderr or b"").decode("utf-8",errors="replace") if isinstance(e.stderr,bytes) else (e.stderr or "")
+            raise RuntimeError(f"{mode} player did not quit within {seconds}s; stdout={out[-1500:]}; stderr={err[-2500:]}") from e
         if result.returncode != 0:
             raise RuntimeError(f"{mode} player exit code {result.returncode}: {result.stderr[-1500:]}")
         markers = {}

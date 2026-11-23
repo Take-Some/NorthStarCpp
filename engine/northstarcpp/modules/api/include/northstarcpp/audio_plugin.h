@@ -37,7 +37,7 @@ typedef struct NorthStarAudioVoiceOptions {
     uint32_t struct_size;
     float gain;             // linear gain, 0 = silent, 1 = unchanged
     uint32_t looping;       // 0 = one shot, non-zero = loop
-    uint32_t spatial;       // 0 = 2D, non-zero = 3D
+    uint32_t spatial;       // 0=2D, 1=near-field 3D, 2=long-range atmosphere 3D
     NorthStarAudioVector3 position;
 } NorthStarAudioVoiceOptions;
 

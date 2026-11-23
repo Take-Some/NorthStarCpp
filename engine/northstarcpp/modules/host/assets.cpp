@@ -2,13 +2,18 @@
 // Author: Kayla Verner
 // Updated: 2026
 #include <northstarcpp/assets.hpp>
+#include <northstarcpp/scene_sectors.hpp>
 #include <northstarcpp/asset_roots.hpp>
 #include "module_loader.hpp"
+#include "../shared/console_diagnostics.hpp"
 #include "asset_streaming.hpp"
 #include "asset_streaming_sizes.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
+#include <fstream>
+#include <cctype>
 #include <iostream>
 #include <limits>
 #include <mutex>
@@ -22,6 +27,12 @@
 
 namespace northstarcpp {
 namespace {
+std::atomic<std::uint64_t> next_asset_store_id{1};
+std::atomic<std::uint64_t> process_directory_mounts{0};
+std::atomic<std::uint64_t> process_archive_mounts{0};
+std::atomic<std::uint64_t> process_directory_unmounts{0};
+std::atomic<std::uint64_t> process_archive_unmounts{0};
+std::atomic<std::uint64_t> process_nsp_mounts{0};
 
 std::filesystem::path runtime_archives_path()
 {
@@ -42,6 +53,25 @@ std::filesystem::path runtime_archives_path()
 #endif
     return {};
 }
+// Each category has its own atomic .active pointer and immutable NSP payload.
+// Existing northstar_shared archives remain readable as a legacy fallback.
+constexpr std::array<std::string_view,5> group_stems{{
+    "northstar_audio","northstar_textures","northstar_models",
+    "northstar_system","northstar_api"}};
+bool versioned_pack(std::string const& filename,std::string_view stem)
+{
+    auto const prefix=std::string(stem)+".";
+    if(filename.size()!=prefix.size()+20+4 ||
+       filename.compare(0,prefix.size(),prefix)!=0 ||
+       filename.substr(filename.size()-4)!=".nsp")return false;
+    for(auto i=prefix.size();i<filename.size()-4;++i)
+        if(!((filename[i]>='0' && filename[i]<='9') ||
+             (filename[i]>='a' && filename[i]<='f')))return false;
+    return true;
+}
+bool versioned_shared_pack(std::string const& filename) {
+    return versioned_pack(filename,"northstar_shared");
+}
 std::string folded_filename(std::filesystem::path const& path)
 {
     auto name=path.filename().u8string();
@@ -57,6 +87,14 @@ char const* key(std::string const& value)
     if (value.find('\0') != std::string::npos)
         throw std::invalid_argument("Unexpected NUL in virtual asset path");
     return value.c_str();
+}
+// Backward-compatible VFS aliases for native serialized material references.
+// Only used when the original path does not exist; project overrides win.
+char const* fallback_shared_asset_path(std::string const& path) noexcept {
+    if(path=="materials/weapon_pistol.ymat") return "materials/weapon/pistol.ymat";
+    if(path=="materials/weapon_rifle_mini14.ymat") return "materials/weapon/rifle_mini14.ymat";
+    if(path=="materials/weapon_shell.ymat") return "materials/weapon/shell.ymat";
+    return nullptr;
 }
 
 } // namespace
@@ -134,12 +172,18 @@ fs::path locate_shared_root(fs::path const& preferred,
 } // namespace asset_paths
 
 struct AssetStore::State {
+    const std::uint64_t session_id=next_asset_store_id.fetch_add(1,std::memory_order_relaxed);
     Module module{NORTHSTARCPP_CAPABILITY_ASSETS};
     NorthStarAssetsApi const& api = *module.query<NorthStarAssetsApi>(NORTHSTARCPP_ASSETS_ABI);
     NorthStarAssetsArchiveApi const* archive = module.query_extension<NorthStarAssetsArchiveApi>(NORTHSTARCPP_ASSETS_ARCHIVE_ABI);
     NorthStarAssetsRangeApi const* range = module.query_extension<NorthStarAssetsRangeApi>(NORTHSTARCPP_ASSETS_RANGE_ABI);
     std::mutex mutex;
-    detail::AssetStreaming streaming;
+    AssetMountStats mount_stats{};
+    std::atomic<std::uint64_t> mount_generation{0};
+    // Concurrent decode can overlap independent assets. Asset provider
+    // entry points remain serialized by State::mutex until the provider
+    // advertises an explicitly thread-safe I/O context.
+    detail::AssetStreaming streaming{3};
     void* context = nullptr;
     State()
     {
@@ -165,6 +209,27 @@ struct AssetStore::State {
 AssetStore::AssetStore() : state(std::make_unique<State>()) {}
 AssetStore::~AssetStore() { state->streaming.stop(); }
 std::string AssetStore::provider_name() const { return state->module.provider(); }
+std::filesystem::path AssetStore::runtime_archives_directory()
+{
+    return runtime_archives_path();
+}
+AssetMountStats AssetStore::mount_stats() const
+{
+    std::lock_guard<std::mutex> lock(state->mutex);
+    return state->mount_stats;
+}
+std::uint64_t AssetStore::mount_generation() const noexcept
+{
+    return state->mount_generation.load(std::memory_order_acquire);
+}
+AssetMountStats AssetStore::process_mount_stats()
+{
+    return {process_directory_mounts.load(std::memory_order_relaxed),
+            process_archive_mounts.load(std::memory_order_relaxed),
+            process_directory_unmounts.load(std::memory_order_relaxed),
+            process_archive_unmounts.load(std::memory_order_relaxed),
+            process_nsp_mounts.load(std::memory_order_relaxed)};
+}
 void AssetStore::mount_base_assets(std::filesystem::path const& anchor,
                                   std::filesystem::path const& shared_root)
 {
@@ -225,25 +290,57 @@ void AssetStore::mount_runtime_archives(std::filesystem::path const& root)
     if(!fs::is_directory(archives))
         throw std::invalid_argument("NSP archive directory does not exist: "+
             archives.u8string());
+    // Every archive is discovered directly by .nsp extension: no .active files.
+    // Ignore old immutable versions when their canonical package is present.
+    // A complete category set supersedes the legacy monolithic shared pack.
+    bool complete_groups=true;
+    bool any_group=false;
+    for(auto const stem:group_stems) {
+        auto const exists=fs::is_regular_file(archives/(std::string(stem)+".nsp"));
+        complete_groups=complete_groups && exists;
+        any_group=any_group || exists;
+    }
     std::vector<fs::path> packs;
     for(auto const& entry:fs::directory_iterator(archives)) {
         if(entry.is_symlink() || !entry.is_regular_file())continue;
         auto const filename=folded_filename(entry.path());
-        if(filename.size()>4 && filename.substr(filename.size()-4)==".nsp")
-            packs.push_back(entry.path());
+        if(filename.size()<=4 || filename.substr(filename.size()-4)!=".nsp")continue;
+        if(complete_groups && (filename=="northstar_shared.nsp" ||
+                               versioned_shared_pack(filename)))continue;
+        if(any_group && versioned_shared_pack(filename))continue;
+        bool obsolete=false;
+        for(auto const stem:group_stems) {
+            if(versioned_pack(filename,stem) &&
+               fs::is_regular_file(archives/(std::string(stem)+".nsp"))) {
+                obsolete=true;
+                break;
+            }
+        }
+        if(obsolete)continue;
+        packs.push_back(entry.path());
     }
     if(packs.size()>4096)
         throw std::runtime_error("NSP archive directory has more than 4096 packs");
     std::sort(packs.begin(),packs.end(),[](fs::path const& a,fs::path const& b) {
         return folded_filename(a)<folded_filename(b);
     });
-    // Baseline < addon packs < project root < project/assets.
-    // Within the addon tier, later alphabetical names override earlier ones.
+    // Base packages (-100), addons (-50), project root (0), assets (+100).
+    // Partial migrations can still use northstar_shared.nsp as a fallback.
     for(auto const& pack:packs) {
-        int const priority=folded_filename(pack)=="northstar_shared.nsp"?-100:-50;
+        auto const filename=folded_filename(pack);
+        bool base=filename=="northstar_shared.nsp" ||
+                  versioned_shared_pack(filename);
+        for(auto const stem:group_stems)
+            if(filename==std::string(stem)+".nsp" ||
+               versioned_pack(filename,stem))base=true;
+        int priority=base?-100:-50;
+        if(any_group && (filename=="northstar_shared.nsp" ||
+                         versioned_shared_pack(filename)))priority=-110;
         mount_archive("",pack,pack,priority);
-        std::clog<<"[engine.assets] mounted NSP "<<pack.u8string()
-                 <<" priority="<<priority<<"\n";
+        diagnostics::console::logf(
+            "[INFO] [engine.assets] mounted NSP %s priority=%d store_id=%llu",
+            pack.u8string().c_str(),priority,
+            static_cast<unsigned long long>(state->session_id));
     }
 }
 void AssetStore::mount_directory(std::string const& prefix,
@@ -254,6 +351,9 @@ void AssetStore::mount_directory(std::string const& prefix,
     std::lock_guard<std::mutex> lock(state->mutex);
     if (!state->api.mount_directory(state->context, key(prefix), utf8.c_str(), priority))
         throw state->module.error("Cannot mount asset directory");
+    ++state->mount_stats.directory_mounts;
+    process_directory_mounts.fetch_add(1,std::memory_order_relaxed);
+    state->mount_generation.fetch_add(1,std::memory_order_release);
     state->streaming.invalidate();
 }
 void AssetStore::unmount_directory(std::string const& prefix,
@@ -264,6 +364,9 @@ void AssetStore::unmount_directory(std::string const& prefix,
     std::lock_guard<std::mutex> lock(state->mutex);
     if (!state->api.unmount_directory(state->context, key(prefix), utf8.c_str()))
         throw state->module.error("Cannot unmount asset directory");
+    ++state->mount_stats.directory_unmounts;
+    process_directory_unmounts.fetch_add(1,std::memory_order_relaxed);
+    state->mount_generation.fetch_add(1,std::memory_order_release);
     state->streaming.invalidate();
 }
 void AssetStore::mount_archive(std::string const& prefix, std::filesystem::path const& index,
@@ -276,6 +379,13 @@ void AssetStore::mount_archive(std::string const& prefix, std::filesystem::path 
     if (!state->archive_api().mount_archive(state->context, key(prefix),
             index_path.c_str(), data_path.c_str(), priority))
         throw state->module.error("Cannot mount asset archive");
+    ++state->mount_stats.archive_mounts;
+    process_archive_mounts.fetch_add(1,std::memory_order_relaxed);
+    if(index.extension()==".nsp" || data.extension()==".nsp") {
+        ++state->mount_stats.nsp_mounts;
+        process_nsp_mounts.fetch_add(1,std::memory_order_relaxed);
+    }
+    state->mount_generation.fetch_add(1,std::memory_order_release);
     state->streaming.invalidate();
 }
 void AssetStore::unmount_archive(std::string const& prefix, std::filesystem::path const& index,
@@ -288,12 +398,20 @@ void AssetStore::unmount_archive(std::string const& prefix, std::filesystem::pat
     if (!state->archive_api().unmount_archive(state->context, key(prefix),
             index_path.c_str(), data_path.c_str()))
         throw state->module.error("Cannot unmount asset archive");
+    ++state->mount_stats.archive_unmounts;
+    process_archive_unmounts.fetch_add(1,std::memory_order_relaxed);
+    state->mount_generation.fetch_add(1,std::memory_order_release);
     state->streaming.invalidate();
 }
 std::uint64_t AssetStore::size(std::string const& asset_path) const
 {
     std::lock_guard<std::mutex> lock(state->mutex);
-    return state->size(key(asset_path));
+    try {return state->size(key(asset_path));}
+    catch(std::exception const&) {
+        auto const* fallback=fallback_shared_asset_path(asset_path);
+        if(!fallback)throw;
+        return state->size(fallback);
+    }
 }
 bool AssetStore::native_range_reads() const { return state->range != nullptr; }
 
@@ -312,8 +430,15 @@ std::vector<std::uint8_t> AssetStore::read_range(
         return {first,first+length};
     }
     std::lock_guard<std::mutex> lock(state->mutex);
-    auto const path=key(asset_path);
-    auto const size=state->size(path);
+    auto const* path=key(asset_path);
+    std::uint64_t size=0;
+    try {size=state->size(path);}
+    catch(std::exception const&) {
+        auto const* alias=fallback_shared_asset_path(asset_path);
+        if(!alias)throw;
+        path=alias;
+        size=state->size(path);
+    }
     if(offset>size || length>size-offset)
         throw std::runtime_error("Asset range exceeds file");
     std::vector<std::uint8_t> data(length);
@@ -326,8 +451,15 @@ std::vector<std::uint8_t> AssetStore::read_range(
 std::vector<std::uint8_t> AssetStore::read(std::string const& asset_path) const
 {
     std::lock_guard<std::mutex> lock(state->mutex);
-    auto const* path = key(asset_path);
-    auto const size = state->size(path);
+    auto const* path=key(asset_path);
+    std::uint64_t size=0;
+    try {size=state->size(path);}
+    catch(std::exception const&) {
+        auto const* alias=fallback_shared_asset_path(asset_path);
+        if(!alias)throw;
+        path=alias;
+        size=state->size(path);
+    }
     if (size > (256ull << 20) || size > std::numeric_limits<std::size_t>::max())
         throw std::runtime_error("Asset too large for buffered access");
     std::vector<std::uint8_t> data(static_cast<std::size_t>(size));
@@ -367,6 +499,8 @@ AssetRequest<Scene> AssetStore::request_scene(std::string path, AssetPriority pr
 {
     return request<Scene>(scene, std::move(path), priority,
         [](AssetStore const& assets, std::string const& key) {
+            if(key.size()>=7 && key.compare(key.size()-7,7,".nworld")==0)
+                return load_partitioned_scene_root(assets,key);
             auto const source = assets.read(key);
             return parse_scene_data(std::string(source.begin(), source.end()));
         });

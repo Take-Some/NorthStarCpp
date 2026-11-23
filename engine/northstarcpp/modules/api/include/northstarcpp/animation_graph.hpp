@@ -2,6 +2,7 @@
 #include <northstarcpp/skeleton.hpp>
 #include <northstarcpp/asset_streaming.hpp>
 #include <cstdint>
+#include <array>
 #include <future>
 #include <memory>
 #include <string>
@@ -11,9 +12,11 @@
 namespace northstarcpp {
 class AssetStore;
 struct AnimationBlendPoint { float at=0.f; std::string clip; };
+struct AnimationBlendPoint2D { float x=0.f,y=0.f; std::string clip; };
 struct AnimationGraphState {
-    std::string name,clip,parameter,sync_group;
+    std::string name,clip,parameter,parameter_y,sync_group;
     std::vector<AnimationBlendPoint> points;
+    std::vector<AnimationBlendPoint2D> points2d;
 };
 enum class AnimationTransitionOp { greater_equal, less_equal };
 struct AnimationGraphTransition {
@@ -48,6 +51,9 @@ public:
     bool ready() const noexcept;
     void set_parameter(std::string const&,float);
     float parameter(std::string const&) const;
+    // Local forward/lateral direction and bounded stride scale for Foot IK.
+    // A neutral graph returns {0,0,1}; only swing feet are warped.
+    std::array<float,3> stride_warp() const;
     std::string const& state() const noexcept;
     void advance(float dt);
     void evaluate(SkeletonPose&);
@@ -70,6 +76,9 @@ private:
     std::vector<Event> events_;
     std::size_t active_=0,old_=0;
     float clock_=0.f,old_clock_=0.f,fade_elapsed_=0.f,fade_duration_=0.f;
+    // Continuous, unwrapped cycles for synchronized gait. Never derive
+    // phase from a suddenly changing dominant clip duration.
+    double sync_cycles_=0.,old_sync_cycles_=0.;
     std::uint64_t sequence_=0,dropped_events_=0;
     bool transitioning_=false;
     float get(std::string const&) const noexcept;
@@ -78,7 +87,8 @@ private:
     void evaluate_clip(std::string const&,float,
                        std::vector<JointTransform>&,std::vector<std::uint8_t>&);
     float duration(std::string const&) const;
-    void emit_notifies(std::size_t,float,float);
+    float synchronized_period(std::size_t state) const;
+    void emit_notifies(std::size_t,float,float,double,double);
 };
 class AsyncYcdClipLoader {
 public:

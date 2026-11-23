@@ -122,4 +122,14 @@ inline TaskScheduler& asset_tasks() {
     static TaskScheduler scheduler(2,64);
     return scheduler;
 }
+
+// Dedicated, bounded CPU frame-preparation lane shared by Editor and Player.
+// Never dispatch GPU, Jolt, ECS mutations or V8/Qt callbacks here.
+// Keep at least one hardware thread for the owner/render submission thread,
+// and avoid competing with asset decode and physics worker pools.
+inline TaskScheduler& frame_preparation_tasks() {
+    static TaskScheduler scheduler(
+        std::thread::hardware_concurrency()>=8u?2u:1u,16u);
+    return scheduler;
+}
 } // namespace northstarcpp::task_scheduler

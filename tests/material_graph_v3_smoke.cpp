@@ -24,6 +24,17 @@ int main() {
     if(compiled.find("#define NS_GRAPH_BASE(p) (")==std::string::npos||
        compiled.find("float4(")==std::string::npos)
         throw std::runtime_error("Comment group broke valid expression compilation");
+    for(std::string const port:{"rgba","r","g","b","a"}) {
+        const auto graph=std::string(R"({"nodes":[{"id":"tex","op":"texture","slot":"base_color"}],"outputs":{"base_color":"tex.)")+port+R"("}})";
+        const auto hlsl=northstarcpp::compile_material_graph(graph);
+        if(hlsl.find("NS_GRAPH_BASE")==std::string::npos)
+            throw std::runtime_error("Texture port failed: "+port);
+        if(port!="rgba") {
+            const char channel=port=="r"?'x':port=="g"?'y':port=="b"?'z':'w';
+            if(hlsl.find(std::string(").")+channel)==std::string::npos)
+                throw std::runtime_error("Missing texture channel: "+port);
+        }
+    }
     std::string const invalid=R"({
         "nodes":[{"id":"loop","op":"one_minus","a":"loop"}],
         "outputs":{"base_color":"loop"}})";

@@ -33,7 +33,7 @@ struct TerrainBrush {
     TerrainBrushMode mode=TerrainBrushMode::Raise;
     double x=0, z=0, radius_m=4, strength=1, target_height_m=0;
     std::uint32_t layer=0, seed=1, count=8;
-    double falloff_fraction=1.0;
+    double falloff_fraction=1.0; 
     TerrainBrushFalloff falloff=TerrainBrushFalloff::Smooth;
     TerrainBrushShape shape=TerrainBrushShape::Circle;
     double pressure=1.0;

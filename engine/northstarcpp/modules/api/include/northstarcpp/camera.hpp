@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ struct CameraPose {
     float fov_y_degrees = 75.f;
     float near_plane = 0.08f;
     float far_plane = 500.f;
+    // Render metadata for poses already resolved by CameraDirector.
+    std::optional<CameraMode> director_mode;
 };
 
 struct CameraSettings {

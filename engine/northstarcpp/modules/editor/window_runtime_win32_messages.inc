@@ -76,7 +76,55 @@
                 PostMessageW(window,WM_CLOSE,0,0);
             return 0;
         }
-        if (input)
+        // Startup cards are a GPU-rendered pre-game phase. Do not feed
+        // keyboard/mouse input to the V8 game or the active camera until
+        // the intro has finished. ESC and SPACE may skip all cards.
+        if(!editor && startup_intro_.playing()) {
+            if(msg==WM_KEYDOWN && !(lparam&(1LL<<30)) &&
+               (wparam==VK_ESCAPE || wparam==VK_SPACE ||
+                wparam==VK_RETURN)) {
+                startup_intro_.skip();
+                startup_intro_audio_.reset(); // cancel sound immediately
+                return 0;
+            }
+            if(msg==WM_KEYDOWN || msg==WM_KEYUP ||
+               msg==WM_SYSKEYDOWN || msg==WM_SYSKEYUP ||
+               msg==WM_CHAR || msg==WM_SYSCHAR ||
+               msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP ||
+               msg==WM_MOUSEMOVE || msg==WM_MOUSEWHEEL ||
+               msg==WM_MOUSEHWHEEL)
+                return 0;
+        }
+        // Player window and embedded GPU child route modal UI identically.
+        const bool ui_modal=!editor && graphics &&
+            graphics->ui_captures_gameplay_input();
+        if(ui_modal && game_has_foreground()) {
+            if(msg==WM_KEYDOWN || msg==WM_KEYUP ||
+               msg==WM_SYSKEYDOWN || msg==WM_SYSKEYUP) {
+                graphics->ui_key(static_cast<std::uint32_t>(wparam),
+                    msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN);
+                return 0;
+            }
+            if(msg==WM_CHAR || msg==WM_SYSCHAR) {
+                const wchar_t code=static_cast<wchar_t>(wparam);
+                if(code<0xd800 || code>0xdfff) {
+                    char utf8[8]{};
+                    const int size=WideCharToMultiByte(CP_UTF8,0,&code,1,
+                        utf8,static_cast<int>(sizeof(utf8)),nullptr,nullptr);
+                    if(size>0)graphics->ui_key(0,true,
+                        std::string_view(utf8,static_cast<std::size_t>(size)));
+                }
+                return 0;
+            }
+            if(msg==WM_MOUSEWHEEL || msg==WM_MOUSEHWHEEL) {
+                const float delta=static_cast<float>(
+                    GET_WHEEL_DELTA_WPARAM(wparam));
+                if(msg==WM_MOUSEWHEEL)graphics->ui_wheel(0,delta);
+                else graphics->ui_wheel(delta,0);
+                return 0;
+            }
+        }
+        if (input && !(ui_modal && msg==WM_SETFOCUS))
             input->feed_message(msg, static_cast<uintptr_t>(wparam), static_cast<intptr_t>(lparam));
         // The Qt overlay initially owns focus. A click in the embedded
         // native game window transfers input focus and enables relative mouse.
@@ -114,7 +162,7 @@
                wparam!=SIZE_MINIMIZED) {
                 try{reload_fps_menu_asset();}
                 catch(std::exception const& error){
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [engine.ui] FPS XML resize: %s\n",error.what());
                 }
             }
@@ -175,7 +223,7 @@
                 requested_project_scene_.clear();
                 try { switch_project_scene(path); }
                 catch (std::exception const& error) {
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[ERROR] [engine.session] scene transition: %s\n",error.what());
                     report(std::string("Cannot switch project scene: ")+error.what());
                 }
@@ -184,6 +232,73 @@
         case WM_TIMER:
             if (editor && content_browser)
                 content_browser->poll_thumbnails();
+            if(wparam==frame_timer && !editor && graphics &&
+               startup_intro_.playing() && !IsIconic(window)) {
+                UiDocument intro;
+                if(startup_intro_.sample(Clock::now(),intro)) {
+                    if(startup_intro_audio_) {
+                        try {
+                            startup_intro_audio_->tick(
+                                startup_intro_.elapsed_ms(),
+                                startup_intro_.due_audio());
+                        } catch(std::exception const& e) {
+                            bootstrap_warning("startup.logos.audio",e.what());
+                            startup_intro_audio_.reset();
+                        }
+                    }
+                    // A single GPU clock controls 3 progressive ripple passes.
+                    // The image is isolated from the cosmic backdrop.
+                    bool logo_visible=false;
+                    float logo_phase=0.f;
+                    float logo_loudness=0.f;
+                    std::array<float,3> logo_onsets{.14f,.385f,.63f};
+                    if(!startup_intro_.config().cards.empty()) {
+                        auto const& card=startup_intro_.config().cards.front();
+                        if(!card.image.empty() &&
+                           startup_intro_.elapsed_ms()>=card.start_ms &&
+                           startup_intro_.elapsed_ms()<card.start_ms+card.duration_ms) {
+                            logo_visible=true;
+                            logo_phase=float(startup_intro_.elapsed_ms()-card.start_ms)/
+                                float(card.duration_ms);
+                            if(startup_intro_audio_) {
+                                auto const reactive=startup_intro_audio_->reactivity(
+                                    startup_intro_.elapsed_ms(),card.start_ms,
+                                    card.duration_ms);
+                                if(reactive.audio_locked) {
+                                    logo_loudness=reactive.loudness;
+                                    logo_onsets=reactive.onset_progress;
+                                }
+                            }
+                        }
+                    }
+                    graphics->set_startup_logo_reveal(
+                        logo_visible,logo_phase,logo_loudness,logo_onsets);
+                    graphics->set_ui_document(std::move(intro));
+                    Scene blank{};
+                    blank.version=3;
+                    blank.name="NorthStar startup logos";
+                    // No gameplay tick, no Jolt step, no V8 events.
+                    // D3D12/Vulkan present this UI via the normal GPU pass.
+                    graphics->draw(blank,-2,false,nullptr,nullptr,false);
+                    return 0;
+                }
+                startup_intro_audio_.reset();
+                startup_intro_.finish();
+                // Shader/material state belongs to the transient logo
+                // overlay; do not leak it into the project's game UI.
+                graphics->set_startup_logo_reveal(false);
+                graphics->reset_ui_shader_overrides();
+                graphics->set_ui_document(script_ui_document_);
+                if(fps || scripted_first_person) {
+                    SetFocus(window);
+                    capture_fps_cursor();
+                    update_fps_title();
+                }
+                // Do not turn elapsed logo playback into a physics delta.
+                frame_clock.start();
+                if(startup_report_)
+                    startup_report_->info("startup.logos","finished");
+            }
             if (wparam == frame_timer && !runtime_faulted &&
                 !error_dialog_active && !config.smoke && !config.check_scene &&
                 !config.character_smoke && graphics && !IsIconic(window)) {
@@ -229,7 +344,7 @@
                 // The real project scripts, Jolt, V8 and GPU are exercised.
                 if(!script_runtime || !preview || !graphics)
                     throw std::runtime_error("Transition smoke requires a live project runtime");
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[INFO] [engine.session] qa transition begin target=%s\\n",
                     config.transition_scene.u8string().c_str());
                 switch_project_scene(config.transition_scene);
@@ -238,28 +353,7 @@
                 frame();
                 std::puts("Project scene transition + first gameplay GPU frame: PASS");
             } else if (config.check_scene) {
-                if (asset_zones)
-                    asset_zones->wait();
-                if (!preview || !graphics)
-                    throw std::runtime_error("Cannot initialize scene preview");
-                update_procedural_terrain(1.f/60.f);
-                if (fps) {
-                    Scene visual = preview->scene();
-                    fps->tint(visual);
-                    graphics->draw(visual,-2,true,preview.get(),fps.get(),false,
-                        fps_camera?&fps_pose:nullptr,scene_streaming.world(),
-                        true,false,nullptr,nullptr,
-                        procedural_terrain_render_chunks(),terrain_material,
-                            terrain_authoring_asset ? terrain_authoring_asset->materials()
-                                : std::array<std::string,4>{});
-                } else {
-                    graphics->draw(preview->scene(),-2,true,preview.get(),nullptr,false,
-                        fps_camera?&fps_pose:nullptr,scene_streaming.world(),
-                        true,false,nullptr,nullptr,
-                        procedural_terrain_render_chunks(),terrain_material,
-                            terrain_authoring_asset ? terrain_authoring_asset->materials()
-                                : std::array<std::string,4>{});
-                }
+                run_check_scene_frames();
             } else {
                 smoke();
             }

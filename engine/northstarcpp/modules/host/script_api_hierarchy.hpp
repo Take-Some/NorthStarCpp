@@ -17,7 +17,7 @@ struct Group {
     std::string_view methods; // delimiter-separated whole method names
 };
 
-inline constexpr std::array<Group, 33> groups{{
+inline constexpr std::array<Group, 34> groups{{
     {"engine.audio", "engine.audio.playback", "play|playNac"},
     {"engine.audio", "engine.audio.voices",
         "supportsVoices|stopVoice|setVoiceGain|setVoicePosition"},
@@ -58,7 +58,7 @@ inline constexpr std::array<Group, 33> groups{{
     {"engine.player", "engine.player.movement",
         "sprint|move|motion|motionState|ground|jump|eye|setEyeHeight"},
     {"engine.ui", "engine.ui.documents",
-        "readAsset|apply|hotReloadEnabled"},
+        "readAsset|readTextAsset|apply|hotReloadEnabled"},
     {"engine.ui", "engine.ui.window", "setTitle|viewportSize"},
     {"engine.session", "engine.session.scenes", "loadScene|scene"},
     {"engine.session", "engine.session.lifecycle", "pause|restart|quit"},
@@ -68,7 +68,8 @@ inline constexpr std::array<Group, 33> groups{{
     {"engine.ai", "engine.ai.navigation", "moveTo|stop|isMoving"},
     {"engine.perlin", "engine.procedural.noise", "sample2"},
     {"engine.prefab", "engine.assets.prefabs", "read"},
-    {"engine.weaponfx", "engine.weapon.effects", "emitShot"},
+    {"engine.assets", "engine.assets.animations", "readManifest"},
+    {"engine.weaponfx", "engine.weapon.effects", "emitShot|emitImpact|emitTracer"},
     {"engine.rendering", "engine.render.provider",
         "engineVersion|detailLevel|setDetailLevel"},
 }};

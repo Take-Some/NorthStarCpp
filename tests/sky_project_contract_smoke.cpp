@@ -33,7 +33,7 @@ int main() {
     assert(rejected([] {parse(R"({"sky":{"mode":"hybrid","drawable":"worlds/sky.ydd"}})");}));
     assert(rejected([] {parse(R"({"sky":{"cloudCoverage":10.5}})");}));
     assert(rejected([] {parse(R"({"sky":{"fogDensity":0.5}})");}));
-    std::ifstream input("Projects/AbbyPistolDemo/northstarcpp.project.json");
+    std::ifstream input("../Projects/AbbyPistolDemo/northstarcpp.project.json");
     assert(input.good());
     std::string manifest((std::istreambuf_iterator<char>(input)),
                          std::istreambuf_iterator<char>());
@@ -56,7 +56,7 @@ int main() {
     assert(northstarcpp::project_sky::scene_reference("Projects","other.nscn").empty());
     assert(rejected([] {parse(R"({"sky":42})");}));
     assert(rejected([] {parse(R"({"sky":[{"mode":"disabled"}]})");}));
-    std::ifstream nightcity_sky("Projects/KaylaNightCity/main.nscn.sky.json");
+    std::ifstream nightcity_sky("../Projects/KaylaNightCity/main.nscn.sky.json");
     assert(nightcity_sky.good());
     std::string nightcity_json((std::istreambuf_iterator<char>(nightcity_sky)),
                                std::istreambuf_iterator<char>());

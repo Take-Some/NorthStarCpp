@@ -10,6 +10,7 @@
 #include <northstarcpp/render_features_api.h>
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_skinning_api.h>
+#include <northstarcpp/render_rigid_residency_api.h>
 #include <northstarcpp/render_surfaces_api.h>
 #include <northstarcpp/render_lights_api.h>
 #include <northstarcpp/render_pick_api.h>
@@ -72,11 +73,63 @@ int sky_uniforms(void* instance,const NorthStarGpuSkyUniforms* source) {
         static_cast<Renderer*>(instance)->set_gpu_sky_uniforms(source);
     });
 }
+const NorthStarRenderSkyLayersApi sky_layers_api{
+    NORTHSTARCPP_RENDER_SKY_LAYERS_ABI,sizeof(NorthStarRenderSkyLayersApi),
+    [](void* ptr,NorthStarGpuCloudLayers const* layers)->int{
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("Vulkan cloud renderer missing");
+            static_cast<Renderer*>(ptr)->set_cloud_layers(layers);
+        });
+    }};
 const NorthStarRenderSkyApi sky_gpu_api{
     NORTHSTARCPP_RENDER_SKY_ABI,sizeof(NorthStarRenderSkyApi),sky_uniforms};
+const NorthStarRenderSkyFrameApi sky_frame_api{
+    NORTHSTARCPP_RENDER_SKY_FRAME_ABI,sizeof(NorthStarRenderSkyFrameApi),
+    [](void* ptr,const NorthStarGpuSkyUniforms* data,
+       const NorthStarGpuCelestialUniforms* celestial)->int {
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("Null Vulkan GPU Sky renderer");
+            static_cast<Renderer*>(ptr)->set_gpu_sky_uniforms(data,celestial);
+        });
+    }};
 const NorthStarRenderCaptureApi capture_api{
     NORTHSTARCPP_RENDER_CAPTURE_ABI,sizeof(NorthStarRenderCaptureApi),
     capture_request,capture_read};
+const NorthStarRenderRigidInstancesApi rigid_api{
+    NORTHSTARCPP_RENDER_RIGID_INSTANCES_ABI,sizeof(NorthStarRenderRigidInstancesApi),
+    [](void* ptr,const NorthStarRigidMesh* mesh) {
+        return guarded([&] {
+            if(!ptr||!mesh)throw std::invalid_argument("Missing Vulkan rigid mesh");
+            static_cast<Renderer*>(ptr)->upload_rigid_mesh(*mesh);
+        });
+    },
+    [](void* ptr) {
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("Missing Vulkan renderer");
+            static_cast<Renderer*>(ptr)->clear_rigid_meshes();
+        });
+    },
+    [](void* ptr,const NorthStarRigidInstance* items,std::uint32_t count) {
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("Missing Vulkan renderer");
+            static_cast<Renderer*>(ptr)->set_rigid_instances(items,count);
+        });
+    },
+    [](void* ptr,NorthStarRigidInstanceStats* stats) {
+        return guarded([&] {
+            if(!ptr||!stats||stats->struct_size<sizeof(*stats))
+                throw std::invalid_argument("Invalid Vulkan rigid mesh statistics");
+            static_cast<Renderer*>(ptr)->rigid_stats(*stats);
+        });
+    }};
+const NorthStarRenderRigidResidencyApi rigid_residency_api{
+    NORTHSTARCPP_RENDER_RIGID_RESIDENCY_ABI,sizeof(NorthStarRenderRigidResidencyApi),
+    [](void* ptr,const std::uint64_t* keys,std::uint32_t count) {
+        return guarded([&] {
+            if(!ptr)throw std::invalid_argument("Missing Vulkan renderer");
+            static_cast<Renderer*>(ptr)->release_rigid_meshes(keys,count);
+        });
+    }};
 const NorthStarRenderMaterialsApi materials_api{
     NORTHSTARCPP_RENDER_MATERIALS_ABI,set_materials};
 int set_materials_v2(void* instance,
@@ -153,6 +206,17 @@ int read_device(void* instance,NorthStarRenderDeviceInfo* result) {
 const NorthStarRenderDeviceApi device_api{
     NORTHSTARCPP_RENDER_DEVICE_ABI,read_device};
 const NorthStarRenderTimingApi timing_api{NORTHSTARCPP_RENDER_TIMING_ABI,read_timing};
+int read_material_timing(void* renderer,NorthStarMaterialTimingReport* report) {
+    return guarded([&] {
+        if(!renderer||!report||report->struct_size<sizeof(*report))
+            throw std::invalid_argument("Invalid Vulkan material timing report");
+        if(!static_cast<Renderer*>(renderer)->material_timing(*report))
+            throw std::runtime_error("Vulkan material scopes unavailable");
+    });
+}
+const NorthStarRenderMaterialTimingApi material_timing_api{
+    NORTHSTARCPP_RENDER_MATERIAL_TIMING_ABI,
+    sizeof(NorthStarRenderMaterialTimingApi),read_material_timing};
 int set_ui_rgba(void* renderer,const std::uint8_t* pixels,
                 std::uint32_t width,std::uint32_t height,std::uint32_t stride) {
     return guarded([&] {
@@ -181,6 +245,16 @@ const NorthStarRenderUiShadersApi ui_shaders_api{
             if(words && (count<5 || words[0]!=0x07230203u))
                 throw std::invalid_argument("Project UI fragment is not SPIR-V");
             static_cast<Renderer*>(renderer)->set_ui_fragment_spirv(words,count);
+        });
+    }};
+const NorthStarRenderUiMaterialsApi ui_materials_api{
+    NORTHSTARCPP_RENDER_UI_MATERIALS_ABI,
+    sizeof(NorthStarRenderUiMaterialsApi),
+    [](void* renderer,const NorthStarRenderUiMaterial* regions,
+       uint32_t count)->int {
+        return guarded([&] {
+            if(!renderer)throw std::invalid_argument("Missing UI material renderer");
+            static_cast<Renderer*>(renderer)->set_ui_materials(regions,count);
         });
     }};
 int read_cube_id(void* instance,std::uint32_t x,std::uint32_t y,
@@ -282,6 +356,27 @@ int get_postfx_look(void* instance,NorthStarRenderPostFxSettings* result) {
         *result=static_cast<Renderer*>(instance)->get_film_look();
     });
 }
+const NorthStarRenderPreviewApi preview_api{
+    NORTHSTARCPP_RENDER_PREVIEW_ABI,sizeof(NorthStarRenderPreviewApi),
+    [](void* renderer)->std::uint32_t {
+        auto const* r=static_cast<Renderer const*>(renderer);
+        if(!r)return 0u;
+        return r->available_preview_caps();
+    },
+    [](void* renderer,std::uint32_t enabled)->int {
+        return guarded([&] {
+            if(!renderer || (enabled & ~NORTHSTARCPP_PREVIEW_ALL))
+                throw std::invalid_argument("Invalid Vulkan editor preview flags");
+            static_cast<Renderer*>(renderer)->set_preview_enabled(enabled);
+        });
+    },
+    [](void* renderer,std::uint32_t* enabled)->int {
+        return guarded([&] {
+            if(!renderer||!enabled)
+                throw std::invalid_argument("Vulkan preview output unavailable");
+            *enabled=static_cast<Renderer*>(renderer)->preview_enabled();
+        });
+    }};
 const NorthStarRenderPostFxApi postfx_api{
     NORTHSTARCPP_RENDER_POSTFX_ABI,sizeof(NorthStarRenderPostFxApi),
     set_postfx_look,get_postfx_look};
@@ -332,6 +427,16 @@ const NorthStarModule material_v2_module{
     NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
     NORTHSTARCPP_RENDER_MATERIALS_V2_MODULE_ABI,
     sizeof(materials_v2_api),&materials_v2_api,last_error};
+const NorthStarModule rigid_module{
+    sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+    NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+    NORTHSTARCPP_RENDER_RIGID_INSTANCES_MODULE_ABI,
+    sizeof(rigid_api),&rigid_api,last_error};
+const NorthStarModule rigid_residency_module{
+    sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+    NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+    NORTHSTARCPP_RENDER_RIGID_RESIDENCY_MODULE_ABI,
+    sizeof(rigid_residency_api),&rigid_residency_api,last_error};
 const NorthStarModule material_module{
     sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
     NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
@@ -357,6 +462,11 @@ const NorthStarModule features_module{
     NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
     NORTHSTARCPP_RENDER_FEATURES_MODULE_ABI,
     sizeof(features_api),&features_api,last_error};
+const NorthStarModule material_timing_module{
+    sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+    NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+    NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI,
+    sizeof(material_timing_api),&material_timing_api,last_error};
 const NorthStarModule timing_module{
     sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
     NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
@@ -370,6 +480,14 @@ northstar_module_query(std::uint32_t host,const char* capability,std::uint32_t v
         static const NorthStarModule extension{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
             NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
             NORTHSTARCPP_RENDER_FRAME_MEMORY_MODULE_ABI,sizeof(api),&api,last_error};
+        return match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_PREVIEW_MODULE_ABI) {
+        static const NorthStarModule extension{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+            NORTHSTARCPP_RENDER_PREVIEW_MODULE_ABI,
+            sizeof(preview_api),&preview_api,last_error};
         return match(extension,host,capability,version);
     }
     if(version==NORTHSTARCPP_RENDER_POSTFX_MODULE_ABI) {
@@ -392,6 +510,22 @@ northstar_module_query(std::uint32_t host,const char* capability,std::uint32_t v
             NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
             NORTHSTARCPP_RENDER_SHADER_RELOAD_MODULE_ABI,
             sizeof(shader_reload_api),&shader_reload_api,last_error};
+        return match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_SKY_LAYERS_MODULE_ABI) {
+        static const NorthStarModule ext{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+            NORTHSTARCPP_RENDER_SKY_LAYERS_MODULE_ABI,
+            sizeof(sky_layers_api),&sky_layers_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI) {
+        static const NorthStarModule extension{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+            NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI,
+            sizeof(sky_frame_api),&sky_frame_api,last_error};
         return match(extension,host,capability,version);
     }
     if(version==NORTHSTARCPP_RENDER_SKY_MODULE_ABI) {
@@ -434,6 +568,14 @@ northstar_module_query(std::uint32_t host,const char* capability,std::uint32_t v
             last_error};
         return match(ext,host,capability,version);
     }
+    if(version==NORTHSTARCPP_RENDER_UI_MATERIALS_MODULE_ABI) {
+        static const NorthStarModule extension{
+            sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,"vulkan","1.0.0",
+            NORTHSTARCPP_RENDER_UI_MATERIALS_MODULE_ABI,
+            sizeof(ui_materials_api),&ui_materials_api,last_error};
+        return match(extension,host,capability,version);
+    }
     if(version==NORTHSTARCPP_RENDER_UI_SHADERS_MODULE_ABI) {
         static const NorthStarModule extension{
             sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
@@ -466,10 +608,16 @@ northstar_module_query(std::uint32_t host,const char* capability,std::uint32_t v
         return match(skinning_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_MATERIALS_V2_MODULE_ABI)
         return match(material_v2_module,host,capability,version);
+    if(version==NORTHSTARCPP_RENDER_RIGID_INSTANCES_MODULE_ABI)
+        return match(rigid_module,host,capability,version);
+    if(version==NORTHSTARCPP_RENDER_RIGID_RESIDENCY_MODULE_ABI)
+        return match(rigid_residency_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_MATERIALS_MODULE_ABI)
         return match(material_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_TRIANGLES_MODULE_ABI)
         return match(triangle_module,host,capability,version);
+    if(version==NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI)
+        return match(material_timing_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_TIMING_MODULE_ABI)
         return match(timing_module,host,capability,version);
     return match(module,host,capability,version);
@@ -501,6 +649,12 @@ northstar_render_get_materials_api(std::uint32_t version) {
     return version==NORTHSTARCPP_RENDER_MATERIALS_ABI?&materials_api:nullptr;
 }
 
+extern "C" NORTHSTARCPP_MODULE_EXPORT
+const NorthStarRenderMaterialTimingApi*
+northstar_render_get_material_timing_api(std::uint32_t version) {
+    return version==NORTHSTARCPP_RENDER_MATERIAL_TIMING_ABI?
+        &material_timing_api:nullptr;
+}
 extern "C" NORTHSTARCPP_MODULE_EXPORT const NorthStarRenderTimingApi*
 northstar_render_get_timing_api(std::uint32_t version) {
     return version==NORTHSTARCPP_RENDER_TIMING_ABI?&timing_api:nullptr;

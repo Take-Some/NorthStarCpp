@@ -52,6 +52,11 @@ int main(int argc,char** argv) {
         fs::create_directories(root/"Assets"/"characters"/"abby");
         fs::copy_file(source/"characters/abby/abby.character.json",
             root/"Assets/characters/abby/abby.character.json");
+        fs::copy_file(source/"characters/abby/character.xml",
+            root/"Assets/characters/abby/character.xml");
+        fs::create_directories(root/"Assets/characters/abby/animations");
+        fs::copy_file(source/"characters/abby/animations/animations.xml",
+            root/"Assets/characters/abby/animations/animations.xml");
         fs::create_directories(root/"Assets"/"RealTextures");
         fs::create_directories(root/"Assets"/"RealModels");
         fs::create_directories(root/"Assets"/"RealMaterials");
@@ -89,6 +94,17 @@ int main(int argc,char** argv) {
               "Namespaced Character manifest missing or misclassified");
         check(catalog.find("characters/abby")!=nullptr,
               "Character namespace folder not visible");
+        auto const* xml=catalog.find("characters/abby/character.xml");
+        check(xml && xml->kind==AssetKind::character && !xml->directory,
+              "Canonical character.xml not recognized as Character asset");
+        auto const* animationManifest=catalog.find(
+            "characters/abby/animations/animations.xml");
+        check(animationManifest &&
+              animationManifest->kind==AssetKind::animation,
+              "AnimationLibrary XML not classified as Animation");
+        check(kind_from_extension(fs::path("characters/abby/character.xml"))==
+              AssetKind::character,
+              "Canonical character manifest extension classification failed");
         auto const* ytd=catalog.find("RealTextures/skydome.ytd");
         auto const* ydd=catalog.find("RealModels/skydome.ydd");
         auto const* ymat=catalog.find("RealMaterials/skydome.ymat");
@@ -168,7 +184,7 @@ int main(int argc,char** argv) {
               animation->virtual_child_count==clips,
               "YMT/YCD child counts differ from decoded entries");
         check(joints>0 && clips>0,"Native YMT/YCD entries were not indexed");
-        check(catalog.entries().size()==23+4+joints+clips,
+        check(catalog.entries().size()==26+4+joints+clips,
               "Existing catalog entries or new rig entries were omitted");
         // A second scan must reuse decoded metadata for all valid NEF8
         // sources while preserving the exact virtual hierarchy.
@@ -178,7 +194,7 @@ int main(int argc,char** argv) {
               "Warm refresh unnecessarily decoded NEF8 dictionaries");
         check(catalog.dictionary_cache_misses()==0,
               "Warm refresh unexpectedly missed a stable dictionary");
-        check(catalog.entries().size()==23+4+joints+clips,
+        check(catalog.entries().size()==26+4+joints+clips,
               "Warm catalog refresh changed the virtual hierarchy");
         std::cout<<"NEF8 warm scan: "<<catalog.dictionary_cache_hits()
                  <<" reused, cold decoded "<<cold_misses<<"\n";

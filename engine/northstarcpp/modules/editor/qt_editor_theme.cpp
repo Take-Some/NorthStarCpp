@@ -5,12 +5,24 @@ QString editor_dark_style_sheet() {
 QMainWindow,QDockWidget {background:#151c26;color:#d6e4f2;}
 QDockWidget {titlebar-close-icon:none;titlebar-normal-icon:none;}
 QDockWidget::title {background:#263446;padding:6px 8px;border:1px solid #34485d;}
+QMainWindow > QTabBar::tab {
+ background:#202c3c;color:#abbdd0;border:1px solid #34485d;
+ padding:5px 9px;margin-right:2px;
+}
+QMainWindow > QTabBar::tab:hover {background:#2c4054;color:#e6eef8;}
+QMainWindow > QTabBar::tab:selected {
+ background:#2d4258;color:#f1f6fc;border-color:#567491;
+}
 QTreeWidget,QLineEdit,QDoubleSpinBox,QPlainTextEdit,QComboBox {
  background:#192331;border:1px solid #36495e;color:#e1ecf7;
  selection-background-color:#356588;border-radius:3px;padding:3px;
 }
 QTreeWidget::item {padding:4px;}
 QTreeWidget::item:selected {background:#366085;}
+QHeaderView::section {
+ background:#253345;color:#d1deed;border:0;border-right:1px solid #3b4b60;
+ padding:4px 6px;
+}
 QWidget#placeActorsPanel {background:#172230;color:#d7e5f2;}
 QLabel#placeActorsHeading {color:#e9c469;font-weight:700;font-size:11px;letter-spacing:1px;}
 QLabel#placeActorsHelp {color:#8ca4bb;font-size:11px;}
@@ -80,6 +92,26 @@ QWidget#inspectorViewport,QWidget#inspectorFormContent {
 }
 QWidget#inspectorFormContent QLabel {color:#afc2d5;}
 QWidget#inspectorFormContent QCheckBox {color:#dce7f5;}
+QLabel#detailsEmptySelection,QLabel#detailsSearchFeedback {
+ color:#a5b6c8;padding:4px 2px;
+}
+QToolButton[detailsSection="true"] {
+ background:#233041;border:1px solid #38485b;border-radius:3px;
+ padding:5px 8px;color:#e0e9f3;font-weight:600;
+}
+QToolButton[detailsSection="true"]:hover {
+ background:#2e4054;border-color:#516b84;
+}
+QDoubleSpinBox[transformAxis="X"] {border-left:2px solid #de7e82;}
+QDoubleSpinBox[transformAxis="Y"] {border-left:2px solid #80bf99;}
+QDoubleSpinBox[transformAxis="Z"] {border-left:2px solid #85b1e3;}
+QDoubleSpinBox[transformAxis]:focus {
+ background:#22364c;border-top-color:#638bb1;border-bottom-color:#638bb1;
+}
+QPushButton#applyObjectProperties {
+ background:#2e5070;border-color:#537a9c;color:#f0f6fc;font-weight:600;
+}
+QPushButton#applyObjectProperties:hover {background:#3a6488;}
 QGroupBox#sceneComponentsGroup {
  background:#1d2937;color:#dce7f5;
  border:1px solid #34485d;border-radius:5px;
@@ -114,22 +146,29 @@ QScrollArea#inspectorScrollArea QScrollBar::sub-page:vertical {
  background:none;
 }
 QWidget#worldOutlinerPanel {background:#191f29;}
-QWidget#outlinerToolbar {background:#212b38;border-bottom:1px solid #334356;}
+QWidget#outlinerToolbar,QWidget#detailsToolbar {
+ background:#212b38;border-bottom:1px solid #334356;
+}
+QWidget#detailsFooter {background:#212b38;border-top:1px solid #334356;}
+QLabel#detailsSelectionLabel {color:#e4eaf3;font-weight:600;}
 QLineEdit#outlinerSearch {
  background:#151e2b;border:1px solid #3c4d60;border-radius:5px;
  padding:4px 8px;color:#e4eaf3;selection-background-color:#2a719b;
 }
 QLineEdit#outlinerSearch:focus {border-color:#4387b5;}
-QToolButton#outlinerExpand,QToolButton#outlinerCollapse,
-QToolButton#outlinerAdd,QToolButton#outlinerSort {
+QToolButton#outlinerViewOptions,QToolButton#outlinerAdd,
+QToolButton#detailsFavoritesOnly,QToolButton#detailsGroupOptions,
+QToolButton#findActorAssetInContentBrowser {
  background:#273545;border:1px solid #394a5e;border-radius:4px;
- padding:0;color:#b7c9db;font-size:16px;font-weight:600;
+ padding:4px 7px;color:#b7c9db;font-weight:600;
 }
-QToolButton#outlinerExpand:hover,QToolButton#outlinerCollapse:hover,
-QToolButton#outlinerAdd:hover,QToolButton#outlinerSort:hover {
+QToolButton#outlinerViewOptions:hover,QToolButton#outlinerAdd:hover,
+QToolButton#detailsFavoritesOnly:hover,QToolButton#detailsGroupOptions:hover,
+QToolButton#findActorAssetInContentBrowser:hover {
  background:#35516a;border-color:#4c7292;color:white;
 }
-QToolButton#outlinerSort:checked {background:#31526a;color:#e4f1fb;}
+QToolButton#detailsFavoritesOnly:checked {background:#31526a;color:#ffda86;}
+QToolButton#findActorAssetInContentBrowser:disabled {color:#78889a;}
 QTreeWidget#actorTree {
  background:#191f29;alternate-background-color:#191f29;
  border:0;border-radius:0;padding:0;color:#dce5ef;
@@ -144,10 +183,13 @@ QTreeWidget#actorTree::item:selected {background:#31597b;color:white;}
 QTreeWidget#actorTree::item:selected:!active {background:#30475e;color:white;}
 QTreeWidget#actorTree::branch {background:transparent;}
 QTreeWidget#actorTree::branch:hover {background:#273545;}
-QLabel#outlinerCount {
+QWidget#outlinerFooter {
  background:#202b38;border-top:1px solid #344354;
+}
+QLabel#outlinerCount {
  padding:3px 10px;color:#91a8bf;font-size:11px;
 }
+QToolButton#outlinerLocateSelection {padding:2px 8px;}
 )QSS");
 }
 }

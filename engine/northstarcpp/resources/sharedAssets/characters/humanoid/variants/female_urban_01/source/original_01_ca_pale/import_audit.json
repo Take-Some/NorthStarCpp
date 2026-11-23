@@ -1,0 +1,21 @@
+{
+  "schema": "northstar.character.import-audit.v1",
+  "model": "characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
+  "skeleton": "characters/humanoid/skeletons/female_base.ymt",
+  "source_geometry_sha256": "eed851226f1a4127d8fef3446c9e07ec6ae57a6711d0db1c52eed93bcd3e64aa",
+  "source_rig_joints": 77,
+  "target_rig_joints": 71,
+  "verified_joint_matches": 61,
+  "helper_joints_retargeted": 16,
+  "max_matching_joint_position_delta_m": 0.0003513146761807567,
+  "sections": 12,
+  "vertices": 7684,
+  "triangles": 12784,
+  "helper_affected_vertices": 3127,
+  "remapped_influences": 19027,
+  "head_vertices": 392,
+  "head_triangles": 382,
+  "head_source_sha256": "d92e02498022d7708064332f4687f40ddbd0ddbd2c73ac74dc210941438fd7c3",
+  "source_materials_verified": false,
+  "skinning_gpu_visual_verified": false
+}

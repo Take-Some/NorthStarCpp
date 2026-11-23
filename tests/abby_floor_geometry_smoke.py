@@ -6,7 +6,7 @@ sys.path.insert(0,str(ROOT))
 from tools.dev.scene_binary import read_nef8_scene_records,validate_nef8_scene
 from tools.create_abby_pistol_demo import entity
 
-SCENE=ROOT/"Projects/AbbyPistolDemo/main.nscn"
+SCENE=ROOT.parent/"Projects/AbbyPistolDemo/main.nscn"
 
 def entity_info(value):
     n=struct.unpack_from("<H",value,0)[0]

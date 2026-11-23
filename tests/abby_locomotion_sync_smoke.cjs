@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 for (const relative of [
-    "Projects/AbbyPistolDemo/assets/scripts/main.js",
+    "../Projects/AbbyPistolDemo/assets/scripts/main.js",
     "tools/templates/abby_pistol_demo/scripts/main.js"
 ]) {
     const source = fs.readFileSync(relative, "utf8")

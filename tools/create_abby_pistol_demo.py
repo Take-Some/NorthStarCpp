@@ -22,8 +22,8 @@ from tools.dev.scene_binary import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "Projects" / "NorthStarFirstPersonPlatform"
-TARGET = ROOT / "Projects" / "AbbyPistolDemo"
+SOURCE = ROOT.parent / "Projects" / "NorthStarFirstPersonPlatform"
+TARGET = ROOT.parent / "Projects" / "AbbyPistolDemo"
 SKY = (
     "models/skydome.ydd",
     "materials/skydome.ymat",
@@ -65,7 +65,7 @@ def scene():
     }:
         raise RuntimeError("Source player component contracts changed")
     records = [
-        (1, 0, _text("Abby Pistol Demo") +
+        (1, 0, _text("Female Urban Pistol Demo") +
          struct.pack("<fffII", 150., 220., 1., 64, 64)),
         entity("Demo Pawn", 1, 0, .7, -8, 1.5, 0x5DAAC9, 2.0),
     ]
@@ -113,7 +113,7 @@ def scene():
     mesh_id=next_id
     add("SkeletalMesh",0,.7,-8,1.,0x67A0C0,
         parent=1,visible=True,collision=False,
-        asset="characters/abby/models/abby.ydd")
+        asset="characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd")
     for record,name in zip(pawn_components,names):
         kind,entity_id,value=record
         if name=="northstar.gameplay.character_motor":entity_id=motor_id
@@ -129,7 +129,7 @@ def scene():
         struct.pack("<Ifff",0,0.,0.,0.)))
     records.append(component(mesh_id,
         "northstar.gameplay.skeletal_mesh",
-        b'0 0 0 0 "" "" "prefabs/characters/abby.nprefab"'))
+        b'0 0 0 0 "" "" "prefabs/characters/female_urban_01.nprefab"'))
     data = pack_listfile(records,record_versions={2:2})
     assert validate_nef8_scene(data) == len(records)
     assert len(scene_entity_references(data)) == next_id - 1
@@ -146,12 +146,12 @@ def manifest():
     return {
         "schema_version": "1",
         "engine": "NorthStarCpp",
-        "name": "Abby Pistol Demo",
+        "name": "NorthStar Female Urban Pistol Demo",
         "game_mode": "explore",
         "category": "Games",
         "template": "sandbox",
-        "description": "Independent Abby first-person sandbox with a real pistol, NAC sounds, Jolt physics targets and a textured skydome",
-        "tags": ["Abby", "First Person", "Pistol", "NAC", "Jolt", "Skydome", "Pawn"],
+        "description": "Independent NorthStar female first-person sandbox with a real pistol, NAC sounds, Jolt physics targets and a textured skydome",
+        "tags": ["Female Urban", "First Person", "Pistol", "NAC", "Jolt", "Skydome", "Pawn"],
         "startup_scene": "main.nscn",
         "state": "playable-development",
         "genre": "first-person-shooter-prototype",
@@ -190,7 +190,7 @@ def setup():
             raise RuntimeError("Missing canonical engine pistol prefab")
         # Characters are shared, reusable, animation-driven resources.
         # They do not belong to a Player, weapon, or individual game project.
-        for name in ("characters/abby.nprefab",):
+        for name in ("characters/female_urban_01.nprefab",):
             if not (ROOT/"engine/northstarcpp/resources/sharedAssets"/"prefabs"/name).is_file():
                 raise RuntimeError("Missing independent character prefab: "+name)
         # Only sky assets are copied: Abby and pistol are resolved from
@@ -293,41 +293,41 @@ def verify():
                            if eid==visual_id and
                            b"northstar.gameplay.skeletal_mesh" in payload),None)
     if (visual_entity is None or
-        b"characters/abby/models/abby.ydd" not in visual_entity or
+        b"characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd" not in visual_entity or
         visual_component is None or
-        b"prefabs/characters/abby.nprefab" not in visual_component):
+        b"prefabs/characters/female_urban_01.nprefab" not in visual_component):
         raise RuntimeError("Authored SkeletalMesh has no Abby visual prefab")
     pistol=(ROOT/"engine/northstarcpp/resources/sharedAssets/prefabs/weapon/pistol.nprefab").read_text("utf-8")
     if not pistol.rstrip().endswith("1 1"):
         raise RuntimeError("Invalid optional pistol prefab")
-    for name in ("characters/abby.nprefab",):
+    for name in ("characters/female_urban_01.nprefab",):
         content=(ROOT/"engine/northstarcpp/resources/sharedAssets"/"prefabs"/name).read_text("utf-8")
         if any(word in content for word in ("northstar.gameplay.pawn",
                 "northstar.gameplay.character_motor","camera_rig","pistol.ydd")):
             raise RuntimeError("Character prefab must be model/animation only")
-        if 'northstar.animation.default' not in content or "abby.ydd" not in content:
+        if 'northstar.animation.default' not in content or "female_urban_01.ydd" not in content:
             raise RuntimeError("Character prefab missing native rig/animation: "+name)
     authored=(TARGET/"assets/scripts/main.js").read_text("utf-8")
     config=(TARGET/"assets/scripts/playerConfig.js").read_text("utf-8")
-    for action in ("class CharacterVisual","definition.prefab",
-            "Scene.setVisualMode","Scene.playAnimation",
-            "Factory.weapon("):
+    for action in ("Factory.script(PlayerCharacterVisual)", "PickupSystem",
+            "Factory.script("):
         if action not in authored:
             raise RuntimeError("Missing independent character/weapon composition: "+action)
     if "class PistolWeapon" in authored:
         raise RuntimeError("Weapon firing/reload/VFX must be engine-owned, not project-owned")
-    for action in ('prefab: "prefabs/characters/abby.nprefab"',):
+    for action in ('prefab: "prefabs/characters/female_urban_01.nprefab"',):
         if action not in config:
             raise RuntimeError("Demo character must reference reusable prefabs: "+action)
     if any(x in config for x in ("armsPrefab","bodyPrefab","firstPersonPrefab")):
         raise RuntimeError("Weapon configuration must not own character visuals")
-    for action in ('"p-fire"','"p-reload"','"p-semiauto-empty"'):
-        if action not in config:
-            raise RuntimeError("Missing native pistol YCD clip: "+action)
+    if 'Assets.weaponAnimations("pistol")' not in config:
+        raise RuntimeError("Missing shared native pistol animation catalog")
     for rel in SKY:
-        if (TARGET/"assets"/rel).read_bytes()!=(ROOT/"engine/northstarcpp/resources/sharedAssets"/rel).read_bytes():
-            raise RuntimeError("Corrupted skydome: "+rel)
-    for rel in ("characters/abby/models/abby.ydd",
+        shared=ROOT/"engine/northstarcpp/resources/sharedAssets"/rel
+        local=TARGET/"assets"/rel
+        if not shared.is_file() or (local.is_file() and local.read_bytes()!=shared.read_bytes()):
+            raise RuntimeError("Missing or corrupted VFS skydome: "+rel)
+    for rel in ("characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
                 "models/weapon/pistol/pistol.ydd",
                 "audio/weapon/pistol/pistol.nac"):
         if not (ROOT/"engine/northstarcpp/resources/sharedAssets"/rel).is_file():

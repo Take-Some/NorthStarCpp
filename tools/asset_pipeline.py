@@ -20,7 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 
-from pack_nsp import EXCLUDE_NAMES, MAX_FILE, safe_path
+from pack_nsp import EXCLUDE_NAMES, MAX_FILE, safe_path, local_licensed_game_asset
 
 SCHEMA = "northstar.asset_registry.v1"
 COOK_VERSION = 1
@@ -73,13 +73,16 @@ def scan_paths(root: Path) -> dict[str, Path]:
     lower: dict[str, str] = {}
     for path in root.rglob("*"):
         rel = path.relative_to(root)
+        if local_licensed_game_asset(rel):
+            continue
         if any(part in EXCLUDE_NAMES for part in rel.parts):
             continue
         # Mirror pack_nsp inventory: raw character/sky source research is
         # excluded from both the published registry and runtime archives.
-        if ((len(rel.parts) >= 3 and rel.parts[0] == "characters" and rel.parts[2] == "source")
+        if ((len(rel.parts) >= 2 and rel.parts[:2] == ("characters", "tmp"))
+                or (rel.parts and rel.parts[0] == "characters" and "source" in rel.parts[1:])
                 or (len(rel.parts) >= 3 and rel.parts[:2] == ("textures", "sky")
-                    and rel.parts[2] == "source")):
+                    and "source" in rel.parts[2:])):
             continue
         if path.is_symlink():
             raise PipelineError(f"Symlink is not a safe runtime source: {rel}")
@@ -161,24 +164,40 @@ def extract_references(path: Path, name: str, known: set[str],
 
 def prepare(root: Path, namespace: str, previous: dict | None = None,
             moves: list[str] | None = None, prune: bool = False,
-            target: str = "generic", options: str = "") -> dict:
+            target: str = "generic", options: str = "",
+            retain_missing: bool = False) -> dict:
     if not namespace.strip():
         raise PipelineError("Namespace cannot be empty")
     if previous and (previous.get("schema") != SCHEMA or previous.get("namespace") != namespace):
         raise PipelineError("Registry schema/namespace mismatch")
     paths = scan_paths(root)
     before = dict(previous.get("assets", {})) if previous else {}
+    retired = dict(previous.get("retired_assets", {})) if previous else {}
+    # An asset that reappears at the same path must recover exactly its
+    # previous UUID (including named YMAT member UUIDs).
+    for name in list(retired):
+        if name in paths:
+            if name in before:
+                raise PipelineError(f"Active/retired identity collision: {name}")
+            before[name] = retired.pop(name)
     for change in moves or []:
         if "=" not in change:
             raise PipelineError("Move must be OLD=NEW")
         src, dst = change.split("=", 1)
-        if src not in before or dst in before or src in paths or dst not in paths:
+        source = before if src in before else retired
+        if src not in source or dst in before or dst in retired or src in paths or dst not in paths:
             raise PipelineError(f"Unsafe or ambiguous identity move: {change}")
-        before[dst] = before.pop(src)
+        before[dst] = source.pop(src)
     missing = sorted(before.keys() - paths.keys())
-    if missing and not prune:
+    if missing and not prune and not retain_missing:
         raise PipelineError("Deleted/renamed assets require --move OLD=NEW or --prune: " +
                             ", ".join(missing[:6]))
+    if retain_missing:
+        for name in missing:
+            retired[name] = before.pop(name)
+    # An explicit --prune forgets only currently missing active entries.
+    # Historical tombstones are retained unless the user explicitly manages
+    # them, preventing silent loss of UUIDs during unrelated source edits.
     assets: dict[str, dict] = {}
     members: dict[str, list[str]] = {}
     for name, path in paths.items():
@@ -241,9 +260,15 @@ def prepare(root: Path, namespace: str, previous: dict | None = None,
     for name in assets:
         assets[name]["dependencies"] = graph[name]
         assets[name]["cook_key"] = cook_key(name)
-    return {"schema": SCHEMA, "namespace": namespace,
-            "cook_version": COOK_VERSION, "target": target, "options": options,
-            "assets": assets}
+    result = {"schema": SCHEMA, "namespace": namespace,
+              "cook_version": COOK_VERSION, "target": target, "options": options,
+              "assets": assets}
+    if retain_missing or (previous and "retired_assets" in previous):
+        # Retired entries never enter active NSP inventory, dependency graph
+        # or DDC. Preserve their IDs so temporary checkout changes do not
+        # destroy identity. No rename is inferred from similar filenames.
+        result["retired_assets"] = dict(sorted(retired.items()))
+    return result
 
 
 def validate_inventory(registry: dict, files: list[tuple[str, Path, int, int]]) -> None:
@@ -263,7 +288,8 @@ def verify_registry(root: Path, registry: dict) -> None:
     if registry.get("schema") != SCHEMA:
         raise PipelineError("Unsupported asset registry schema")
     rebuilt = prepare(root, registry["namespace"], registry,
-                      target=registry["target"], options=registry["options"])
+                      target=registry["target"], options=registry["options"],
+                      retain_missing="retired_assets" in registry)
     if canonical(rebuilt) != canonical(registry):
         raise PipelineError("Asset registry graph, IDs, or cook keys are stale")
 
@@ -296,6 +322,8 @@ def main() -> int:
     parser.add_argument("--namespace", help="Stable project identity; default is assets parent name")
     parser.add_argument("--move", action="append", default=[], metavar="OLD=NEW")
     parser.add_argument("--prune", action="store_true", help="Confirm intentional asset deletions")
+    parser.add_argument("--retain-missing", action="store_true",
+        help="Preserve missing asset identities as inactive tombstones; pack only existing files")
     parser.add_argument("--target", default="generic", help="Cook target/platform")
     parser.add_argument("--options", default="", help="Canonical compiler options/variants")
     parser.add_argument("--apply", action="store_true", help="Atomically publish registry")
@@ -314,7 +342,9 @@ def main() -> int:
     if args.verify and prior is None:
         raise PipelineError("Cannot verify absent registry")
     new = prepare(args.root, args.namespace or args.root.resolve().parent.name, prior,
-                  args.move, args.prune, args.target, args.options)
+                  args.move, args.prune, args.target, args.options,
+                  retain_missing=args.retain_missing or
+                      bool(prior and "retired_assets" in prior))
     if args.verify and canonical(prior) != canonical(new):
         raise PipelineError("Registry differs from source assets or cooking options")
     if args.apply:

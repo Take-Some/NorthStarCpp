@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-PROJECT=ROOT/"Projects/MovingCitiesPrototype"
+PROJECT=ROOT.parent/"Projects/MovingCitiesPrototype"
 import sys
 sys.path.insert(0,str(ROOT))
 from tools.dev.scene_binary import read_nef8_scene_records

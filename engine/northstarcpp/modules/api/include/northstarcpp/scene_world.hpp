@@ -3,10 +3,15 @@
 #pragma once
 
 #include <northstarcpp/scene.hpp>
+#include <northstarcpp/core/world_origin.hpp>
+#include <northstarcpp/core/world_rebase.hpp>
+#include <northstarcpp/core/runtime_frame_epoch.hpp>
 #include <northstarcpp/scene_cost_profiler.hpp>
 
 #include <array>
+#include <functional>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <cstdint>
 #include <string>
@@ -15,6 +20,7 @@
 #include <vector>
 
 namespace northstarcpp {
+class SceneSectorSpatialIndex;
 
 // A read-only spatial index that avoids visiting every authored entity when
 // querying bounded regions. Index is intentionally not tied to Flecs/Bullet.
@@ -73,6 +79,9 @@ struct SceneStreamingDiagnostics {
     std::size_t visible_entities = 0;
     std::size_t generation = 0;
     std::size_t cell_selection_passes = 0;
+    // Bounds considered during the latest *recomputed* cell selection.
+    // Unlike total authored cells, this stays sparse near the camera.
+    std::size_t cell_bounds_candidates = 0;
     std::size_t portals_frustum_rejected = 0;
     std::uint64_t last_update_cpu_us = 0; // SceneWorld CPU only; not GPU time
 };
@@ -123,6 +132,10 @@ public:
     void update(Vector3 camera_position, Vector3 camera_velocity = {0.f, 0.f, 0.f},
                 std::string current_room = {},
                 Scene const* live_scene = nullptr);
+    // Poll staged payloads after selecting cells and before publishing masks.
+    void update(Vector3 camera_position,Vector3 camera_velocity,
+                std::string current_room,Scene const* live_scene,
+                std::function<void(SceneWorld&)> const& poll_cell_payloads);
     void set_layer_visible(std::string const& name, bool visible);
     void set_portal_open(std::string const& name, bool open);
     void pin_cell(std::string const& name, bool resident);
@@ -157,6 +170,28 @@ public:
     bool volume_contains(std::string const& volume_name, Vector3 position) const;
 
     Scene const& source() const { return scene_; }
+    // Scene-owned authoritative epoch; consumers receive immutable snapshots.
+    math::WorldOriginSnapshot origin_snapshot() const { return world_origin_->snapshot(); }
+    std::shared_ptr<math::WorldOrigin const> world_origin() const noexcept { return world_origin_; }
+    // Fail-closed runtime entry point: the scene owner only publishes a new
+    // origin epoch when every required provider domain is registered.
+    // Caller MUST guarantee an exclusive fixed-step simulation barrier,
+    // drained GPU readers and rollback-safe participant adapters.
+    math::RebaseResult rebase_at_simulation_barrier(
+        math::WorldPosition target,core::u64 expected_revision,
+        std::vector<math::RebaseParticipant> const& participants) {
+        math::WorldRebaseCoordinator coordinator(*world_origin_,
+            {"Player","ECS","Physics","Animation","Camera","WorldPartition",
+             "Navigation","Render"});
+        return coordinator.commit_at_barrier(target,expected_revision,participants);
+    }
+    // Snapshot on the owning frame thread. Jobs can reject stale spatial
+    // computations, while VFS generations remain owned by AssetStore.
+    core::RuntimeFrameEpoch frame_epoch(core::u64 fixed_tick,
+                                        core::u64 asset_generation) const {
+        return {origin_snapshot(),static_cast<core::u64>(generation_),
+                asset_generation,fixed_tick};
+    }
     std::size_t loaded_cell_count() const;
     std::size_t update_generation() const { return generation_; }
     // Ordered load/unload transitions from the last update.
@@ -175,12 +210,23 @@ private:
     };
     void update_cell_selection(Vector3 position,Vector3 predicted);
     std::vector<CellCandidate> cell_loads_,cell_unloads_;
+    // Persistent BVH and dense active-cell slots avoid scanning every
+    // authored sector on each camera movement.
+    std::shared_ptr<SceneSectorSpatialIndex> cell_bounds_index_;
+    std::vector<std::size_t> nearby_cells_,loaded_active_,active_slots_,always_cells_;
+    std::vector<std::uint32_t> selection_marks_;
+    std::uint32_t selection_stamp_=0;
     std::size_t next_load_=0,next_unload_=0;
     Vector3 selection_position_{0.f,0.f,0.f},selection_prediction_{0.f,0.f,0.f};
     bool selection_valid_=false;
     std::vector<std::uint8_t> hierarchy_state_;
 
     Scene scene_;
+    // Immutable source-scene Pawn mask: one byte per actor, built once.
+    // Hot residency/HLOD loops must never rescan Scene::components.
+    std::vector<std::uint8_t> pawn_mask_;
+    bool authored_pawn(std::size_t index) const noexcept;
+    std::shared_ptr<math::WorldOrigin> world_origin_=std::make_shared<math::WorldOrigin>();
     SceneSpatialIndex spatial_;
     std::unordered_map<std::string, std::size_t> cell_lookup_;
     std::unordered_map<std::uint64_t, std::size_t> id_lookup_;
@@ -199,6 +245,11 @@ private:
     std::vector<std::size_t> visible_indices_;
     std::vector<SceneHlodProxy> hlod_clusters_;
     std::vector<SceneHlodProxy> hlod_proxies_;
+    // Recycle preallocated member arrays when the active HLOD set changes.
+    // The public active-proxy view still contains only visible proxies.
+    std::vector<SceneHlodProxy> hlod_spares_;
+    // Authoring visibility changes invalidate values, not map allocations.
+    std::unordered_map<std::string,bool> layer_visibility_;
     std::vector<SceneCellTransition> transitions_;
     SceneStreamingDiagnostics diagnostics_{};
     mutable SceneCostProfiler cost_profiler_{};

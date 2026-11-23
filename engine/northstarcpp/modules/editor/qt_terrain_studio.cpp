@@ -538,7 +538,8 @@ public:
     }
     ~TerrainStudioDialog() override {
         deactivateViewport();
-        if(viewport_)viewport_->clearTerrainPreview();
+        // Terrain remains scene-owned after the Landscape tool closes.
+        // Only brush callbacks and transient placement UI are deactivated.
     }
 protected:
     void showEvent(QShowEvent* event) override {
@@ -1792,8 +1793,6 @@ private:
         if(!fs::exists(source))
             source=fs::path(QCoreApplication::applicationDirPath().toStdString())/
                 "icons/terrain"/asset;
-        if(!fs::is_regular_file(source))
-            return style()->standardIcon(QStyle::SP_FileDialogDetailedView);
         return QIcon(QString::fromStdString(source.string()));
     }
     void deactivateViewport() {

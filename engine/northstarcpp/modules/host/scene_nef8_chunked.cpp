@@ -3,6 +3,7 @@
 #include "scene_nef8_records.hpp"
 #include <northstarcpp/scene_chunk_index.hpp>
 #include <northstarcpp/scene_world.hpp>
+#include <northstarcpp/scene_sectors.hpp>
 #include <northstarcpp/scene.hpp>
 #include <northstarcpp/assets.hpp>
 #include <functional>
@@ -15,7 +16,9 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,11 +28,12 @@
 namespace northstarcpp {
 namespace {
 constexpr std::size_t head_size=128;
-constexpr std::size_t max_size=16u*1024u*1024u;
-constexpr std::size_t max_index=1048576;
+constexpr std::size_t max_size=std::numeric_limits<std::uint32_t>::max(); // zlib & per-chunk UINT32
+constexpr std::size_t max_index=std::numeric_limits<std::uint32_t>::max(); // VFS range ABI
 constexpr std::size_t chunk_entry_size=60;
 constexpr std::size_t rec_entry_size=28;
-constexpr std::size_t max_count=65536;
+// Record ordinals/counts are encoded as uint32_t; no project-authored cap.
+constexpr std::size_t max_count=std::numeric_limits<std::uint32_t>::max();
 using Record=scene_codec_detail::Record;
 void need(bool ok,char const* description) {
     if(!ok)throw std::runtime_error(description);
@@ -60,7 +64,7 @@ std::array<unsigned char,32> hash(std::string const& bytes) {
     blake3_hasher_finalize(&hasher,out.data(),out.size());
     return out;
 }
-std::uint32_t checksum(std::string const& bytes) {
+std::uint32_t checksum(std::string_view bytes) {
     return static_cast<std::uint32_t>(crc32(
         0,reinterpret_cast<Bytef const*>(bytes.data()),
         static_cast<uInt>(bytes.size())));
@@ -84,7 +88,7 @@ std::string compress(std::string const& plain) {
     deflateEnd(&z);
     return result;
 }
-std::string expand(std::string const& zipped,std::uint32_t size) {
+std::string expand(std::string_view zipped,std::uint32_t size) {
     need(size>=16 && size<=max_size && !zipped.empty(),
          "Invalid NEF8 chunk expanded size");
     std::string out(size,'\0');
@@ -206,6 +210,7 @@ Index parse_index(std::string const& header,std::string const& table,
          metadata_start==128 && metadata_size>=16 &&
          metadata_size<=max_index && metadata_size==table.size() &&
          index.payload_offset==128+metadata_size &&
+          index.payload_offset<=max_size &&
          index.compressed<=max_size-index.payload_offset &&
          file_size==index.payload_offset+index.compressed &&
          index.expanded>=16 && index.expanded<=max_size,
@@ -219,7 +224,7 @@ Index parse_index(std::string const& header,std::string const& table,
          read(table,12,4)==chunk_entry_size,
          "Unsupported Scene chunk index");
     auto count=read(table,8,4);
-    need(count>0 && count<=8193,"Invalid number of scene chunks");
+    need(count>0 && count<=index.record_count && count<=(table.size()-16)/chunk_entry_size,"Invalid number of scene chunks");
     std::size_t pos=16;
     std::uint64_t next=index.payload_offset,total_plain=0,total_records=0;
     std::unordered_set<std::string> cells;
@@ -288,7 +293,7 @@ std::string compressed_from_file(std::filesystem::path const& path,
     return bytes;
 }
 std::string expanded_chunk(Index::Entry const& entry,
-                           std::string const& compressed) {
+                           std::string_view compressed) {
     need(checksum(compressed)==entry.crc,
          "Compressed Scene cell CRC mismatch");
     auto inflated=expand(compressed,entry.plain);
@@ -297,23 +302,41 @@ std::string expanded_chunk(Index::Entry const& entry,
     return inflated;
 }
 std::vector<Record> decode_all(Index const& index,
-    std::vector<std::string> const& compressed) {
-    need(compressed.size()==index.chunks.size(),
-         "Missing Scene cell compressed blocks");
-    std::string concatenated;
-    concatenated.reserve(static_cast<std::size_t>(index.expanded));
+    std::string_view source,
+    std::vector<std::uint32_t>& ordinal_chunks) {
+    // Each slice refers directly to the already validated input file:
+    // no additional compressed per-cell string allocations are needed.
+    // Stream the global checksum rather than allocating a second full
+    // uncompressed scene buffer alongside independently decoded cells.
+    blake3_hasher global_hasher;
+    blake3_hasher_init(&global_hasher);
+    ordinal_chunks.assign(index.record_count,
+                          std::numeric_limits<std::uint32_t>::max());
     std::vector<Record> records;
     records.reserve(index.record_count);
-    for(std::size_t i=0;i<compressed.size();++i) {
-        auto data=expanded_chunk(index.chunks[i],compressed[i]);
+    for(std::size_t i=0;i<index.chunks.size();++i) {
+        auto const& entry=index.chunks[i];
+        need(entry.offset<=source.size() &&
+             entry.compressed<=source.size()-entry.offset,
+             "Scene compressed cell outside source buffer");
+        auto data=expanded_chunk(entry,
+            source.substr(static_cast<std::size_t>(entry.offset),entry.compressed));
         auto part=unpack_records(data);
         need(part.size()==index.chunks[i].records,
              "Scene component count mismatch in chunk");
-        concatenated+=data;
-        for(auto& entry:part)records.push_back(std::move(entry));
+        blake3_hasher_update(&global_hasher,data.data(),data.size());
+        for(auto& entry:part) {
+            need(entry.ordinal<ordinal_chunks.size() &&
+                 ordinal_chunks[entry.ordinal]==
+                     std::numeric_limits<std::uint32_t>::max(),
+                 "Duplicate or invalid Scene record ordinal");
+            ordinal_chunks[entry.ordinal]=static_cast<std::uint32_t>(i);
+            records.push_back(std::move(entry));
+        }
     }
-    need(hash(concatenated)==index.all_hash,
-         "NEF8 scene global BLAKE3 mismatch");
+    std::array<unsigned char,32> digest{};
+    blake3_hasher_finalize(&global_hasher,digest.data(),digest.size());
+    need(digest==index.all_hash,"NEF8 scene global BLAKE3 mismatch");
     need(records.size()==index.record_count,
          "NEF8 Scene ListFile record count mismatch");
     std::sort(records.begin(),records.end(),[](Record const& a,Record const& b){
@@ -331,11 +354,14 @@ std::string encode_nef8_chunked_scene(Scene const& scene) {
     auto records=encode_records(scene);
     need(!records.empty() && records.size()<=max_count,
          "Too many Scene component records");
-    std::unordered_map<std::uint64_t,std::string> entity_cells;
+    std::unordered_map<std::uint64_t,std::string_view> entity_cells;
+    entity_cells.reserve(scene.objects.size());
     for(auto const& entity:scene.objects)
         entity_cells.emplace(entity.node.id,entity.node.cell);
     std::vector<Chunk> chunks(1);
-    std::unordered_map<std::string,std::size_t> lookup;
+    chunks.reserve(scene.cells.size()+1);
+    std::unordered_map<std::string_view,std::size_t> lookup;
+    lookup.reserve(scene.cells.size());
     for(auto const& cell:scene.cells) {
         lookup.emplace(cell.name,chunks.size());
         chunks.push_back({cell.name});
@@ -359,18 +385,19 @@ std::string encode_nef8_chunked_scene(Scene const& scene) {
     }
     chunks.erase(std::remove_if(chunks.begin()+1,chunks.end(),
         [](Chunk const& c){return c.records.empty();}),chunks.end());
-    need(chunks.size()<=8193,"Too many independent scene chunks");
+    need(chunks.size()<=max_count,"Scene chunk count not representable");
     std::uint64_t total_expanded=0,total_zipped=0;
-    std::string full_plain;
+    blake3_hasher global_hasher;
+    blake3_hasher_init(&global_hasher);
     for(auto& chunk:chunks) {
         chunk.plain=pack_records(chunk.records);
         total_expanded+=chunk.plain.size();
-        need(total_expanded<=max_size,"Scene expanded blocks exceed 16 MiB");
+        need(total_expanded<=max_size,"Scene expanded blocks exceed encoded chunk size");
         chunk.digest=hash(chunk.plain);
         chunk.zipped=compress(chunk.plain);
         chunk.compressed_crc=checksum(chunk.zipped);
         total_zipped+=chunk.zipped.size();
-        full_plain+=chunk.plain;
+        blake3_hasher_update(&global_hasher,chunk.plain.data(),chunk.plain.size());
     }
     std::string table="NSCK";
     append(table,2,2);append(table,0,2);
@@ -397,7 +424,7 @@ std::string encode_nef8_chunked_scene(Scene const& scene) {
         next+=chunk.zipped.size();
     }
     need(table.size()==payload_offset-128 && next<=max_size,
-         "Compressed Scene ListFile exceeds 16 MiB");
+         "Compressed Scene ListFile exceeds 32-bit storage size");
     std::string file(128,'\0');
     file.replace(0,4,"NEF8");
     write(file,4,1,2);write(file,6,128,2);
@@ -406,7 +433,9 @@ std::string encode_nef8_chunked_scene(Scene const& scene) {
     write(file,16,payload_offset,8);write(file,24,total_zipped,8);
     write(file,32,total_expanded,8);write(file,40,records.size(),8);
     write(file,48,128,8);write(file,56,table.size(),8);
-    auto all_hash=hash(full_plain), table_hash=hash(table);
+    std::array<unsigned char,32> all_hash{};
+    blake3_hasher_finalize(&global_hasher,all_hash.data(),all_hash.size());
+    auto const table_hash=hash(table);
     std::memcpy(file.data()+64,all_hash.data(),32);
     std::memcpy(file.data()+96,table_hash.data(),16);
     write(file,112,2,8);
@@ -417,28 +446,28 @@ std::string encode_nef8_chunked_scene(Scene const& scene) {
 }
 Scene decode_nef8_chunked_scene(std::string const& bytes) {
     auto index=index_bytes(bytes);
-    std::vector<std::string> payloads;
-    for(auto const& entry:index.chunks)
-        payloads.push_back(bytes.substr(
-            static_cast<std::size_t>(entry.offset),entry.compressed));
-    auto records=decode_all(index,payloads);
+    std::vector<std::uint32_t> ordinal_chunks;
+    auto records=decode_all(index,bytes,ordinal_chunks);
     // Cell grouping in index must match the entity's semantic cell metadata.
     Scene result=decode_records(records);
-    std::unordered_map<std::uint64_t,std::string> attached;
+    // The first validated decode recorded the owning chunk of every
+    // ordinal. Reuse it for semantic verification: never inflate and parse
+    // the entire scene a second time.
+    std::unordered_map<std::uint64_t,std::string_view> attached;
+    attached.reserve(result.objects.size());
     for(auto const& object:result.objects)
         attached.emplace(object.node.id,object.node.cell);
-    for(std::size_t i=0;i<index.chunks.size();++i) {
-        auto part=unpack_records(expanded_chunk(index.chunks[i],payloads[i]));
-        for(auto const& rec:part) {
-            auto kind=static_cast<std::uint16_t>(rec.kind);
-            if((kind==2 || kind>=7) && rec.id) {
-                auto found=attached.find(rec.id);
-                need(found!=attached.end() &&
-                     found->second==index.chunks[i].cell,
-                     "Scene record located in incorrect streaming cell");
-            } else {
-                need(i==0,"Scene-global record found in non-global cell");
-            }
+    for(auto const& rec:records) {
+        auto const owner=ordinal_chunks[rec.ordinal];
+        need(owner<index.chunks.size(),"Invalid decoded Scene chunk owner");
+        auto const kind=static_cast<std::uint16_t>(rec.kind);
+        if((kind==2 || kind>=7) && rec.id) {
+            auto const found=attached.find(rec.id);
+            need(found!=attached.end() &&
+                 found->second==index.chunks[owner].cell,
+                 "Scene record located in incorrect streaming cell");
+        } else {
+            need(owner==0,"Scene-global record found in non-global cell");
         }
     }
     return result;
@@ -538,8 +567,32 @@ SceneCellDiskResidency::records(std::string const& cell) const {
 
 // Indexed scene reader with cached verified chunk table. This path never
 // materializes the whole scene, including for archive-backed VFS resources.
+struct SceneChunkReader::PackedChunk {
+    Index::Entry entry;
+    std::string bytes;
+};
+
 struct SceneChunkReader::Impl {
+    void set_index(Index value) {
+        index=std::move(value);
+        by_name.reserve(index.chunks.size());
+        for(std::size_t i=0;i<index.chunks.size();++i)
+            by_name.emplace(index.chunks[i].cell,i);
+    }
+
+    void set_world(SceneSectorManifest value) {
+        sectors=std::move(value);
+        sector_lookup.reserve(sectors->entries.size());
+        for(std::size_t i=0;i<sectors->entries.size();++i)
+            sector_lookup.emplace(sectors->entries[i].cell,i);
+    }
     Index index;
+    std::unordered_map<std::string_view,std::size_t> by_name;
+    std::optional<SceneSectorManifest> sectors;
+    std::unordered_map<std::string_view,std::size_t> sector_lookup;
+    std::filesystem::path sector_root;
+    std::string sector_virtual_root;
+    AssetStore const* sector_assets=nullptr;
     std::function<std::string(std::uint64_t,std::uint32_t)> fetch;
     bool native_ranges=true;
 };
@@ -547,6 +600,11 @@ struct SceneChunkReader::Impl {
 SceneChunkReader::SceneChunkReader(std::filesystem::path file)
     : impl_(std::make_shared<Impl>())
 {
+    if(file.extension()==".nworld") {
+        impl_->set_world(load_scene_sector_manifest(file));
+        impl_->sector_root=file.parent_path();
+        return;
+    }
     auto const size=std::filesystem::file_size(file);
     need(size>128 && size<=max_size,"Scene source file size outside NEF8 limits");
     impl_->fetch=[file=std::move(file)](std::uint64_t offset,std::uint32_t length) {
@@ -556,12 +614,23 @@ SceneChunkReader::SceneChunkReader(std::filesystem::path file)
     auto const start=read(header,48,8),bytes=read(header,56,8);
     need(start==128 && bytes>=16 && bytes<=max_index &&
          bytes<=size-128,"Invalid Scene ListFile index size");
-    impl_->index=parse_index(header,impl_->fetch(128,static_cast<std::uint32_t>(bytes)),size);
+    impl_->set_index(parse_index(header,
+        impl_->fetch(128,static_cast<std::uint32_t>(bytes)),size));
 }
 
 SceneChunkReader::SceneChunkReader(AssetStore const& assets,std::string virtual_path)
     : impl_(std::make_shared<Impl>())
 {
+    if(virtual_path.size()>=7 &&
+       virtual_path.compare(virtual_path.size()-7,7,".nworld")==0) {
+        impl_->set_world(load_scene_sector_manifest(assets,virtual_path));
+        impl_->sector_assets=&assets;
+        auto const slash=virtual_path.find_last_of('/');
+        impl_->sector_virtual_root=slash==std::string::npos
+            ?std::string{}:virtual_path.substr(0,slash+1);
+        impl_->native_ranges=assets.native_range_reads();
+        return;
+    }
     auto const size=assets.size(virtual_path);
     need(size>128 && size<=max_size,"VFS Scene source size outside NEF8 limits");
     impl_->native_ranges=assets.native_range_reads();
@@ -574,7 +643,8 @@ SceneChunkReader::SceneChunkReader(AssetStore const& assets,std::string virtual_
     auto const start=read(header,48,8),bytes=read(header,56,8);
     need(start==128 && bytes>=16 && bytes<=max_index &&
          bytes<=size-128,"Invalid VFS Scene ListFile index size");
-    impl_->index=parse_index(header,impl_->fetch(128,static_cast<std::uint32_t>(bytes)),size);
+    impl_->set_index(parse_index(header,
+        impl_->fetch(128,static_cast<std::uint32_t>(bytes)),size));
 }
 
 bool SceneChunkReader::native_range_reads() const noexcept {
@@ -582,6 +652,14 @@ bool SceneChunkReader::native_range_reads() const noexcept {
 }
 
 std::vector<SceneChunkInfo> SceneChunkReader::chunks() const {
+    if(impl_->sectors) {
+        std::vector<SceneChunkInfo> output;
+        output.reserve(impl_->sectors->entries.size());
+        for(auto const& e:impl_->sectors->entries)
+            output.push_back({e.cell,e.file_offset,e.compressed_bytes,
+                              e.expanded_bytes,e.record_count});
+        return output;
+    }
     std::vector<SceneChunkInfo> output;
     output.reserve(impl_->index.chunks.size());
     for(auto const& chunk:impl_->index.chunks)
@@ -591,13 +669,55 @@ std::vector<SceneChunkInfo> SceneChunkReader::chunks() const {
 }
 
 std::vector<SceneChunkRecord> SceneChunkReader::load(std::string const& cell) const {
-    auto const& items=impl_->index.chunks;
-    auto found=std::find_if(items.begin(),items.end(),
-        [&](auto const& value){return value.cell==cell;});
-    if(found==items.end())return {};
-    auto packed=impl_->fetch(found->offset,found->compressed);
-    auto records=unpack_records(expanded_chunk(*found,packed));
-    need(records.size()==found->records,"Scene indexed cell count mismatch");
+    auto packed=read_packed(cell);
+    return packed ? decode_packed(*packed) : std::vector<SceneChunkRecord>{};
+}
+
+std::shared_ptr<SceneChunkReader::PackedChunk>
+SceneChunkReader::read_packed(std::string const& cell) const {
+    if(impl_->sectors) {
+        auto const found=impl_->sector_lookup.find(cell);
+        if(found==impl_->sector_lookup.end())return {};
+        auto const& e=impl_->sectors->entries[found->second];
+        // The published manifest is immutable. Open only the sector
+        // requested by the caller, never every file in the world.
+        auto read_shard=[&](SceneChunkReader const& shard) {
+            auto const chunks=shard.chunks();
+            need(chunks.size()==(cell.empty()?1u:2u),
+                 "World sector gained unexpected chunks");
+            auto const& meta=chunks[cell.empty()?0:1];
+            need(meta.cell==cell && meta.file_offset==e.file_offset &&
+                 meta.compressed_bytes==e.compressed_bytes &&
+                 meta.expanded_bytes==e.expanded_bytes &&
+                 meta.record_count==e.record_count,
+                 "World sector index metadata is stale");
+            return shard.read_packed(cell);
+        };
+        if(impl_->sector_assets) {
+            SceneChunkReader shard(*impl_->sector_assets,
+                impl_->sector_virtual_root+e.source);
+            return read_shard(shard);
+        }
+        auto const root=std::filesystem::weakly_canonical(impl_->sector_root);
+        auto const file=std::filesystem::weakly_canonical(
+            impl_->sector_root/std::filesystem::u8path(e.source));
+        auto parent=root.begin(),member=file.begin();
+        for(;parent!=root.end();++parent,++member)
+            need(member!=file.end() && *parent==*member,
+                 "World sector path escapes its index directory");
+        SceneChunkReader shard(file);
+        return read_shard(shard);
+    }
+    const auto found=impl_->by_name.find(cell);
+    if(found==impl_->by_name.end())return {};
+    const auto& chunk=impl_->index.chunks[found->second];
+    return std::make_shared<PackedChunk>(PackedChunk{
+        chunk,impl_->fetch(chunk.offset,chunk.compressed)});
+}
+
+std::vector<SceneChunkRecord> SceneChunkReader::decode_packed(PackedChunk const& packed) {
+    auto records=unpack_records(expanded_chunk(packed.entry,packed.bytes));
+    need(records.size()==packed.entry.records,"Scene indexed cell count mismatch");
     std::vector<SceneChunkRecord> output;
     output.reserve(records.size());
     for(auto& record:records)

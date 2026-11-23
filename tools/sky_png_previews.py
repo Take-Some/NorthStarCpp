@@ -8,6 +8,7 @@ The original DDS/DX10 files remain lossless.
 from __future__ import annotations
 import argparse,ctypes,hashlib,json,re,struct,sys,zlib
 from pathlib import Path
+from shared_asset_locations import SKY_SOURCE
 from native_sky import OUTPUT,PROJECT,FMT
 
 def make_png(w,h,rgba):
@@ -22,7 +23,7 @@ def make_png(w,h,rgba):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--manifest",type=Path,default=OUTPUT/"source/sky.manifest.json")
+    ap.add_argument("--manifest",type=Path,default=SKY_SOURCE/"sky.manifest.json")
     ap.add_argument("--bridge",type=Path,default=PROJECT/"out/sky-tools/bcn_preview.dll")
     ap.add_argument("--force",action="store_true")
     a=ap.parse_args()

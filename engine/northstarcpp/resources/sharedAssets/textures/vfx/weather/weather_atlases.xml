@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WeatherAtlases version="1" format="RGBA8" width="576" height="96" bands="6"
+  origin="NorthStarCpp-original-procedural-no-third-party-assets">
+  <Atlas id="rain_streak" runtime="rain_streak.rgba8" preview="rain_streak.png"/>
+  <Atlas id="snow_crystal" runtime="snow_crystal.rgba8" preview="snow_crystal.png"/>
+  <Atlas id="rain_splash" runtime="rain_splash.rgba8" preview="rain_splash.png"/>
+  <Atlas id="puddle_ripple" runtime="puddle_ripple.rgba8" preview="puddle_ripple.png"/>
+  <Atlas id="fog_wisp" runtime="fog_wisp.rgba8" preview="fog_wisp.png"/>
+  <Atlas id="wet_surface" runtime="wet_surface.rgba8" preview="wet_surface.png"/>
+  <Atlas id="snow_ground" runtime="snow_ground.rgba8" preview="snow_ground.png"/>
+</WeatherAtlases>

@@ -12,6 +12,7 @@
 
 namespace northstarcpp {
 class AssetStore;
+class NativeMaterialCache;
 
 // Provider-neutral, CPU-side dependency bundle for one VFS drawable.
 // Each unique YMAT@entry is resolved once into MaterialDefinition with YTD
@@ -67,5 +68,7 @@ void skin_native_mesh_cpu_into(
 // The fallback is neutral PBR, and missing dependencies are reported.
 NativeModelResource load_native_model_resource(
     AssetStore const& assets, std::string const& reference,
-    bool allow_missing_materials=false);
+    bool allow_missing_materials=false,
+    MaterialLoadSession* reusable_session=nullptr,
+    NativeMaterialCache* shared_material_cache=nullptr);
 } // namespace northstarcpp

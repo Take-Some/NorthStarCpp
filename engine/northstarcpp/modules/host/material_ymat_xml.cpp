@@ -28,7 +28,7 @@ void write16(std::vector<std::uint8_t>& data,std::size_t pos,std::uint16_t n) {
 std::string render_xml(Tree const& tree) {
     std::ostringstream o;
     boost::property_tree::write_xml(o,tree,
-        boost::property_tree::xml_writer_make_settings<char>(' ',2));
+        boost::property_tree::xml_writer_make_settings<std::string>(' ',2));
     return o.str();
 }
 void verify_names(std::vector<Material> const& before,
@@ -46,6 +46,31 @@ void verify_names(std::vector<Material> const& before,
             if(a.textures[j].slot!=b.textures[j].slot ||
                a.textures[j].reference!=b.textures[j].reference)
                 throw std::runtime_error("YMAT migration changed texture reference");
+        if(a.layers.size()!=b.layers.size())
+            throw std::runtime_error("YMAT migration changed layer count");
+        for(std::size_t j=0;j<a.layers.size();++j) {
+            auto const& x=a.layers[j];
+            auto const& y=b.layers[j];
+            if(x.id!=y.id || x.blend!=y.blend ||
+               x.mask_reference!=y.mask_reference ||
+               x.mask_channel!=y.mask_channel ||
+               x.textures.size()!=y.textures.size() ||
+               std::abs(x.opacity-y.opacity)>1.e-6f ||
+               std::abs(x.uv_scale_u-y.uv_scale_u)>1.e-6f ||
+               std::abs(x.uv_scale_v-y.uv_scale_v)>1.e-6f ||
+               std::abs(x.uv_offset_u-y.uv_offset_u)>1.e-6f ||
+               std::abs(x.uv_offset_v-y.uv_offset_v)>1.e-6f ||
+               std::abs(x.roughness-y.roughness)>1.e-6f ||
+               std::abs(x.metallic-y.metallic)>1.e-6f)
+                throw std::runtime_error("YMAT migration changed layer definition");
+            for(std::size_t k=0;k<4;++k)
+                if(std::abs(x.base_color[k]-y.base_color[k])>1.e-6f)
+                    throw std::runtime_error("YMAT migration changed layer tint");
+            for(std::size_t k=0;k<x.textures.size();++k)
+                if(x.textures[k].slot!=y.textures[k].slot ||
+                   x.textures[k].reference!=y.textures[k].reference)
+                    throw std::runtime_error("YMAT migration changed layer maps");
+        }
         for(std::size_t j=0;j<a.parameters.size();++j) {
             auto const& lhs=a.parameters[j];
             auto const& rhs=b.parameters[j];

@@ -5,6 +5,7 @@ if(NOT DEFINED PROJECT_SOURCE_DIR)
     message(FATAL_ERROR "NorthStarPaths must be included after project()")
 endif()
 
+set(NORTHSTARCPP_PROJECTS_ROOT "${PROJECT_SOURCE_DIR}/../Projects" CACHE PATH "Sibling game projects workspace")
 set(NORTHSTARCPP_ENGINE_ROOT "${PROJECT_SOURCE_DIR}/engine/northstarcpp")
 set(NORTHSTARCPP_ENGINE_MODULES_DIR "${NORTHSTARCPP_ENGINE_ROOT}/modules")
 set(NORTHSTARCPP_ENGINE_RESOURCES_DIR "${NORTHSTARCPP_ENGINE_ROOT}/resources")

@@ -68,13 +68,12 @@ inline Scene load(fs::path const& content_root,std::string const& ref) {
     if(!input)throw std::runtime_error("Cannot open prefab");
     std::string text{std::istreambuf_iterator<char>(input),
                      std::istreambuf_iterator<char>()};
-    if(text.size()>4*1024*1024 ||
-       text.rfind("NorthStarCpp.Scene 3",0)!=0)
+    if(text.rfind("NorthStarCpp.Scene 3",0)!=0)
         throw std::invalid_argument("Prefab requires Scene V3 source");
     auto scene=parse_scene_v3(text);
     validate_scene(scene);
-    if(scene.version!=3||scene.objects.empty()||scene.objects.size()>16384)
-        throw std::invalid_argument("Prefab must contain 1..16384 Scene V3 actors");
+    if(scene.version!=3||scene.objects.empty())
+        throw std::invalid_argument("Prefab requires one or more Scene V3 actors");
     return scene;
 }
 inline QString details(Scene const& scene) {

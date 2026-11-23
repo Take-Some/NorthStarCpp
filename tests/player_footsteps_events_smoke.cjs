@@ -10,10 +10,11 @@ const engine={
          return ()=>handlers.get(n).delete(f);},
  off(n,f){return handlers.get(n)?.delete(f)??false;},
  emit(n,p){for(const f of [...(handlers.get(n)||[])])f(p);return 1;},
- scene:{objects:(s=0,c=256)=>[actor].slice(s,s+c),objectCount:()=>1},
- player:{controlledIndex:()=>0,controlledEntity:()=>"1",
-         motion:()=>intent,ground:()=>contact},
- audio:{playNac(...a){if(fail)throw Error("no audio");plays.push(a);return plays.length;}},
+ scene:{entities:{objects:(s=0,c=256)=>[actor].slice(s,s+c),objectCount:()=>1}},
+ player:{controller:{controlledIndex:()=>0,controlledEntity:()=>"1"},
+         motion:{motion:()=>intent,ground:()=>contact}},
+ audio:{playNac(...a){if(fail)throw Error("no audio");plays.push(a);return plays.length;},
+        playback:{playNac(...a){if(fail)throw Error("no audio");plays.push(a);return plays.length;}}},
  logger:{warn:m=>warnings.push(m)}
 };
 const ctx=vm.createContext({engine});
@@ -44,16 +45,24 @@ engine.emit("start");
 const tick=(n=1)=>{for(let i=0;i<n;i++)engine.emit("update",0.1);};
 tick();
 for(let i=0;i<8;i++){actor.position.z+=0.2;tick();}
+
 assert.equal(plays.length,1);
 assert.equal(plays[0][0],"audio/footsteps/wood.nac");
 assert.equal(plays[0][1],"walk");assert.equal(steps[0].surface,"wood");
+assert.equal(plays[0].length,7,"Contact must use spatial NAC API");
+assert.equal(plays[0][4],steps[0].position.x);
+assert.equal(plays[0][5],steps[0].position.y);
+assert.equal(plays[0][6],steps[0].position.z);
 contact={grounded:false,surface:"wood"};
 for(let i=0;i<10;i++){actor.position.z+=0.2;tick();}
+
 assert.equal(plays.length,1);
 contact={grounded:true,surface:"wood"};intent={x:0,z:0};
 for(let i=0;i<10;i++){actor.position.z+=0.2;tick();}
+
 assert.equal(plays.length,1);
-intent={x:0,z:1};actor.position.z+=100;tick();assert.equal(plays.length,1);
+intent={x:0,z:1};actor.position.z+=100;tick();
+assert.equal(plays.length,1);
 for(let i=0;i<8;i++){actor.position.z+=0.2;tick();}
 assert.equal(plays.length,2);
 Player.setPaused(true);
@@ -71,12 +80,12 @@ assert.throws(()=>Events.emit("player.footstep",{actor:-1}),/payload/);
 // Host now discovers authored player entities and loads shared root scripts.
 function defaultPlayerEnabled(objects,controlledIndex=-1) {
     const sceneEngine = {
-        player: {controlledIndex:()=>controlledIndex},
-        scene: {
+        player: {controller:{controlledIndex:()=>controlledIndex}},
+        scene: {entities:{
             objects(start = 0, count = 256) {
                 return objects.slice(start, start + count);
             }
-        }
+        }}
     };
     const sandbox = vm.createContext({engine: sceneEngine});
     vm.runInContext(fs.readFileSync(path.join(root,"northstar/bootstrap.js"),"utf8"), sandbox);

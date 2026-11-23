@@ -1,7 +1,7 @@
 // Full modal acceptance: asset decoding failures must render visible,
 // selectable and categorized warning cards, never plain "Missing ..." metadata.
 #include "qt_asset_preview_dialog.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include <QApplication>
 #include <QDialog>
 #include <QElapsedTimer>

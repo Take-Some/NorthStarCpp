@@ -1,0 +1,16 @@
+NorthStarCpp.Scene 3
+scene "Traffic Light 02A"
+streaming 150 220 1
+stream_budget 64 64
+layer "Default" 1
+# Install as one parented prefab; the root remains visible in Outliner.
+# Auto junction signal ID becomes this instance's remapped stable root ID.
+entity 1 0 "Traffic Light 02A" "Default" "" "" "" 0 0 0 1.0 FFFFFF 0 0 0 0 0 1 1 1 0 1000000 0 0
+component 1 "northstar.vehicle.signal_controller" 1 "6175746f20313220332031352030"
+entity 2 1 "prop_traffic_02a_00_default" "Default" "" "" "models/vehicle_lab/prop_traffic_02a_00_default.ydr" 0 0 0 1.0 FFFFFF 0 0 0 0 0 1 1 1 0 1000000 1 0
+entity 3 1 "Traffic Lens RED" "Default" "" "" "models/vehicle_lab/prop_traffic_02a_emissive_red.ydr" 0 0 0 1.0 FFFFFF 0 0 0 0 0 1 1 1 0 1000000 0 0
+component 3 "northstar.vehicle.signal_lens" 1 "726564"
+entity 4 1 "Traffic Lens YELLOW" "Default" "" "" "models/vehicle_lab/prop_traffic_02a_emissive_yellow.ydr" 0 0 0 1.0 FFFFFF 0 0 0 0 0 1 1 1 0 1000000 0 0
+component 4 "northstar.vehicle.signal_lens" 1 "79656c6c6f77"
+entity 5 1 "Traffic Lens GREEN" "Default" "" "" "models/vehicle_lab/prop_traffic_02a_emissive_green.ydr" 0 0 0 1.0 FFFFFF 0 0 0 0 0 1 1 1 0 1000000 0 0
+component 5 "northstar.vehicle.signal_lens" 1 "677265656e"

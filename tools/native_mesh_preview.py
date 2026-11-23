@@ -24,6 +24,7 @@ import struct
 import sys
 import zlib
 from pathlib import Path
+from shared_asset_locations import ELLIE_SOURCE
 from blake3 import blake3
 
 from native_pak import NaughtyDogPak, PakError
@@ -332,9 +333,9 @@ def build_nvrm(meshes, name):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--input-root",type=Path,default=BASE/"source/actor97")
+    ap.add_argument("--input-root",type=Path,default=ELLIE_SOURCE/"actor97")
     ap.add_argument("--output",type=Path,default=BASE/"models/ellie_preview.ydd")
-    ap.add_argument("--report",type=Path,default=BASE/"source/native-ellie-mesh-preview-report.json")
+    ap.add_argument("--report",type=Path,default=ELLIE_SOURCE/"native-ellie-mesh-preview-report.json")
     ap.add_argument("--max-lod",type=int,default=0)
     ap.add_argument("--outfit",choices=("basic","complete"),default=None,
                     help="Complete original PC outfit is default for canonical ellie.ydd; previews default basic")

@@ -19,11 +19,11 @@
 namespace northstarcpp {
 namespace {
 constexpr std::size_t header_size=128;
-constexpr std::size_t max_bytes=16u*1024u*1024u;
+constexpr std::size_t max_bytes=std::numeric_limits<std::uint32_t>::max(); // NEF8 directory address range
 constexpr std::uint16_t scene_kind=6;
 constexpr std::size_t directory_header=16;
 constexpr std::size_t directory_record=24;
-constexpr std::uint32_t max_records=65536;
+constexpr std::uint32_t max_records=std::numeric_limits<std::uint32_t>::max();
 void require(bool condition,char const* text) {
     if(!condition)throw std::runtime_error(text);
 }

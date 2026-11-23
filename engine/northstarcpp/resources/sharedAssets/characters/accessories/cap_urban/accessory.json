@@ -1,0 +1,35 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "cap_urban",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/cap_urban/models/cap_urban.ydd",
+  "sourceMeshes": [
+    "h1_002_pwa_hat__headcap"
+  ],
+  "materialLibrary": "characters/accessories/cap_urban/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/cap_urban/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "cap_player"
+  ],
+  "vertices": 1987,
+  "triangles": 2376,
+  "sections": 1,
+  "source_materials": {
+    "cap_player": {
+      "setup": "ml_h1_002_ma_hat__headcap",
+      "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+      "normal": "base\\characters\\garment\\corp_trauma\\unique_trauma\\head\\h1_002_hat__headcap\\textures\\h1_002_ma_hat__headcap_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/cap_urban/models/cap_urban.ydd": "72e89ffce3f408752f8f31a57632a41caa11cf4bf1a330147e45dbf104325870",
+    "characters/accessories/cap_urban/materials/appearance.ymat.xml": "b26b85f188e4d86ac675f1d9b2eb5d03a9301cdd87c7ba5e8f95a29bd06b8487",
+    "characters/accessories/cap_urban/materials/appearance.ymat": "01917162b62159d80be7633d868151086c0eee99beade33432ed831a7072107c",
+    "characters/accessories/cap_urban/textures/appearance.ytd": "ee2feafdac5a9e5d0060ca1aee7e2436782b32fbbb288c15f6aa57c2abfada54",
+    "characters/accessories/cap_urban/models/cap_urban.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

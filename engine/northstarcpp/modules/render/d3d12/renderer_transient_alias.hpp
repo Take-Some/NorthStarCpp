@@ -2,7 +2,7 @@
 // N-resource D3D12 placed-resource allocator, driven by RenderGraph lifetimes.
 // Each physical slot owns one DEFAULT heap. Any number of non-overlapping
 // logical RT textures may share that slot, with explicit alias barriers.
-#include "../shared/render_graph.hpp"
+#include "../shared/graph/render_graph.hpp"
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <cstdint>

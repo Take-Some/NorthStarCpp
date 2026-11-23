@@ -10,6 +10,15 @@ namespace northstarcpp::camera_collision {
 // Candidate adds 0.02 m: a 0.20 m radius places the eye 0.22 m ahead.
 // The previous 0.54 m offset pushed the rear pistol sight behind the view.
 inline constexpr float first_person_head_radius = 0.20f;
+// First-person arms, weapon grip and iron sights need a smaller near plane
+// than the world camera. This is a render-only projection adjustment: never
+// change the gameplay eye, muzzle world transform or physics camera clearance.
+inline constexpr float first_person_viewmodel_near = 0.02f;
+inline float viewmodel_near_plane(float authored_near) noexcept {
+    if(!std::isfinite(authored_near) || authored_near<0.01f)
+        return first_person_viewmodel_near;
+    return std::min(authored_near,first_person_viewmodel_near);
+}
 template<class V> inline float player_camera_distance_squared(V a,V b) noexcept {
     const float x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;
     return x*x+y*y+z*z;
@@ -33,12 +42,20 @@ template<class V,class Allowed> inline V keep_camera_outside_player(
     V camera,V feet,float eye_height,float yaw,float radius,
     bool first_person,Allowed const& allowed) {
     if(!std::isfinite(yaw)||!std::isfinite(radius)||radius<=0.f ||
-       !player_camera_inside_capsule(camera,feet,eye_height,radius))
+       (!first_person && !player_camera_inside_capsule(camera,feet,eye_height,radius)))
         return camera;
     const V bottom{feet.x,feet.y+std::min(.80f,eye_height),feet.z};
     const V top{feet.x,feet.y+eye_height,feet.z};
     const V closest=player_camera_closest_point(camera,bottom,top);
     const float fx=std::sin(yaw),fz=std::cos(yaw);
+    // A camera may sit behind the model without penetrating the capsule,
+    // especially after an orbit-to-ADS transition. Correct it anyway.
+    const auto projected=(camera.x-feet.x)*fx+(camera.z-feet.z)*fz;
+    if(first_person &&
+       !player_camera_inside_capsule(camera,feet,eye_height,radius) &&
+       projected>=radius+.015f && projected<=.55f &&
+       std::abs(camera.y-top.y)<.30f)
+        return camera;
     float dx=camera.x-closest.x,dz=camera.z-closest.z;
     const float d=std::hypot(dx,dz);
     // If the eye is in the head, never use an undefined radial direction.
@@ -54,6 +71,7 @@ template<class V,class Allowed> inline V keep_camera_outside_player(
         {{0.f,0.f}}
     }};
     for(std::size_t i=0;i<directions.size();++i) {
+
         const auto v=directions[i];
         const V candidate=i+1==directions.size()?
             V{closest.x,top.y+radius+.02f,closest.z}:

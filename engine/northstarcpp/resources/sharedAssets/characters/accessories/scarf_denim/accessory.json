@@ -1,0 +1,35 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "scarf_denim",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/scarf_denim/models/scarf_denim.ydd",
+  "sourceMeshes": [
+    "i1_075_wa_neck__scarf_rogue"
+  ],
+  "materialLibrary": "characters/accessories/scarf_denim/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/scarf_denim/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "scarf_rogue"
+  ],
+  "vertices": 1570,
+  "triangles": 2900,
+  "sections": 1,
+  "source_materials": {
+    "scarf_rogue": {
+      "setup": "ml_i1_075_wa_neck__scarf_rogue",
+      "original_template": "base\\surfaces\\materials\\fabric\\denim\\denim_clean_01_30.mltemplate",
+      "normal": "base\\characters\\main_npc\\rogue\\textures\\i1_004_wa_neck__rogue_scarf_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/scarf_denim/models/scarf_denim.ydd": "17e29e33d66f46e3749f4f22b4d2d197ec9e0c744022e67ec21180271f56ece4",
+    "characters/accessories/scarf_denim/materials/appearance.ymat.xml": "513c066cbf86f195e9fdff8a4d44c63aa68ca771abe3702d1b5316fff2cf42dd",
+    "characters/accessories/scarf_denim/materials/appearance.ymat": "3394138f88ed20649c180f3ff9ed7a147f4a2c295d5b028172f72b67d3aa6a24",
+    "characters/accessories/scarf_denim/textures/appearance.ytd": "01076af0b358fb5bb026805db0895bac7d8397b3f6909d72d622de8ee049766d",
+    "characters/accessories/scarf_denim/models/scarf_denim.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

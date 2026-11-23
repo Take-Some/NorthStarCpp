@@ -1,0 +1,42 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "street_scarf_goggles",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/street_scarf_goggles/models/street_scarf_goggles.ydd",
+  "sourceMeshes": [
+    "i1_075_wa_neck__scarf_rogue",
+    "i1_020_pwa_neck__goggles"
+  ],
+  "materialLibrary": "characters/accessories/street_scarf_goggles/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/street_scarf_goggles/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "scarf_rogue",
+    "goggles_nomad"
+  ],
+  "vertices": 3044,
+  "triangles": 4882,
+  "sections": 2,
+  "source_materials": {
+    "scarf_rogue": {
+      "setup": "ml_i1_075_wa_neck__scarf_rogue",
+      "original_template": "base\\surfaces\\materials\\fabric\\denim\\denim_clean_01_30.mltemplate",
+      "normal": "base\\characters\\main_npc\\rogue\\textures\\i1_004_wa_neck__rogue_scarf_n01.xbm"
+    },
+    "goggles_nomad": {
+      "setup": "ml_i1_020_wa_neck__goggles",
+      "original_template": "base\\surfaces\\materials\\plastic\\rubber_bumper\\rubber_bumper_damaged_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_nomad\\item\\i1_020_neck__goggles\\textures\\i1_020_wa_neck__goggles_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/street_scarf_goggles/models/street_scarf_goggles.ydd": "c746619e3588ff307c9d8811875b413f5c73cc3d7eae16c1ef64e90cc7017b26",
+    "characters/accessories/street_scarf_goggles/materials/appearance.ymat.xml": "e8530ce2c8dd57362757fc6081ca46d6eb9b42d64874b1cbb4e1eb3647f8feb7",
+    "characters/accessories/street_scarf_goggles/materials/appearance.ymat": "91e138cae585071f91da87833d2a083ebe4698d31820a5cc1a2ba6fe6e62f44a",
+    "characters/accessories/street_scarf_goggles/textures/appearance.ytd": "981f718a29d9c227770b41daef718039d45006015e28ae505bd4cf24326fbeee",
+    "characters/accessories/street_scarf_goggles/models/street_scarf_goggles.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

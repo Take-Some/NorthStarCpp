@@ -6,8 +6,6 @@
 #include "viewport_frame_profile.hpp"
 #include <northstarcpp/scene.hpp>
 #include <northstarcpp/world_foundation.hpp>
-#include <array>
-#include <functional>
 #include <QPoint>
 #include <QPixmap>
 #include <northstarcpp/frame_clock.hpp>
@@ -16,9 +14,16 @@
 #include <QVector3D>
 #include <QWidget>
 #include <filesystem>
+#include <array>
+#include <northstarcpp/render_preview_api.h>
+#include <northstarcpp/render_timing_api.h>
+#include <northstarcpp/render_material_timing_api.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <cstdint>
+#include <vector>
+#include <unordered_set>
 class QDragEnterEvent;
 class QDropEvent;
 class QDragMoveEvent;
@@ -40,19 +45,35 @@ public:
     ~QtEditorViewport() override;
     void setAssetSources(std::filesystem::path projectRoot,std::filesystem::path scene={});
     void reloadSceneSky();
+    // Live GPU sky preview during TimeCycle timeline scrubbing.
+    bool previewSceneSkyTime(double hour);
     std::size_t queueCompiledShader(QString const& absolutePath,QByteArray const& spirv);
     bool gpuActive() const noexcept;
     QString gpuError() const {return gpu_error_;}
     bool renderGpuNow();
     // Capture actual GPU viewport HWND pixels, never fabricated scene art.
     QPixmap captureRenderedFrame();
+    // Nonblocking capture for GPU thumbnail jobs: submit once, then poll.
+    // A pending Vulkan fence never stalls Qt's GUI thread.
+    bool beginRenderedFrameCapture();
+    QImage pollRenderedFrameCapture();
     // Returns last native GPU frame's host-side submission summary.
     QString gpuAssetSummary() const;
+    // Device-completed hardware timestamps only. May stall GPU readback;
+    // expose for explicit one-shot profiling, never per-frame UI polling.
+    std::optional<NorthStarRenderTimingStats> gpuFrameTiming() const;
+    std::optional<NorthStarMaterialTimingReport> gpuMaterialTiming() const;
     ViewportFrameQuantiles cpuSubmissionQuantiles() const {
         return host_frame_profile_.summarize();
     }
+    // Actual Qt paintEvent CPU time; excludes screen-grab, OS compositing
+    // and GPU execution. Kept separate from host GPU submission timings.
+    ViewportFrameQuantiles proxyPaintQuantiles() const {
+        return proxy_paint_profile_.summarize();
+    }
+    void resetProxyPaintProfile() noexcept {proxy_paint_profile_.clear();}
     void setScene(Scene const* value);
-    void setSelected(int index);
+    void setSelected(int index,std::unordered_set<std::uint64_t> const& actors={});
     // Live terrain authoring: one source of height, including pending brush edits.
     // Callbacks belong to the active Terrain Studio, not to a second scene model.
     void setTerrainBrush(std::function<double(double,double)> heightSampler,
@@ -71,6 +92,7 @@ public:
                            std::shared_ptr<const world::TerrainEditDocument> edits,
                            std::string materialReference);
     void clearTerrainPreview() noexcept;
+    bool hasTerrainPreview() const noexcept {return bool(terrain_preview_streamer_);}
     std::optional<double> terrainPreviewHeightAt(double x,double z) const;
     void frameLandscape(world::TerrainConfig const& config);
     // Transient authoring-only placement outline, never persisted to Scene.
@@ -90,7 +112,8 @@ public:
     // EngineGpu uses the same YDD/YDR+YMAT/YTD material path as Player.
     // Shaded/Wireframe remain explicit low-cost proxy diagnostics.
     enum class DrawMode:int {
-        Shaded=0, Wireframe=1, ShadedWireframe=2, EngineGpu=3
+        Shaded=0, Wireframe=1, ShadedWireframe=2, EngineGpu=3,
+        Unlit=4
     };
     void setDrawMode(DrawMode mode);
     DrawMode drawMode() const noexcept {return draw_mode_;}
@@ -99,7 +122,30 @@ public:
         asset_preview_mode_=enabled;
         gpu_dirty_=true;update();
     }
+    void setOverlayToolbar(QWidget* toolbar);
+    void setViewType(int view); // 0 Perspective; 1-6 orthographic axis views
+    int viewType() const noexcept {return view_type_;}
+    CameraPose perspectivePose() const noexcept {
+        return view_type_==0?camera_.pose:perspective_pose_;
+    }
+    DrawMode preferredDrawMode() const noexcept {
+        return view_type_!=0 && restore_gpu_after_ortho_ ?
+            DrawMode::EngineGpu:draw_mode_;
+    }
+    void setFieldOfView(float degrees);
+    void setNearClip(float meters);
+    void setShowGizmos(bool enabled);
+    bool showGizmos() const noexcept {return show_gizmos_;}
+    void setShowSelectionOutline(bool enabled);
+    bool showSelectionOutline() const noexcept {return show_selection_outline_;}
     void setShowGrid(bool enabled);
+    // Editor-owned, non-serialized render-preview effects (0..6).
+    void setLightingPreview(int index,bool enabled);
+    bool lightingPreview(int index) const noexcept {
+        return index>=0 && index<int(lighting_preview_.size())?
+            lighting_preview_[std::size_t(index)]:false;
+    }
+    std::uint32_t gpuPreviewCapabilities() const noexcept;
     void setShowCollisions(bool enabled);
     bool showCollisions() const noexcept {return show_collisions_;}
     void setCollisionHullPreview(int index) { collision_hull_preview_=index;update(); }
@@ -117,7 +163,6 @@ public:
     float orbitDistance() const noexcept {return orbit_distance_;}
     void advanceFly(float elapsedSeconds);
 signals:
-    void terrainBrushMissed(QString reason);
     void flySpeedChanged(float metersPerSecond);
     void selectionChanged(int index);
     void assetDropped(QString path, QVector3D position,int targetActor);
@@ -127,6 +172,7 @@ signals:
     void gizmoDragStarted();
     void gizmoDragFinished();
     void gpuUnavailable(QString error);
+    void terrainBrushMissed(QString reason);
     void shaderReloadResult(QString result);
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -147,11 +193,18 @@ protected:
     void dropEvent(QDropEvent*) override;
 private:
     Scene const* scene_{};
+    struct ProxyVisibleItem {float distance;std::size_t index;};
+    // Reuse scratch between camera frames. Scene-owned component identities
+    // are indexed once on setScene(), not during every QPainter repaint.
+    std::vector<ProxyVisibleItem> proxy_visible_;
+    std::unordered_set<std::uint64_t> proxy_character_ids_;
     std::optional<Scene> visual_preview_scene_; // never changes the authored Scene
     QString visual_prefab_warning_;
     void refreshVisualPrefabPreview();
     editor_tools::EditorCamera camera_;
     int selected_=-1, gizmo_=0, drag_axis_=-1, hovered_axis_=-1;
+    std::unordered_set<std::uint64_t> selected_actor_ids_;
+    void frameSceneActors(bool selectedOnly);
     bool gizmo_local_=false;
     GizmoHit drag_handle_{};
     float drag_world_length_=0.f;
@@ -160,7 +213,14 @@ private:
     float orbit_distance_=4.2f;
     Vector3 orbit_target_{0.f,1.f,0.f};
     bool panning_=false;
+    std::array<bool,7> lighting_preview_{{true,true,true,true,true,true,true}};
     bool show_grid_=true;
+    bool show_gizmos_=true;
+    bool show_selection_outline_=true;
+    int view_type_=0;
+    CameraPose perspective_pose_{};
+    bool restore_gpu_after_ortho_=false;
+    QWidget* overlay_toolbar_{};
     bool asset_preview_mode_=false;
     bool show_collisions_=false;
     int collision_hull_preview_=-1;
@@ -180,11 +240,12 @@ private:
     bool gpu_dirty_=true;
     QString gpu_error_;
     ViewportFrameProfile host_frame_profile_;
+    ViewportFrameProfile proxy_paint_profile_;
     void updateOrbitCamera();
+    void stampTerrain(QPoint point,Qt::KeyboardModifiers modifiers);
     void ensureGpu();
     void drawGpu();
     QPoint previous_;
-    void stampTerrain(QPoint point,Qt::KeyboardModifiers modifiers);
     std::function<double(double,double)> terrain_height_sampler_;
     std::function<void(double,double)> terrain_stamp_;
     std::function<void()> terrain_begin_,terrain_end_;
@@ -212,7 +273,6 @@ private:
     std::array<Vector3,4> landscapeCorners() const;
     void appendLandscapePreview(Scene& scene) const;
     void appendTerrainBrushOutline(Scene& scene) const;
-
     QPointF projected(Vector3 p) const;
     Vector3 groundAt(QPoint pos) const;
 };

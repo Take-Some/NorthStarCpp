@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace northstarcpp::viewport_detail {
@@ -26,6 +29,65 @@ inline NorthStarMaterialBatch material_batch(MaterialDefinition const& material)
                 static_cast<std::uint32_t>(texture.rgba8.size())};
     }
     return batch;
+}
+
+// Borrow immutable VFS-resolved GPU texture arrays without copying pixels.
+inline NorthStarMaterialLayerStack material_layer_stack(
+    MaterialDefinition const& material)
+{
+    NorthStarMaterialLayerStack result{};
+    auto const& gpu=material.gpu_layers;
+    if(gpu.empty())return result;
+    result.params=gpu.params.data();
+    result.layer_count=static_cast<std::uint32_t>(gpu.params.size());
+    for(unsigned i=0;i<NORTHSTARCPP_MATERIAL_LAYER_TEXTURE_SLOTS;++i) {
+        auto const& image=gpu.textures[i];
+        result.textures[i]={image.rgba8.data(),
+            image.width,image.height,image.slices,
+            static_cast<std::uint64_t>(image.rgba8.size())};
+    }
+    return result;
+}
+
+inline bool submit_gpu_material_layers(
+    void* renderer,NorthStarRenderRigidLayersApi const* api,
+    std::vector<NorthStarRigidInstance> const& rigid,
+    std::vector<MaterialDefinition const*> const& materials,
+    std::vector<NorthStarMaterialLayerStack>& stacks,
+    std::vector<NorthStarRigidLayerInstance>& instances,
+    std::unordered_map<std::uint64_t,
+        std::unordered_map<std::string,NorthStarMaterialLayerParams>> const& overrides,
+    std::vector<std::vector<NorthStarMaterialLayerParams>>& override_scratch)
+{
+    if(!api || materials.size()!=rigid.size())
+        throw std::invalid_argument("Native layered instance count mismatch");
+    stacks.resize(rigid.size());
+    instances.resize(rigid.size());
+    override_scratch.resize(rigid.size());
+    for(std::size_t i=0;i<rigid.size();++i) {
+        instances[i]={};
+        instances[i].rigid=rigid[i];
+        if(materials[i] && !materials[i]->gpu_layers.empty()) {
+            stacks[i]=material_layer_stack(*materials[i]);
+            instances[i].stack=&stacks[i];
+            auto found=overrides.find(rigid[i].entity_id);
+            override_scratch[i].clear();
+            if(found!=overrides.end() && !found->second.empty()) {
+                auto& values=override_scratch[i];
+                values=materials[i]->gpu_layers.params;
+                for(std::size_t j=0;j<materials[i]->layers.size();++j) {
+                    auto const layer=found->second.find(materials[i]->layers[j].id);
+                    if(layer!=found->second.end())values[j]=layer->second;
+                }
+                instances[i].overrides=values.data();
+                instances[i].override_count=static_cast<std::uint32_t>(values.size());
+            }
+
+        }
+    }
+    return api->set_instances_v2(renderer,
+        instances.empty()?nullptr:instances.data(),
+        static_cast<std::uint32_t>(instances.size()))!=0;
 }
 
 class SkinFrameBatches {

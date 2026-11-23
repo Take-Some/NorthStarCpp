@@ -16,7 +16,7 @@ from tools.dev.scene_binary import _text, _vec, pack_listfile, read_nef8_scene_r
 from tools.dev.scene_binary_v2 import _chunks, _inflate
 
 ROOT=Path(__file__).resolve().parents[2]
-SCENE=ROOT/"Projects/KaylaNightCity/main.nscn"
+SCENE=ROOT.parent/"Projects/KaylaNightCity/main.nscn"
 BACKUP=SCENE.with_suffix(".nscn.before-npc-20261118.bak")
 CHARACTERS=ROOT/"engine/northstarcpp/resources/sharedAssets/characters"
 

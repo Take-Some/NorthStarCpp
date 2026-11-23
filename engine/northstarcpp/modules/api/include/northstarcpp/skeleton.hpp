@@ -61,6 +61,11 @@ struct FingerJointBend {
     std::string joint;
     math::float3 degrees{0.f,0.f,0.f};
 };
+struct SkeletalFootPhase {
+    std::uint32_t frame=0;
+    std::string chain;
+    bool planted=false;
+};
 struct SkeletalClip {
     std::string name;
     float sample_rate = 0;
@@ -68,6 +73,8 @@ struct SkeletalClip {
     bool loop = false;
     std::vector<std::uint32_t> joints;
     std::vector<JointTransform> samples;
+    // Validated VFS sidecar keyframes; empty means contact heuristic.
+    std::vector<SkeletalFootPhase> foot_phases;
 };
 // Read-only inspection and runtime share the exact same YMT validator.
 Skeleton load_skeleton_from_bytes(std::vector<std::uint8_t> const& nef8);
@@ -131,7 +138,7 @@ public:
     std::optional<math::float3> consume_visual_root_motion(
         Skeleton const&,std::string_view root);
     bool adjust_local_joint(Skeleton const&,std::string_view joint,
-        math::float3 offset,math::float3 axis,float radians);
+        math::float3 offset,math::float3 axis,float radians,float rotation_limit=.2f);
 
     std::vector<math::float4x4> const& palette() const { return palette_; }
     std::vector<math::float4x4> const& joints_world() const { return global_; }

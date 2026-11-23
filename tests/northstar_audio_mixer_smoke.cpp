@@ -60,5 +60,22 @@ int main() {
     mixer.mix(output.data(),block_frames);
     if(output[0]<=0 || mixer.voice_count()!=1 || !mixer.stop(long_voice))
         return 14;
+    // Native spatial audio uses per-source interaural delay and head shadow,
+    // not only equal-power amplitude panning. An impulse on the right arrives
+    // at the near (right) ear first and the opposite ear a few samples later.
+    std::array<std::int16_t,256> impulse{};
+    impulse[0]=15000;
+    NorthStarPcm16 const click{impulse.data(),256,48000,1};
+    NorthStarAudioVoiceOptions const right_source{
+        sizeof(NorthStarAudioVoiceOptions),1.f,0,1,{1,0,0}};
+    if(!mixer.play(click,right_source))return 15;
+    mixer.mix(output.data(),block_frames);
+    if(output[1]<=3000 || output[0]!=0 || output[58]<=0 ||
+       output[1]<=output[56])return 16;
+    NorthStarAudioVoiceOptions const left_source{
+        sizeof(NorthStarAudioVoiceOptions),1.f,0,1,{-1,0,0}};
+    if(!mixer.play(click,left_source))return 17;
+    mixer.mix(output.data(),block_frames);
+    if(output[0]<=3000 || output[1]!=0 || output[59]<=0)return 18;
     return 0;
 }

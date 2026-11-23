@@ -50,7 +50,7 @@
                 }
             }
             if(exhausted)
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WARN] [terrain.render] Untextured debug terrain reached triangle budget; assign a YMAT for large worlds\n");
         }
         if(!terrain_material.empty()) {

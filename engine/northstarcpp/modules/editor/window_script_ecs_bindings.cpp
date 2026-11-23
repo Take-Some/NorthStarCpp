@@ -155,13 +155,8 @@ bindings.add("queryMany",[service](std::string_view json) {
             auto const& body=service.physics()->scene().objects.at(idx);
             if (body.mass!=0.f || scene_pawn::is_pawn(service.physics()->scene(),body))
                 throw std::invalid_argument("Only static ECS entities may be repositioned");
-            auto finite_float=[](std::string const& str) {
-                auto number=runtime_script_contracts::script_number(str);
-                if (std::abs(number)>1000000.0)
-                    throw std::invalid_argument("Position exceeds world bounds");
-                return static_cast<float>(number);
-            };
-            Vector3 position{finite_float(args[1]),finite_float(args[2]),finite_float(args[3])};
+            const Vector3 position=runtime_script_contracts::script_local_position(
+                args,1,"ecs.setPosition");
             service.physics()->move_static(idx,position);
             NsPosition next{position.x,position.y,position.z};
             service.ecs()->set_component(service.ecs()->at(idx),NS_COMPONENT_POSITION,

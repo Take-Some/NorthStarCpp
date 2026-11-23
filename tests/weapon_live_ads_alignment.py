@@ -71,7 +71,7 @@ def run(player,mode):
     with tempfile.TemporaryDirectory(prefix="northstar-ads-") as t:
         root=Path(t)
         game=root/"game"
-        shutil.copytree(ROOT/"Projects/AbbyPistolDemo",game)
+        shutil.copytree(ROOT.parent/"Projects/AbbyPistolDemo",game)
         entry=game/"assets/scripts/main.js"
         source=entry.read_text("utf-8")
         entry.write_text(source+"\n"+JS.replace("__MODE__",json.dumps(mode)),encoding="utf-8")

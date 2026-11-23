@@ -1,5 +1,7 @@
 // NorthStar FPS Arena — project gameplay, not engine code.
 // Copyright (C) 2026 Kayla's Systems — Kayla Verner.
+import { Input, Player, Scene, Collision, UI, Events, Session, Logger, Camera, Audio } from "@northstar/engine";
+
 (() => {
     "use strict";
     const keys = {W:87,A:65,S:83,D:68,JUMP:32,RELOAD:82,ESC:27,RESTART:13,EXIT:121};
@@ -12,10 +14,10 @@
         // Add project-owned WAV files under assets/audio and set these paths.
         shotSound:null, reloadSound:null
     });
-    const down = key => engine.input.keyboard.isDown(key);
+    const down = key => Input.isDown(key);
     const controller = () => {
         for (let i = 0; i < 4; ++i) {
-            const pad = engine.input.gamepads.gamepad(i);
+            const pad = Input.gamepad(i);
             if (pad) return pad;
         }
         return null;
@@ -33,14 +35,14 @@
     function refreshTitle() {
         const status=paused ? " | PAUSED" : !alive() ? " | GAME OVER (ENTER TO RESTART)"
             : won() ? " | COMPLETE (ENTER TO RESTART)" : "";
-        engine.ui.viewport.setTitle(`NorthStar FPS Arena | ${hits}/${targets.size} hits | HP ${health} | Ammo ${ammo}/${reserve}${reloadTimer>0?" | RELOADING":""}${status}`);
+        UI.setTitle(`NorthStar FPS Arena | ${hits}/${targets.size} hits | HP ${health} | Ammo ${ammo}/${reserve}${reloadTimer>0?" | RELOADING":""}${status}`);
     }
     function collectScene() {
         for(let start=0;;start+=256) {
-            const page=engine.scene.entities.objects(start,256);
+            const page=Scene.objects(start,256);
             for(const object of page) {
                 objects.set(object.index,object);
-                if(object.player) playerIndex=object.index;
+                if(object.index===Player.index) playerIndex=object.index;
                 if(object.name.startsWith("Target ") &&
                     !object.name.startsWith("Target Base ")) {
                     targets.set(object.index,false);
@@ -57,27 +59,27 @@
     function fire() {
         if(!alive() || shotCooldown>0 || reloadTimer>0 || ammo===0) return;
         --ammo; ++shots; shotCooldown=settings.fireInterval;
-        engine.camera.effects.shake(0.012,0.12);
-        if(settings.shotSound) engine.audio.playback.play(settings.shotSound);
-        const eye=engine.player.motion.eye();
+        Camera.shake(0.012,0.12);
+        if(settings.shotSound) Audio.play(settings.shotSound);
+        const eye=Player.eye();
         const aim={x:Math.sin(yaw)*Math.cos(pitch),
             y:Math.sin(pitch),z:Math.cos(yaw)*Math.cos(pitch)};
-        const hit=engine.physics.queries.sweepSphere(
-            eye.x,eye.y,eye.z,
-            eye.x+aim.x*settings.weaponRange,
-            eye.y+aim.y*settings.weaponRange,
-            eye.z+aim.z*settings.weaponRange,0.025,playerIndex);
+        const hit=Collision.sweepSphere(eye,{
+            x:eye.x+aim.x*settings.weaponRange,
+            y:eye.y+aim.y*settings.weaponRange,
+            z:eye.z+aim.z*settings.weaponRange
+        },0.025,playerIndex);
         if(hit && targets.has(hit.index) && !targets.get(hit.index)) {
             targets.set(hit.index,true);
             ++hits;
-            engine.scene.transforms.setColor(hit.index,settings.hitColor);
-            engine.logger.info("Arena target hit: "+objects.get(hit.index).name);
+            Scene.setColor(hit.index,settings.hitColor);
+            Logger.info("Arena target hit: "+objects.get(hit.index).name);
         }
     }
     function reload() {
         if(reloadTimer>0 || ammo===settings.magazine || reserve<=0) return;
         reloadTimer=settings.reloadSeconds;
-        if(settings.reloadSound) engine.audio.playback.play(settings.reloadSound);
+        if(settings.reloadSound) Audio.play(settings.reloadSound);
     }
     function movement(pad) {
         const buttons=pad ? pad.buttons : 0;
@@ -88,7 +90,7 @@
             (pad ? pad.leftY+Number(Boolean(buttons & 0x0001)) -
                 Number(Boolean(buttons & 0x0002)) : 0);
         const scale=Math.max(1,Math.hypot(dx,dz));
-        engine.player.motion.move((dx*Math.cos(yaw)+dz*Math.sin(yaw))/scale,
+        Player.move((dx*Math.cos(yaw)+dz*Math.sin(yaw))/scale,
             (dz*Math.cos(yaw)-dx*Math.sin(yaw))/scale);
     }
     function animateTargets() {
@@ -96,12 +98,12 @@
             if(targets.get(target.index)) continue;
             const x=target.origin.x+
                 Math.sin(elapsed*settings.movingFrequency+target.phase)*settings.movingAmplitude;
-            engine.scene.transforms.moveStatic(target.index,x,target.origin.y,target.origin.z);
+            Scene.moveStatic(target.index,{x,y:target.origin.y,z:target.origin.z});
         }
     }
     function checkHazards() {
         if(damageCooldown>0) return;
-        const eye=engine.player.motion.eye();
+        const eye=Player.eye();
         const player={x:eye.x,y:eye.y-settings.eyeHeight,z:eye.z};
         for(const hazard of hazards) {
             const radius=hazard.size*0.5+0.90;
@@ -110,37 +112,37 @@
                Math.abs(player.z-hazard.position.z)<radius) {
                 health=Math.max(0,health-settings.damagePerHazard);
                 damageCooldown=settings.damageCooldown;
-                engine.logger.warn("Hazard damage; HP="+health);
+                Logger.warn("Hazard damage; HP="+health);
                 break;
             }
         }
     }
-    engine.on("start",()=>{
+    Events.on("start",()=>{
         collectScene();
         if(playerIndex<0 || targets.size===0)
             throw Error("Arena requires a player and targets");
-        engine.player.motion.setEyeHeight(settings.eyeHeight);
-        engine.logger.info("Script-owned arena started: "+targets.size+" targets");
+        Player.setEyeHeight(settings.eyeHeight);
+        Logger.info("Script-owned arena started: "+targets.size+" targets");
         refreshTitle();
     });
-    engine.on("update", rawDt=>{
+    Events.on("update", rawDt=>{
         const dt=clamp(rawDt,0,0.05);
         const pad=controller();
         const buttons=pad ? pad.buttons : 0;
         const pause=down(keys.ESC) || Boolean(buttons & 0x0010);
         if(pause && !priorPause) {
             paused=!paused;
-            engine.session.lifecycle.pause(paused);
+            Session.pause(paused);
             refreshTitle();
         }
         priorPause=pause;
-        if(down(keys.EXIT) || Boolean(buttons & 0x0020)) engine.session.lifecycle.quit();
+        if(down(keys.EXIT) || Boolean(buttons & 0x0020)) Session.quit();
         const restart=down(keys.RESTART);
         if(restart && !priorRestart && (!alive() || won()))
-            engine.session.lifecycle.restart();
+            Session.restart();
         priorRestart=restart;
         if(paused || !alive() || won()) {
-            engine.player.motion.move(0,0);
+            Player.move(0,0);
             return;
         }
         elapsed+=dt;
@@ -153,22 +155,22 @@
                 ammo+=count; reserve-=count;
             }
         }
-        const pointer=engine.input.pointer.pointerDelta();
+        const pointer=Input.pointerDelta();
         yaw+=pointer.x*settings.sensitivity +
             (pad ? pad.rightX*2.5*dt : 0);
         pitch=clamp(pitch-pointer.y*settings.sensitivity +
             (pad ? pad.rightY*2.1*dt : 0),-settings.maxPitch,settings.maxPitch);
         if(Math.abs(yaw)>Math.PI) yaw%=2*Math.PI;
-        engine.camera.views.setAngles(yaw,pitch);
-        engine.camera.views.setZoom(engine.input.pointer.mouseDown(1)?1:0);
+        Camera.setAngles(yaw,pitch);
+        Camera.setZoom(Input.mouseDown(1)?1:0);
         movement(pad);
         const jump=down(keys.JUMP) || Boolean(buttons & 0x1000);
-        if(jump && !priorJump) engine.player.motion.jump();
+        if(jump && !priorJump) Player.jump();
         priorJump=jump;
         const reloadKey=down(keys.RELOAD) || Boolean(buttons & 0x4000);
         if(reloadKey && !priorReload) reload();
         priorReload=reloadKey;
-        if(engine.input.pointer.mouseDown(0) ||
+        if(Input.mouseDown(0) ||
            (pad && pad.rightTrigger>0.35)) fire();
         animateTargets();
         checkHazards();
@@ -178,5 +180,5 @@
             refreshTitle();
         }
     });
-    engine.on("stop",()=>engine.logger.info("Script-owned arena stopped"));
+    Events.on("stop",()=>Logger.info("Script-owned arena stopped"));
 })();

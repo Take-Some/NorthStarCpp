@@ -9,6 +9,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 from pack_nsp import inventory
+from asset_pipeline import scan_paths
 
 with tempfile.TemporaryDirectory(prefix="northstar-ellie-pack-QA-") as d:
     source=Path(d)
@@ -17,6 +18,8 @@ with tempfile.TemporaryDirectory(prefix="northstar-ellie-pack-QA-") as d:
         "characters/ellie/source/native_vram/ellie-head.vram",
         "characters/ellie/source/native_animations/a.iceanim",
         "characters/abby/source/private.pak",
+        "characters/tmp/ellie/models/ellie.ydd",
+        "characters/tmp/abby/textures/abby.ytd",
     ]
     native=[
         "characters/ellie/models/ellie.ymt",
@@ -30,4 +33,5 @@ with tempfile.TemporaryDirectory(prefix="northstar-ellie-pack-QA-") as d:
         p.write_bytes(name.encode("utf-8"))
     packed={name for name,_,_,_ in inventory(source)}
     assert packed==set(native),f"Raw character sources leaked into NSP inventory: {packed}"
+    assert packed==set(scan_paths(source)), "Asset Registry and NSP have different source exclusion rules"
 print("PASS: proprietary character source files never included in runtime NSP; native converted YDD/YMT/YMAT/YTD remain eligible")

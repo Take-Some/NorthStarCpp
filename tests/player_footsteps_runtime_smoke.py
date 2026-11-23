@@ -43,7 +43,7 @@ def verify(player):
     provider=player.parent/"z_audio_northstar.dll"
     with tempfile.TemporaryDirectory(prefix="northstar-footsteps-e2e-") as temp:
         project=Path(temp)/"project"
-        shutil.copytree(ROOT/"Projects/NorthStarFirstPersonPlatform",project)
+        shutil.copytree(ROOT.parent/"Projects/NorthStarFirstPersonPlatform",project)
         (project/"assets/scripts/main.js").unlink()
         (project/"assets/scripts/playerConfig.js").unlink()
         for target,content in [

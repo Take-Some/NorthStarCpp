@@ -106,14 +106,24 @@ void PhysicsScene::rotate_runtime(std::size_t index, Vector3 euler_degrees) {
         rotate_authored_visual(index,euler_degrees);
         return;
     }
-    if(!runtime_alive(index) || state->snapshot.objects[index].mass!=0.f ||
-       state->snapshot.objects[index].node.collision)
-        throw std::invalid_argument("Rotation requires a live visual-only runtime entity");
+    if(!runtime_alive(index))
+        throw std::invalid_argument("Rotation requires a live runtime entity");
+    auto const& object=state->snapshot.objects[index];
+    if(object.mass==0.f && object.node.collision)
+        throw std::invalid_argument("Static colliding runtime bodies cannot rotate");
+    if(object.mass>0.f && (!object.node.collision ||
+                           !state->body_orientation_api))
+        throw std::runtime_error("Dynamic body rotation requires a physics orientation provider");
     if(!std::isfinite(euler_degrees.x) || !std::isfinite(euler_degrees.y) ||
        !std::isfinite(euler_degrees.z) ||
        std::max({std::abs(euler_degrees.x),std::abs(euler_degrees.y),
                  std::abs(euler_degrees.z)})>360000.f)
         throw std::invalid_argument("Invalid visual rotation");
+    if(object.mass>0.f &&
+       !state->body_orientation_api->rotate_dynamic(state->world,
+           static_cast<std::uint32_t>(index),euler_degrees.x,
+           euler_degrees.y,euler_degrees.z))
+        throw state->module.error("Unable to rotate dynamic runtime body");
     state->snapshot.objects[index].node.rotation=euler_degrees;
 }
 

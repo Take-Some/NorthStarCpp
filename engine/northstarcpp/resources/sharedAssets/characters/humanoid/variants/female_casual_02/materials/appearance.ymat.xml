@@ -1,0 +1,62 @@
+<?xml version='1.0' encoding='utf-8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="footwear" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@albedo" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="legwear" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@albedo" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="outfit" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@albedo" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="head" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@albedo" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hair" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.45" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_casual_02/textures/appearance.ytd@hair_albedo" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.45" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

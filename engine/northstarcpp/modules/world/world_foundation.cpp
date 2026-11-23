@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Kayla's Systems. Native terrain/CityRoot math foundation.
 #include <northstarcpp/world_foundation.hpp>
 #include <northstarcpp/terrain_authoring.hpp>
+#include <northstarcpp/core/world_origin_policy.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -459,14 +460,12 @@ Vec3d FloatingOrigin::to_absolute(Vec3d local) const noexcept {
     return plus(local,origin_);
 }
 std::optional<Vec3d> FloatingOrigin::proposal(Vec3d focus) const {
-    if(!finite(focus)||std::abs(focus.x)>1e12||std::abs(focus.z)>1e12)
-        throw std::invalid_argument("Invalid Floating Origin focus");
-    auto const local=to_local(focus);
-    if(std::max(std::abs(local.x),std::abs(local.z))<threshold_)
-        return std::nullopt;
-    return Vec3d{
-        std::floor(focus.x/grid_)*grid_,0.,
-        std::floor(focus.z/grid_)*grid_};
+    // Legacy Vec3d is a world DTO. The proposal policy is Core Math owned.
+    const math::WorldOriginSnapshot frame{{origin_.x,origin_.y,origin_.z},0};
+    const auto next=math::propose_world_origin(
+        frame,{focus.x,focus.y,focus.z},{threshold_,grid_});
+    if(!next)return std::nullopt;
+    return Vec3d{next->x,next->y,next->z};
 }
 void FloatingOrigin::commit(Vec3d next) {
     if(!finite(next)||std::abs(next.x)>1e12||std::abs(next.z)>1e12)
@@ -517,7 +516,6 @@ CityGpuTransformBatch::CityGpuTransformBatch(std::uint64_t id):root_id_(id){
     if(!id)throw std::invalid_argument("Invalid GPU batch root ID");
 }
 void CityGpuTransformBatch::set_instances(std::vector<GpuInstance> members){
-    if(members.size()>16384)throw std::length_error("GPU city batch exceeds budget");
     std::set<std::uint64_t> ids;
     for(auto const& member:members){
         if(!member.stable_id || !finite(member.local_position) ||

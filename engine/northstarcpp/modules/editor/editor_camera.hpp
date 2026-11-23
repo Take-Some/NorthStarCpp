@@ -11,6 +11,10 @@ namespace northstarcpp::editor_tools {
 struct ScreenPoint {float x=0.f,y=0.f;};
 struct Ray {Vector3 origin{},direction{0.f,0.f,1.f};};
 struct EditorCamera {
+    // Orthographic editor-only views use matching project/ray math for CPU
+    // selection, gizmos, and collision picking. GPU remains perspective-only.
+    bool orthographic=false;
+    float orthographic_height=30.f;
     CameraPose pose{{8.f,7.f,-10.f}, -0.67474094f, -0.5f,0.f,45.f,0.1f,30000.f};
     Vector3 forward() const noexcept;
     Vector3 right() const noexcept;

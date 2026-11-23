@@ -58,7 +58,8 @@ class CharacterFootstepController extends PlayerScript {
             ...(sound.asset.endsWith(".nac") ? {
                 clip:sound.clips?.[event.gait] ?? sound.clip ?? event.gait,
                 variation:event.sequence,
-                gain:sound.gain ?? 1
+                gain:sound.gain ?? 1,
+                position:event.position
             } : {})
         };
         try { Audio.play(request); }

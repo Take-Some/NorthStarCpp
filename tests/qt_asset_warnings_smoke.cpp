@@ -1,5 +1,5 @@
 // Headless UI acceptance for editor missing-resource warning cards.
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include <QApplication>
 #include <QClipboard>
 #include <QFrame>

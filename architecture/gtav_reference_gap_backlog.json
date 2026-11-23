@@ -1,0 +1,312 @@
+{
+  "schema": 1,
+  "kind": "static_read_only_architecture_comparison",
+  "as_of": "2026-11-19",
+  "reference_root": "C:/Games/gta v source code/GTAV Source/src/dev_ng/game",
+  "project_root": "C:/Users/Kayla/Documents/NorthStar/NorthStarCpp",
+  "legal_boundary": "High-level architectural study only; never copy or redistribute third-party source, proprietary assets or identifiers. Design independent APIs and implementations.",
+  "status_notice": "Paths and test-source presence verified; priority and gaps are analyst judgments, not benchmark results. No new runtime tests executed.",
+  "workstreams": [
+    {
+      "id": "world.stream_budgets",
+      "priority": "P0",
+      "domain": "Streaming",
+      "source": [
+        "streaming/streamingrequestlist.h",
+        "scene/streamer/SceneStreamer.h",
+        "scene/lod/LodMgr.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/host/asset_streaming.cpp",
+        "engine/northstarcpp/modules/host/scene_chunk_streaming.cpp",
+        "engine/northstarcpp/modules/host/scene_world.cpp"
+      ],
+      "tests": [
+        "tests/asset_streaming_internal_smoke.cpp",
+        "tests/world/scene_hlod_baker_smoke.cpp"
+      ],
+      "gap": "Cross-domain priority/residency budget and demand-driven HLOD not yet end-to-end validated in large KaylaNightCity scene.",
+      "proposal": "Shared StreamBudgeter (CPU IO GPU memory) with priority queues, cancellation, telemetry and HLOD hysteresis.",
+      "acceptance": "Camera traversal, teleport and rapid reverse path; peak residency bounded, no missing essential gameplay colliders, p95/p99 reported."
+    },
+    {
+      "id": "render.visibility",
+      "priority": "P0",
+      "domain": "Rendering",
+      "source": [
+        "renderer/occlusionAsync.cpp",
+        "renderer/RenderListBuilder.h",
+        "renderer/Deferred/DeferredLighting.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/render/shared/render_graph.hpp",
+        "engine/northstarcpp/modules/render/vulkan/renderer_frame.cpp",
+        "engine/northstarcpp/modules/render/d3d12/renderer_pass_gbuffer.cpp"
+      ],
+      "tests": [
+        "tests/render_graph_smoke.cpp",
+        "tests/render_graph_vulkan_executor_smoke.cpp",
+        "tests/renderer_gbuffer_parity_gpu.py"
+      ],
+      "gap": "No dedicated Hi-Z/occlusion smoke found; parity and measured GPU render-item savings not demonstrated.",
+      "proposal": "Provider-neutral VisibilityPass: frustum + temporal Hi-Z occlusion + draw batches + metrics, with conservative bounds under camera cuts.",
+      "acceptance": "Same scene comparison D3D12/Vulkan: visible objects identical under disocclusion, zero false hiding for gameplay targets, measured CPU/GPU ms and draw-call reduction."
+    },
+    {
+      "id": "render.color_parity",
+      "priority": "P0",
+      "domain": "Rendering",
+      "source": [
+        "renderer/Deferred/DeferredLighting.h",
+        "renderer/RenderTargetMgr.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/render/vulkan/deferred_resolve.frag",
+        "engine/northstarcpp/modules/render/d3d12/renderer_pass_gbuffer.cpp"
+      ],
+      "tests": [
+        "tests/sky_gpu_dynamics_smoke.cpp",
+        "tests/renderer_gbuffer_parity_gpu.py"
+      ],
+      "gap": "Cross-backend sky color/cloud difference and D3D12 long-run crash in November QA.",
+      "proposal": "Golden-frame linear-HDR/SDR transfer and per-pass GPU readback; fix root causes rather than exposure hacks.",
+      "acceptance": "Defined pixel-error tolerances and provider parity over reference scenes, 1000+ frames both backends without crash."
+    },
+    {
+      "id": "physics.async_queries",
+      "priority": "P0",
+      "domain": "Physics",
+      "source": [
+        "physics/WorldProbe/shapetestmgr.h",
+        "physics/WorldProbe/shapetestdesc.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/physics/jolt/jolt.cpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/physics.hpp"
+      ],
+      "tests": [
+        "tests/physics_smoke.cpp",
+        "tests/physics/physics_residency_smoke.cpp"
+      ],
+      "gap": "Async frame-budgeted multi-query manager not verified through engine.physics common interface.",
+      "proposal": "PhysicsQueryBatch service with provider-neutral ray/sweep/overlap requests, frame snapshots, cancellation, result lifetime and channel masks.",
+      "acceptance": "Thousands of scoped queries, stable ordering, valid callbacks after despawn/scene reload, bounded p99 on both physics/provider paths."
+    },
+    {
+      "id": "vehicles.junctions",
+      "priority": "P0",
+      "domain": "Vehicles",
+      "source": [
+        "vehicleAi/junctions.h",
+        "vehicleAi/VehicleIntelligence.h",
+        "vehicleAi/pathfind.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/host/vehicle_junction_control.hpp",
+        "engine/northstarcpp/modules/editor/window_vehicle_lane_awareness.inc",
+        "engine/northstarcpp/modules/editor/window_vehicle_runtime.inc"
+      ],
+      "tests": [
+        "tests/vehicle_runtime_domains_smoke.cpp",
+        "tests/traffic_signal_import_smoke.cpp"
+      ],
+      "gap": "Source evidence shows junction phases/lane checks, but conflict arbitration, intersection occupancy and population-level avoidance not fully accepted.",
+      "proposal": "Junction conflict matrix, reservation/occupancy approach, lane turn restrictions, predictive braking and scripted scenario QA.",
+      "acceptance": "Repeatable 4-way and pedestrian crossing trials: zero conflicting simultaneous permissive reservations, no intersection deadlock, p95/p99 traffic frame times."
+    },
+    {
+      "id": "vehicles.dynamics_lod",
+      "priority": "P1",
+      "domain": "Vehicles",
+      "source": [
+        "Vehicles/handlingMgr.h",
+        "Vehicles/Transmission.h",
+        "vehicleAi/VehicleAILodManager.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/host/vehicle_rig_handling.hpp",
+        "engine/northstarcpp/modules/host/vehicle_ai_lod.hpp",
+        "engine/northstarcpp/modules/vehicle/native/vehicle_physics.hpp"
+      ],
+      "tests": [
+        "tests/vehicle_dynamics_smoke.cpp",
+        "tests/vehicle_powertrain_smoke.cpp",
+        "tests/jolt_vehicle_integration_smoke.cpp"
+      ],
+      "gap": "Handling and AI LOD implemented in part; dynamic road-scale validation and full transport/passenger budget not complete.",
+      "proposal": "Authorable suspension, tyres, traction/stability aids and LOD update budgets tied to distance/visibility with full-rate collision/safety.",
+      "acceptance": "Deterministic handling tests across mass/road friction, 100+ vehicle simulation workload, no passenger jitter, bounded p99."
+    },
+    {
+      "id": "ai.ped_task_graph",
+      "priority": "P0",
+      "domain": "AI",
+      "source": [
+        "task/System/TaskManager.h",
+        "task/Combat/CombatDirector.h",
+        "Peds/PedIntelligence.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/editor/window_runtime_ai_controllers.inc",
+        "engine/northstarcpp/modules/api/include/northstarcpp/navigation_navmesh.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/navigation_crowd.hpp"
+      ],
+      "tests": [
+        "tests/navigation_navmesh_smoke.cpp",
+        "tests/navigation_crowd_smoke.cpp"
+      ],
+      "gap": "Navigation and crowd are present; event-driven task arbitration and multi-phase NPC behavior need integration-level proof.",
+      "proposal": "engine.ai.task scheduler with perception -> decision -> movement -> physics -> animation phases, interrupt/priority and context-aware budgets.",
+      "acceptance": "Crowd reacts to obstacles, vehicles and events without stale tasks or duplicate movement; deterministic tests and Night City scenario run."
+    },
+    {
+      "id": "animation.ik_stack",
+      "priority": "P1",
+      "domain": "Animation",
+      "source": [
+        "ik/IkManager.h",
+        "ik/solvers/ArmIkSolver.h",
+        "ik/solvers/LegSolver.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/animation/procedural_ik.cpp",
+        "engine/northstarcpp/modules/animation/posture_ik.cpp",
+        "engine/northstarcpp/modules/viewport/viewport_elbow_collision_ik.hpp"
+      ],
+      "tests": [
+        "tests/procedural_ik_smoke.cpp",
+        "tests/animation_graph_smoke.cpp"
+      ],
+      "gap": "Separate procedural/posture/weapon IK paths; no single skeleton-authoritative priority stack proved across animation/weapon/camera.",
+      "proposal": "Priority IK stack: locomotion > interaction > weapon two-hand grip > cosmetic recoil, with contact constraints and profile-based rig mapping.",
+      "acceptance": "No arm crossing, socket drift or first-person weapon disappearance in standardized multi-rig ADS capture."
+    },
+    {
+      "id": "weather.gpu_ground_fx",
+      "priority": "P0",
+      "domain": "Environment / VFX",
+      "source": [
+        "vfx/gpuparticles/PtFxGPUManager.h",
+        "vfx/decals/DecalManager.h",
+        "timecycle/TimeCycle.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/vfx_domain_systems.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/vfx_decal_manager.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/sky_environment_volumes.hpp"
+      ],
+      "tests": [
+        "tests/weather_render_graph_smoke.cpp",
+        "tests/vfx_decal_manager_smoke.cpp",
+        "tests/sky_surface_accumulation_smoke.cpp"
+      ],
+      "gap": "Separate particles, decals and surface accumulation exist, but production-coherent GPU collision/wetness/snow/underwater visuals and provider parity remain unverified.",
+      "proposal": "Single weather frame snapshot drives VFX GPU particle passes, depth-collision droplets, ground splashes, decal material wet masks and audio.",
+      "acceptance": "Vulkan/D3D12 golden GPU captures in dry/rain/snow/underwater, no duplicate time clocks, fixed high-density particle budgets."
+    },
+    {
+      "id": "audio.zones_bus_dsp",
+      "priority": "P1",
+      "domain": "Audio",
+      "source": [
+        "audio/audiozones.h",
+        "audio/dynamicmixer.h",
+        "audio/audiogeometry.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/audio/northstar/native_mixer.cpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/audio_environment_plugin.h"
+      ],
+      "tests": [
+        "tests/northstar_audio_mixer_smoke.cpp",
+        "tests/audio_environment_mixer_smoke.cpp"
+      ],
+      "gap": "Native mixer and underwater DSP remain; recorded NAC weather ambience is owned by SkyWeatherAudio. General geometry-aware occlusion, reverb, ducking and priority mix buses still need validation.",
+      "proposal": "Optional AudioEnvironment ABI bus snapshots/volume sends, 3D zones with portal occlusion and DSP buses; preserve ABI v1/v2.",
+      "acceptance": "Deterministic PCM tests for underwater/interior/occlusion transitions, captures with stable gain/no clicks and bounded real-time DSP overhead."
+    },
+    {
+      "id": "environment.timecycle_params",
+      "priority": "P1",
+      "domain": "Environment",
+      "source": [
+        "timecycle/TimeCycle.h",
+        "timecycle/TimeCycleAsyncQueryMgr.h",
+        "scene/portals"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/sky_environment_volumes.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/sky_ambient_queries.hpp"
+      ],
+      "tests": [
+        "tests/sky_environment_volumes_smoke.cpp",
+        "tests/sky_nightcity_traversal_smoke.cpp"
+      ],
+      "gap": "Unified sky clock and volume blending exist; larger environmental parameter and indoor/portal optical feedback scope is not completed.",
+      "proposal": "Typed environmental parameter schema and portal-aware zone evaluation driving PBR, fog, clouds, audio and lighting.",
+      "acceptance": "Outdoor->tunnel->underwater transitions preserve clock, correct history, no cuts/oscillation, verified on both backends."
+    },
+    {
+      "id": "camera.director",
+      "priority": "P2",
+      "domain": "Camera",
+      "source": [
+        "camera/base/BaseDirector.h",
+        "camera/helpers/NearClipScanner.h",
+        "camera/gameplay/GameplayDirector.h"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/api/include/northstarcpp/camera.hpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/player_camera_rig.hpp"
+      ],
+      "tests": [
+        "tests/camera_director_priority_smoke.cpp",
+        "tests/camera_owner_clearance_smoke.cpp"
+      ],
+      "gap": "Camera Director priority and collision already exist; live transitions involving vehicle/FP/cutscene/portal need acceptance.",
+      "proposal": "Camera mode blending and one authoritative view origin for visibility, probes, weapon viewmodel and audio listener.",
+      "acceptance": "Zero stale camera, clipping, jitter or abrupt jump across Enter/Exit vehicle and cutscene edges."
+    },
+    {
+      "id": "save.replay",
+      "priority": "P2",
+      "domain": "Persistence",
+      "source": [
+        "SaveLoad/savegame_data.h",
+        "SaveLoad/savegame_load.h",
+        "replaycoordinator"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/host/save_game.cpp",
+        "engine/northstarcpp/modules/api/include/northstarcpp/save_game.hpp"
+      ],
+      "tests": [
+        "tests/save_game_smoke.cpp"
+      ],
+      "gap": "Save system exists; timeline replay/deterministic event ring and save-version migrations are not evidenced at comparable granularity.",
+      "proposal": "Chunked/versioned save snapshots with migration and optional bounded replay event capture (no raw renderer state).",
+      "acceptance": "Roundtrip snapshots across current and prior schema, corrupted input fails gracefully, deterministic short playback under fixed seed."
+    },
+    {
+      "id": "diagnostics.frame_qos",
+      "priority": "P0",
+      "domain": "Core / QA",
+      "source": [
+        "performance",
+        "streaming/streamingdebuggraph.cpp",
+        "system/EndUserBenchmark.cpp"
+      ],
+      "local": [
+        "engine/northstarcpp/modules/shared/frame_profiler.hpp",
+        "tools/qa/profile_timecycle_nightcity.py"
+      ],
+      "tests": [
+        "tests/frame_profiler_smoke.cpp",
+        "tests/runtime_frame_scheduler_smoke.cpp"
+      ],
+      "gap": "CPU/GPU profiling exists but unified end-to-end cross-domain scheduling budgets and reproducible release thresholds are not enforced across all QA.",
+      "proposal": "Unified FrameQoS metrics: streaming queue, AI task time, physics queries, cull counts, GPU pass timings, memory, dropped tasks, p95/p99.",
+      "acceptance": "Representative KaylaNightCity 10k-frame automated gate with repeatable hardware/provider metadata; fail-on-regression thresholds."
+    }
+  ]
+}

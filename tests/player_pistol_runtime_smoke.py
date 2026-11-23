@@ -64,7 +64,7 @@ Events.on("stop", () => {
 
 
 def verify(player: Path) -> None:
-    project_source = ROOT / "Projects/NorthStarFirstPersonPlatform"
+    project_source = ROOT.parent / "Projects/NorthStarFirstPersonPlatform"
     assert (ROOT/"engine/northstarcpp/resources/sharedAssets/prefabs/weapon/pistol.nprefab").is_file()
     assert (ROOT/"engine/northstarcpp/resources/sharedAssets/models/weapon/pistol/pistol.ydd").is_file()
     with tempfile.TemporaryDirectory(prefix="northstar-pistol-runtime-") as work:

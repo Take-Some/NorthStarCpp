@@ -1,0 +1,91 @@
+{
+  "schema": "northstar.character.composite-import.v1",
+  "asset": "female_urban_01",
+  "source_origin": "Cyberpunk 2077 locally extracted light crowd source",
+  "source_geometry_sha256": "d92e02498022d7708064332f4687f40ddbd0ddbd2c73ac74dc210941438fd7c3",
+  "source_original_meshes": [
+    {
+      "source_mesh": 0,
+      "vertices": 886,
+      "triangles": 1034
+    },
+    {
+      "source_mesh": 1,
+      "vertices": 392,
+      "triangles": 382
+    },
+    {
+      "source_mesh": "modern_bob_hair",
+      "vertices": 15479,
+      "triangles": 14548,
+      "source_joints": 52,
+      "native_joint_matches": 4,
+      "non_native_influences_to_head": 46506,
+      "original_sha256": "34fc728b1332a1222945af5335e86c1a7af06b5ff04f643b8bf9b7d68005b7a2"
+    }
+  ],
+  "source_joint_count": 18,
+  "target_joint_count": 71,
+  "source_joints_name_matched": 18,
+  "source_bind_pose_delta_max_m": 0,
+  "native_sections": [
+    {
+      "slot": "footwear",
+      "vertices": 114,
+      "triangles": 123,
+      "material": "characters/humanoid/variants/female_urban_01/materials/appearance.ymat@footwear"
+    },
+    {
+      "slot": "legwear",
+      "vertices": 204,
+      "triangles": 255,
+      "material": "characters/humanoid/variants/female_urban_01/materials/appearance.ymat@legwear"
+    },
+    {
+      "slot": "outfit",
+      "vertices": 613,
+      "triangles": 656,
+      "material": "characters/humanoid/variants/female_urban_01/materials/appearance.ymat@outfit"
+    },
+    {
+      "slot": "head",
+      "vertices": 392,
+      "triangles": 382,
+      "material": "characters/humanoid/variants/female_urban_01/materials/appearance.ymat@head"
+    },
+    {
+      "slot": "hair",
+      "vertices": 15479,
+      "triangles": 14548,
+      "material": "characters/humanoid/variants/female_urban_01/materials/appearance.ymat@hair"
+    }
+  ],
+  "original_texture_deps": {
+    "albedo": "crowd__districts_wa_casual_01_d.xbm",
+    "roughness": "crowd__districts_wa_casual_01_r.xbm",
+    "mask": "crowd__districts_wa_casual_01_m.xbm"
+  },
+  "original_texture_quality": "light crowd LOD: albedo 128x128, roughness/mask 64x64",
+  "skin": "characters/humanoid/skeletons/female_base.ymt",
+  "models": {
+    "active": "characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
+    "optional_base_body": "characters/humanoid/variants/female_urban_01/models/female_body_base.ydd"
+  },
+  "materials": "characters/humanoid/variants/female_urban_01/materials/appearance.ymat",
+  "textures": "characters/humanoid/variants/female_urban_01/textures/appearance.ytd",
+  "part_count": 5,
+  "face_morphs": false,
+  "separate_hair_mesh": true,
+  "hair_geometry_sha256": "34fc728b1332a1222945af5335e86c1a7af06b5ff04f643b8bf9b7d68005b7a2",
+  "hair_profile": "black_carbon",
+  "hair_vertex_count": 15479,
+  "hair_source_joint_count": 52,
+  "hair_native_joint_matches": 4,
+  "hair_extra_joints_attached_to": "Head",
+  "hair_alpha_cutoff": 0.45,
+  "hair_shader_parity_verified": false,
+  "hair_strand_dynamics_verified": false,
+  "native_clips_inherited": 3,
+  "full_locomotion_graph_verified": false,
+  "gpu_visual_verified": false
+}

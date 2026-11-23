@@ -1,0 +1,57 @@
+{
+  "schema": "northstar.character.garment.v1",
+  "id": "lab_shirt",
+  "slot": "UpperBody",
+  "runtimeModel": "characters/garments/lab_shirt/models/lab_shirt.ydd",
+  "source": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\out\\qa\\cp77_real_variants\\raw_varied\\base\\characters\\garment\\citizen_municipal\\torso\\t1_094_shirt__scientist\\t1_094_wa_shirt__scientist.glb",
+  "source_sha256": "4aedcff004b7764bfb4f23986bc40102341c45c5480fee4b409faf2ba2490288",
+  "source_original_mesh": "t1_094_wa_shirt__scientist",
+  "original_mlsetup": "ml_t1_094_wa_shirt__scientist",
+  "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+  "original_normal": "base\\characters\\garment\\citizen_municipal\\torso\\t1_094_shirt__scientist\\textures\\t1_094_wa_shirt__scientist_n01.xbm",
+  "original_uv_repeat": 3,
+  "original_colorScale": "6fd6a3_b0f317",
+  "native_joint_count": 71,
+  "vertices": 20371,
+  "triangles": 34628,
+  "sections": 4,
+  "material_refs": 5,
+  "source_decal_materials": {
+    "shirt_lab_shirt_1": {
+      "albedo": "shirt_lab_shirt_1_albedo",
+      "normal": "shirt_lab_shirt_1_normal",
+      "source_material": "dec_stitches"
+    }
+  },
+  "PBR_first_original_layer": true,
+  "red4_all_layers": false,
+  "authentic_inner_business_shirt": false,
+  "fitProfile": {
+    "schema": "northstar.character.coverage-mask.v1",
+    "garment": "lab_shirt",
+    "exposedSkinRules": [],
+    "coveredSkinRegions": [
+      "chest",
+      "forearms",
+      "hips",
+      "shoulders",
+      "stomach"
+    ],
+    "exposedSkinTriangles": {},
+    "innerSource": null,
+    "visibleInnerTriangles": {},
+    "originalUVWeightsRetained": true,
+    "experimental": true,
+    "gpuVisualVerified": false
+  },
+  "sourceOriginalBodyHqlSha256": "e4a8799408e41a349d8e57ae968a2a8684711b0484a19ff198e0c5be73a20285",
+  "sourceOriginalBodyHqlMesh": "t0_000_wa_base__full_hql.mesh",
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/garments/lab_shirt/models/lab_shirt.ydd": "b369172527590eae9786bbd024e48d829c0644748560d2348de635cae73f1feb",
+    "characters/garments/lab_shirt/models/lab_shirt.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91",
+    "characters/garments/lab_shirt/materials/appearance.ymat.xml": "c4a183de29791011b306704d9b51971b797bdb1b2061f92011562c50ba636cac",
+    "characters/garments/lab_shirt/materials/appearance.ymat": "f0ffaee40b7416bdf0c68302b413f1e96c7e7b8f19ce0fc9178d16924082e858",
+    "characters/garments/lab_shirt/textures/appearance.ytd": "5efdbd486d9fd938d2af64a7155cf8b53a69c4741611fafef574711b7fe3fe38"
+  }
+}

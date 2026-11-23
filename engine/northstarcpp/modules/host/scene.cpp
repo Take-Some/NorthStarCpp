@@ -3,6 +3,7 @@
 // Updated: 2026
 
 #include <northstarcpp/scene.hpp>
+#include <northstarcpp/scene_sectors.hpp>
 #include <northstarcpp/scene_component_registry.hpp>
 #include <northstarcpp/scene_pawn.hpp>
 #include <unordered_set>
@@ -139,10 +140,7 @@ void validate_scene(Scene const& scene)
     if (scene.version < 1 || scene.version > 3)
         throw std::runtime_error("Unsupported scene document version");
     auto const legacy = scene.version < 3;
-    auto const limit = legacy ? max_legacy_scene_objects : max_scene_objects;
     auto const coordinate_limit = legacy ? legacy_world_limit : large_world_limit;
-    if (scene.objects.size() > limit)
-        throw std::runtime_error("Scene has too many objects");
     for (auto const& object : scene.objects) {
         if (object.name.empty() || object.name.size() > 96 ||
             std::any_of(object.name.begin(), object.name.end(), [](unsigned char c) { return c < 32 || c == 127; }) ||
@@ -163,8 +161,6 @@ void validate_scene(Scene const& scene)
     }
     if (!legacy) {
         validate_scene_v3(scene);
-        if(scene.components.size()+scene.opaque_records.size()>65536)
-            throw std::runtime_error("Too many ECS component records");
         std::unordered_set<std::uint64_t> entity_ids;
         for(auto const& object:scene.objects)entity_ids.insert(object.node.id);
         for(auto const& component:scene.components) {
@@ -186,6 +182,8 @@ void validate_scene(Scene const& scene)
 
 Scene load_scene(std::filesystem::path const& path)
 {
+    if(path.extension()==".nworld")
+        return load_partitioned_scene_root(path);
     std::ifstream file(path, std::ios::binary);
     if (!file)
         throw std::runtime_error("Cannot open scene file");
@@ -246,7 +244,7 @@ Scene parse_scene_data(std::string const& bytes)
             !(record >> std::ws).eof())
             throw std::runtime_error("Invalid cube record at line " + std::to_string(line_number));
 
-        if (scene.objects.size() == max_legacy_scene_objects)
+        if (scene.objects.size() >= max_scene_objects)
             throw std::runtime_error("Scene has too many objects");
         if (legacy && player == 1)
             object.mass = 1.f;
@@ -266,17 +264,27 @@ Scene parse_scene_data(std::string const& bytes)
 
 void save_scene(Scene const& scene, std::filesystem::path const& path)
 {
+    // A .nworld is an index, not a single Scene document. Refuse to
+    // silently overwrite the manifest with the partial persistent scene.
+    if(path.extension()==".nworld")
+        throw std::invalid_argument(
+            "Use save_partitioned_scene for multi-file world updates");
     validate_scene(scene);
-    Scene binary = scene;
-    if (binary.version < 3) {
-        binary.version = 3;
-        std::uint64_t next = 1;
-        for (auto& object : binary.objects) {
-            object.node = SceneNode{};
-            object.node.id = next++;
-        }
+    // V3 is already in its canonical storage format. Do not copy all
+    // entities, components and opaque plugin blobs on every save. Clone only
+    // legacy documents that actually require an in-memory migration.
+    if(scene.version>=3) {
+        write_scene_file(path,serialize_scene_binary(scene));
+        return;
     }
-    write_scene_file(path, serialize_scene_binary(binary));
+    Scene migrated=scene;
+    migrated.version=3;
+    std::uint64_t next=1;
+    for(auto& object:migrated.objects) {
+        object.node=SceneNode{};
+        object.node.id=next++;
+    }
+    write_scene_file(path,serialize_scene_binary(migrated));
 }
 
 } // namespace northstarcpp

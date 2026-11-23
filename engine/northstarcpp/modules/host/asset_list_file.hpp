@@ -25,7 +25,9 @@ inline constexpr std::uint64_t standard_list_body_bytes=64ull*1024*1024;
 inline constexpr std::uint64_t list_body_limit(std::uint16_t kind,
                                                 bool extended_textures=false) {
     if(kind==audio_list_file_kind)return nac::max_pcm_bytes;
-    if(extended_textures && (kind==1 || kind==5))return 256ull*1024*1024;
+    // Imported high-resolution YTD can exceed 256 MiB decoded; keep a bounded
+    // ceiling while GPU residency enforces the per-frame upload budget.
+    if(extended_textures && (kind==1 || kind==5))return 512ull*1024*1024;
     return standard_list_body_bytes;
 }
 
@@ -46,6 +48,7 @@ private:
 void require(bool condition, char const* message);
 std::string extension(std::string const& path);
 void validate_name(std::string const& name);
+void validate_asset_path(std::string_view path);
 void validate_reference(std::string const& reference);
 
 struct ListFile {

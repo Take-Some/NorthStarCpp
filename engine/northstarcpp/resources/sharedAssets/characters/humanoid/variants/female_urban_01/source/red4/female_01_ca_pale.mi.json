@@ -1,0 +1,36 @@
+{
+  "Header": {
+    "WolvenKitVersion": "9.0.1",
+    "WKitJsonVersion": "0.0.9",
+    "GameVersion": 2310,
+    "ExportedDateTime": "2026-11-22T10:19:54.6990122Z",
+    "DataType": "CR2W",
+    "ArchiveFileName": "C:\\Users\\Kayla\\Documents\\NorthStar\\NorthStarCpp\\engine\\northstarcpp\\resources\\sharedAssets\\characters\\humanoid\\variants\\female_urban_01\\source\\red4\\base\\characters\\common\\skin\\character_mat_instance\\female\\body\\female_01_ca_pale.mi"
+  },
+  "Data": {
+    "Version": 195,
+    "BuildVersion": 0,
+    "RootChunk": {
+      "$type": "CMaterialInstance",
+      "audioTag": {
+        "$type": "CName",
+        "$storage": "string",
+        "$value": "None"
+      },
+      "baseMaterial": {
+        "DepotPath": {
+          "$type": "ResourcePath",
+          "$storage": "string",
+          "$value": "base\\characters\\common\\skin\\character_mat_instance\\__parameters\\body__parameters\\female_body__parameters\\default_female_body_01_ca_pale.mi"
+        },
+        "Flags": "Default"
+      },
+      "cookingPlatform": "PLATFORM_PC",
+      "enableMask": 0,
+      "metadata": null,
+      "resourceVersion": 4,
+      "values": []
+    },
+    "EmbeddedFiles": []
+  }
+}

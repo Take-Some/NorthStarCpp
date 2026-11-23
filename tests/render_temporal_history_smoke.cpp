@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/temporal_history.hpp"
+#include "../engine/northstarcpp/modules/render/shared/temporal/temporal_history.hpp"
 #include <cassert>
 #include <cmath>
 #include <stdexcept>

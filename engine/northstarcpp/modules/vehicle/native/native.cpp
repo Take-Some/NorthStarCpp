@@ -45,7 +45,7 @@ void destroy_world(void* world) noexcept {delete static_cast<World*>(world);}
 int attach(void* world,NorthStarVehicleDefinition const* def) noexcept {
     return guarded([&] {
         require(def&&def->size>=sizeof(*def),"Invalid vehicle definition");
-        require(def->entity_index<16384 && finite(def->heading) &&
+        require(finite(def->heading) &&
             std::abs(def->heading)<bounds &&
             std::all_of(def->position,def->position+3,
                 [](float x){return finite(x)&&std::abs(x)<bounds;}) &&
@@ -59,7 +59,6 @@ int attach(void* world,NorthStarVehicleDefinition const* def) noexcept {
             "Invalid vehicle chassis dimensions or driving limits");
         auto& state=checked(world);
         auto& collection=state.vehicles;
-        require(collection.size()<4096,"Vehicle world capacity reached");
         Vehicle v;
         v.definition=*def;
         v.state.size=sizeof(v.state);

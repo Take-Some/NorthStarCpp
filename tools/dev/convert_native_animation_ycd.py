@@ -15,7 +15,7 @@ from native_decoded_tracks_to_ycd import build, ImportErrorInvariant
 
 PRIVATE=Path(r"C:\Users\Kayla\Documents\NorthStar\Extracted\TLOU2")
 SHARED=ROOT/"engine/northstarcpp/resources/sharedAssets/characters"
-PROJECT=ROOT/"Projects/KaylaNightCity/assets/animations/npcs/native"
+PROJECT=ROOT.parent/"Projects/KaylaNightCity/assets/animations/npcs/native"
 
 def verify_ycd(blob,expected):
     if len(blob)<64 or blob[:4]!=b"NEF8" or blob[4]!=2:raise ValueError("Invalid YCD header")

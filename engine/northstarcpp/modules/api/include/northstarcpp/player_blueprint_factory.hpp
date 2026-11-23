@@ -25,7 +25,10 @@ inline std::optional<Layout> layout(Scene const& scene,std::uint64_t pawn) {
     return result;
 }
 inline Layout create(Scene& scene,std::string name,Vector3 position,
-                     bool auto_possess=true) {
+                     std::string model_asset,bool auto_possess=true,
+                     Mesh const& visual={}) {
+    require_model_reference(model_asset);
+    auto mesh_payload=serialize_mesh(visual);
     if(scene.version!=3 ||name.empty()||name.size()>80||
        scene.objects.size()>max_scene_objects-5)
         throw std::invalid_argument("Player Blueprint requires a V3 scene");
@@ -83,21 +86,26 @@ inline Layout create(Scene& scene,std::string name,Vector3 position,
     mesh_object.node.id=result.mesh;
     mesh_object.node.parent=result.pawn;
     mesh_object.node.collision=false;
-    mesh_object.node.visible=false; // until a real mesh is assigned
-    mesh_object.position={position.x,position.y-.9f,position.z};
+    mesh_object.node.visible=true;
+    mesh_object.node.asset=std::move(model_asset);
+    mesh_object.position={position.x+visual.offset.x,position.y+visual.offset.y,
+                          position.z+visual.offset.z};
     mesh_object.size=1.f;
     candidate.objects.push_back(std::move(controller));
     candidate.objects.push_back(std::move(pawn));
     candidate.objects.push_back(std::move(motor_object));
     candidate.objects.push_back(std::move(camera_object));
     candidate.objects.push_back(std::move(mesh_object));
-    player_character::add_character_components(candidate,result.pawn,auto_possess);
+    player_character::add_character_components(candidate,result.pawn,auto_possess,
+        player_character::MotorPreset::NewBlueprint);
     // Maintain backward-compatible Pawn authoring defaults while placing the
     // operational Motor and Camera components on their own Scene Entities.
     auto migrate=[&](std::uint64_t owner,char const* type) {
         std::string payload;
+        auto record_version=player_character::version;
         for(auto it=candidate.components.begin();it!=candidate.components.end();) {
             if(it->entity_id==result.pawn && it->type==type) {
+                record_version=it->version;
                 payload=std::move(it->payload);
                 it=candidate.components.erase(it);
             } else ++it;
@@ -105,7 +113,7 @@ inline Layout create(Scene& scene,std::string name,Vector3 position,
         if(payload.empty())
             throw std::runtime_error(std::string("Missing default ")+type);
         candidate.components.push_back({
-            owner,type,player_character::version,std::move(payload)});
+            owner,type,record_version,std::move(payload)});
     };
     migrate(result.motor,player_character::motor_type);
     // A non-local Pawn may have no camera rig; it still owns an independent
@@ -125,7 +133,7 @@ inline Layout create(Scene& scene,std::string name,Vector3 position,
     assign(candidate,result.controller,controller_type,
            serialize_controller(result.pawn,auto_possess));
     set_camera(candidate,result.camera,{});
-    set_mesh(candidate,result.mesh,{});
+    assign(candidate,result.mesh,mesh_type,std::move(mesh_payload));
     set_animation(candidate,result.mesh,{});
     validate_scene(candidate);
     scene=std::move(candidate);

@@ -11,6 +11,7 @@ function harness(source, objects, options = {}) {
     const logs = [], moves = [], impulses = [], colors = [], transforms = [], titles = [];
     const held = new Set(), mouse = new Set();
     const cameras = [], animations = [], animationStops = [];
+    const visualModes=[],boneAttachments=[];
     const characterCalls = [];
     let characterSpec = null;
     let pointer = { x: 0, y: 0 }, jumped = 0, paused = false;
@@ -193,8 +194,13 @@ function harness(source, objects, options = {}) {
             spawn:flat.scene.spawn,destroy:flat.scene.destroy},
         transforms:{moveRuntime:flat.scene.moveRuntime,
             rotateRuntime:flat.scene.rotateRuntime,
-            moveStatic:flat.scene.moveStatic,setColor:flat.scene.setColor},
-        animation:{setAnimation:flat.scene.setAnimation},
+            moveStatic:flat.scene.moveStatic,setColor:flat.scene.setColor,
+            rotateStatic:flat.scene.rotateStatic},
+        animation:{setAnimation:flat.scene.setAnimation,
+            setVisualMode:(index,mode,...values)=>{
+                visualModes.push({index,mode,values});return true;},
+            attachBone:(...args)=>{boneAttachments.push(args);return true;},
+            detachBone:()=>true,attachmentPoint:()=>null},
         prefabs:flat.prefab
     };
     delete engine.prefab;
@@ -206,7 +212,10 @@ function harness(source, objects, options = {}) {
         controlledIndex:flat.player.controlledIndex,
         controlledEntity:flat.player.controlledEntity},
         motion:{setEyeHeight:flat.player.setEyeHeight,eye:flat.player.eye,
-            move:flat.player.move,sprint:flat.player.sprint,jump:flat.player.jump}};
+            move:flat.player.move,sprint:flat.player.sprint,jump:flat.player.jump,
+            motion:()=>({x:0,z:0}),
+            motionState:()=>({grounded:true,state:"grounded"}),
+            ground:()=>({grounded:true,surface:"stone",materialId:6})}};
     engine.camera={views:{
         available:flat.camera.available,angles:flat.camera.angles,
         setMode:flat.camera.setMode,mode:flat.camera.mode,
@@ -220,6 +229,7 @@ function harness(source, objects, options = {}) {
     engine.session={lifecycle:flat.session};
     engine.audio={playback:flat.audio};
     engine.animation={clips:flat.animation};
+    engine.assets={animations:{readManifest:vpath=>fs.readFileSync(resolveAsset(vpath),"utf8")}};
     engine.ui={documents:{readAsset:flat.ui.readAsset,apply:flat.ui.apply},
         viewport:{setTitle:flat.ui.setTitle}};
     const sourceCode = fs.readFileSync(source, "utf8");
@@ -292,7 +302,8 @@ function harness(source, objects, options = {}) {
     }
     return {
         dispatch, held, mouse, moves, impulses, transforms, colors,
-        titles, logs, cameras, viewChanges, distances, animations, animationStops, characterCalls,
+        titles, logs, cameras, viewChanges, distances, animations, animationStops,
+        visualModes,boneAttachments,characterCalls,
         get characterSpec() {return characterSpec;},
         get hideInFirstPerson() {
             return vm.runInContext(
@@ -308,15 +319,18 @@ function harness(source, objects, options = {}) {
     };
 }
 function platform() {
-    const game = harness(path.join(ROOT,"Projects/NorthStarFirstPersonPlatform/assets/scripts/main.js"),[
+    const game = harness(path.join(ROOT,"..","Projects/NorthStarFirstPersonPlatform/assets/scripts/main.js"),[
         {index:0,name:"Explorer",player:true,mass:2,position:{x:0,y:0,z:0}},
-        {index:1,name:"Physics Crate",player:false,mass:2,position:{x:0,y:0,z:3}}
+        {index:1,name:"Physics Crate",player:false,mass:2,position:{x:0,y:0,z:3}},
+        {index:2,id:"42",name:"SkeletalMesh",parent:"1",mass:0,
+            position:{x:0,y:0,z:0}}
     ]);
     game.dispatch("start");
     assert.equal(game.currentView, "first_person", "project-authored first-person camera initializes");
-    assert.ok(game.characterSpec?.animations.some(clip => clip.name === "idle"));
-    assert.ok(game.characterCalls.some(call => call.event === "hide"),
-        "first-person initialization hides third-person character mesh");
+    assert.equal(game.characterSpec,null,
+        "No duplicated legacy Character visual is allowed");
+    assert.ok(game.visualModes.some(call => call.mode==="first_person_body"),
+        "Authored skeletal mesh owns first-person presentation");
     // Exercise third-person zoom after switching from the project-authored first-person default.
     game.held.add(86);
     game.dispatch("update",0.016);
@@ -354,9 +368,8 @@ function platform() {
     game.dispatch("update",0.016);
     assert.equal(game.currentView, "first_person");
     assert.equal(game.viewChanges.at(-1).duration, 0.45);
-    assert.equal(game.characterCalls.at(-1).event,
-        game.hideInFirstPerson ? "hide" : "pose",
-        "Character visibility follows its project-authored camera policy");
+    assert.equal(game.visualModes.at(-1).mode,"first_person_body",
+        "Shared visual must use actual first-person body");
     game.dispatch("update",0.016);
     assert.equal(game.viewChanges.length, 3, "holding V must not retrigger after initial third-person toggle");
     game.setWheel(2);
@@ -369,7 +382,7 @@ function platform() {
     assert.equal(game.currentView, "third_person");
     assert.equal(game.viewChanges.at(-1).duration, 0.45);
     assert.equal(game.followDistance, 10, "third-person distance survives view switches");
-    assert.equal(game.characterCalls.at(-1).event, "pose");
+    assert.equal(game.visualModes.at(-1).mode, "world");
     game.held.delete(86);
     game.held.add(32); // Space
     game.held.add(69); // Interact
@@ -387,7 +400,7 @@ function platform() {
 }
 function cameraOverrides() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "northstar-camera-"));
-    const source=path.join(ROOT, "Projects/NorthStarFirstPersonPlatform/assets/scripts/main.js");
+    const source=path.join(ROOT, "..", "Projects/NorthStarFirstPersonPlatform/assets/scripts/main.js");
     const objects=[{index:0,name:"Explorer",player:true,mass:2,position:{x:0,y:0,z:0}}];
     try {
         const custom=path.join(dir,"playerCamera.js");

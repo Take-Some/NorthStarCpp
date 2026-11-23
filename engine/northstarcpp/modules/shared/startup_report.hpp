@@ -1,6 +1,7 @@
 // NorthStarCpp bootstrap diagnostics, independent of engine.logger provider ABI.
 // Owns no engine resources and can report startup faults before logger selection.
 #pragma once
+#include "console_diagnostics.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -48,7 +49,8 @@ public:
                 deliver(event);
         }catch(...) {
             sink_={};
-            std::fputs("[WARN] [engine.startup] Logger replay unavailable\n",stderr);
+            console::raw(console::Level::warn,"engine.startup",
+                         "Logger replay unavailable");
         }
     }
 
@@ -116,7 +118,8 @@ public:
             append_event("summary",outcome,details.str(),total,Clock::now());
             persist();
         }catch(...) {
-            std::fputs("[ERROR] [engine.startup] Cannot complete startup report\n",stderr);
+            console::raw(console::Level::error,"engine.startup",
+                         "Cannot complete startup report");
         }
     }
 
@@ -192,7 +195,7 @@ private:
                event.phase=="summary")
                 message+=" duration_ms="+format(event.duration_ms);
             if(!event.detail.empty())
-                message+=" detail=\""+event.detail+"\"";
+                message+=" detail="+quote(event.detail);
             Severity severity=event.status=="WARN"?Severity::warning:
                 event.status=="FAIL" || event.status=="FAILED"?Severity::error:
                 Severity::info;
@@ -204,9 +207,10 @@ private:
                     // Keep original error visible if the logger itself fails.
                 }
             }
-            std::fprintf(stderr,"[%s] [engine.startup] %s\n",
-                severity==Severity::error?"ERROR":
-                severity==Severity::warning?"WARN":"INFO",message.c_str());
+            console::raw(severity==Severity::error?console::Level::error:
+                         severity==Severity::warning?console::Level::warn:
+                                                     console::Level::info,
+                         "engine.startup",message);
         }catch(...) {}
     }
     void persist() const noexcept
@@ -236,8 +240,8 @@ private:
             out.flush();
             if(!out)throw std::runtime_error("Cannot write startup report");
         }catch(std::exception const& error) {
-            std::fprintf(stderr,"[WARN] [engine.startup] Cannot persist report: %s\n",
-                error.what());
+            console::logf("[WARN] [engine.startup] Cannot persist report: %s",
+                          error.what());
         }
     }
 

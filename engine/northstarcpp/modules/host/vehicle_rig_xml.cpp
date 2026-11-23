@@ -1,6 +1,8 @@
 // NorthStar C++ declarative vehicle rig loader.
 // Strict project-authored XML. Plugin receives POD copies via Dynamics ABI v2.
 #include "vehicle_rig_xml.hpp"
+#include "vehicle_rig_handling.hpp"
+#include "vehicle_rig_metadata_xml.hpp"
 #include <northstarcpp/vehicle_powertrain_schema.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <cmath>
@@ -30,7 +32,7 @@ VehicleRigAsset parse_vehicle_rig_xml(std::string_view bytes) {
         boost::property_tree::xml_parser::no_comments);
     auto const& parent=tree.get_child("NorthStarVehicleRig");
     auto const version=attr<unsigned>(parent,"version");
-    if(version!=2 && version!=3)
+    if(version!=2 && version!=3 && version!=4)
         throw std::invalid_argument("Unsupported vehicle rig XML schema version");
     VehicleRigAsset asset;
     auto& r=asset.setup;
@@ -53,7 +55,35 @@ VehicleRigAsset parse_vehicle_rig_xml(std::string_view bytes) {
         throw std::invalid_argument("Vehicle surface friction outside 0.05..3");
     for(auto const& node:parent) {
         if(node.first=="<xmlattr>")continue;
-        if(node.first=="Wheel") {
+        if(node.first=="Visual") {
+            if(version!=4 || !asset.visual_mesh.empty())
+                throw std::invalid_argument("Visual requires v4 and one definition");
+            asset.visual_mesh=node.second.get<std::string>("<xmlattr>.mesh","");
+            asset.wheel_mesh=node.second.get<std::string>("<xmlattr>.wheel_mesh","");
+            auto valid_asset=[](std::string const& path) {
+                return !path.empty() && path.size()<=200 &&
+                    path.rfind("models/",0)==0 && path.find("..")==std::string::npos &&
+                    path.find('\\')==std::string::npos &&
+                    path.find(':')==std::string::npos &&
+                    path.find("//")==std::string::npos &&
+                    path.size()>=4 && path.substr(path.size()-4)==".ydr";
+            };
+            if(!valid_asset(asset.visual_mesh) ||
+                (!asset.wheel_mesh.empty() && !valid_asset(asset.wheel_mesh)))
+                throw std::invalid_argument("Vehicle visual must reference a safe models/*.ydr VFS asset");
+        } else if(node.first=="Identity") {
+            if(version!=4 || asset.identity)
+                throw std::invalid_argument("Identity requires v4 and one definition");
+            asset.identity=vehicle_metadata_xml::identity(node.second);
+        } else if(node.first=="Traffic") {
+            if(version!=4 || asset.traffic)
+                throw std::invalid_argument("Traffic requires v4 and one definition");
+            asset.traffic=vehicle_metadata_xml::traffic(node.second);
+        } else if(node.first=="Handling") {
+            if(version!=4 || asset.handling)
+                throw std::invalid_argument("Handling requires v4 and one definition");
+            asset.handling=vehicle_metadata_xml::handling(node.second);
+        } else if(node.first=="Wheel") {
             if(asset.wheels.size()>=NORTHSTARCPP_VEHICLE_MAX_WHEELS)
                 throw std::invalid_argument("Vehicle rig wheel count exceeds 16");
             auto const& a=node.second;
@@ -151,6 +181,7 @@ VehicleRigAsset parse_vehicle_rig_xml(std::string_view bytes) {
     }
     if(asset.wheels.size()<2)
         throw std::invalid_argument("Vehicle rig requires at least two wheels");
+    apply_vehicle_handling(asset);
     return asset;
 }
 }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AnimationGraph schema="1" initial="locomotion">
+  <Parameters><Float name="localX" default="0"/><Float name="localZ" default="0"/></Parameters>
+  <States><State name="locomotion" sync="feet">
+    <Blend2D x="localX" y="localZ">
+      <Point x="-2.509" y="0" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-run-loop-fw-90r"/>
+      <Point x="-1.48" y="0" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-walk-loop-fw-90r"/>
+      <Point x="-2.088" y="2.093" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-run-loop-fw-45r"/>
+      <Point x="-1.021" y="1.028" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-walk-loop-fw-45r"/>
+      <Point x="0" y="-2.95" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-run-loop-bkwd-180"/>
+      <Point x="0" y="-1.48" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-walk-loop-bkwd-180"/>
+      <Point x="0" y="0" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-idle"/>
+      <Point x="0" y="1.48" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-walk-loop-fw"/>
+      <Point x="0" y="2.95" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-run-loop-fw"/>
+      <Point x="0" y="4.44" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-sprint-loop-fw"/>
+      <Point x="1.024" y="1.021" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-walk-loop-fw-45l"/>
+      <Point x="2.097" y="2.088" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-run-loop-fw-45l"/>
+      <Point x="1.437" y="0" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-walk-loop-fw-90l"/>
+      <Point x="2.864" y="0" ref="characters/abby/animations/mm-explore.ycd@abby-mm-explore-run-loop-fw-90l"/>
+    </Blend2D>
+  </State></States>
+</AnimationGraph>

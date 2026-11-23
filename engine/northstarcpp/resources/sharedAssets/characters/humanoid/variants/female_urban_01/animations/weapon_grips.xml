@@ -1,0 +1,39 @@
+<?xml version='1.0' encoding='utf-8'?>
+<NorthStarWeaponGrips version="1" source="NorthStar female humanoid" coordinate_space="local_joint_delta_degrees" stage="gpu_visual_review_required">
+  <Profile class="pistol" support_offset="0.03 -0.02 0.02" primary_grip="0 0 0" support_grip="-0.055 -0.030 0.012" rear_sight="0 0.09189 -0.020" front_sight="0 0.09189 0.178" sight_eye_distance="0.295" reload_seconds="1.80" ads_elbow_outward_bias="0.18" ads_elbow_drop_bias="0.27" ads_support_hand_stiffness="1.20" ads_forearm_visibility_guard="0.150">
+    <Hand side="right" wrist_offset="-0.032 -0.008 -0.068" socket_offset="-0.032 -0.008 -0.025447">
+      <Joint name="RightInHandThumb" x="0" y="-8" z="0" />
+      <Joint name="RightHandThumb1" x="0" y="12" z="0" />
+      <Joint name="RightHandThumb2" x="0" y="8" z="0" />
+      <Joint name="RightHandIndex1" x="0" y="2" z="0" />
+      <Joint name="RightHandIndex2" x="0" y="5" z="0" />
+      <Joint name="RightHandIndex3" x="0" y="2" z="0" />
+      <Joint name="RightHandMiddle1" x="0" y="50" z="0" />
+      <Joint name="RightHandMiddle2" x="0" y="45" z="0" />
+      <Joint name="RightHandMiddle3" x="0" y="25" z="0" />
+      <Joint name="RightHandRing1" x="0" y="55" z="0" />
+      <Joint name="RightHandRing2" x="0" y="48" z="0" />
+      <Joint name="RightHandRing3" x="0" y="28" z="0" />
+      <Joint name="RightHandPinky1" x="0" y="60" z="0" />
+      <Joint name="RightHandPinky2" x="0" y="48" z="0" />
+      <Joint name="RightHandPinky3" x="0" y="28" z="0" />
+    </Hand>
+    <Hand side="left" wrist_offset="0.028 -0.018 -0.054" socket_offset="0.028 -0.018 -0.011447">
+      <Joint name="LeftInHandThumb" x="0" y="-8" z="0" />
+      <Joint name="LeftHandThumb1" x="0" y="-14" z="0" />
+      <Joint name="LeftHandThumb2" x="0" y="-10" z="0" />
+      <Joint name="LeftHandIndex1" x="0" y="-50" z="0" />
+      <Joint name="LeftHandIndex2" x="0" y="-48" z="0" />
+      <Joint name="LeftHandIndex3" x="0" y="-25" z="0" />
+      <Joint name="LeftHandMiddle1" x="0" y="-50" z="0" />
+      <Joint name="LeftHandMiddle2" x="0" y="-45" z="0" />
+      <Joint name="LeftHandMiddle3" x="0" y="-25" z="0" />
+      <Joint name="LeftHandRing1" x="0" y="-55" z="0" />
+      <Joint name="LeftHandRing2" x="0" y="-48" z="0" />
+      <Joint name="LeftHandRing3" x="0" y="-28" z="0" />
+      <Joint name="LeftHandPinky1" x="0" y="-60" z="0" />
+      <Joint name="LeftHandPinky2" x="0" y="-48" z="0" />
+      <Joint name="LeftHandPinky3" x="0" y="-28" z="0" />
+    </Hand>
+  </Profile>
+</NorthStarWeaponGrips>

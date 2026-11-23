@@ -1,0 +1,22 @@
+{
+  "schema": "northstar.female-urban-locomotion.v1",
+  "native_joint_count": 71,
+  "states": [
+    "idle",
+    "walk",
+    "walk_backward",
+    "run",
+    "sprint",
+    "jump",
+    "fall",
+    "land_soft",
+    "land_medium",
+    "land_hard"
+  ],
+  "source_backward_walk_sha256": "536e6f4cecd4e16c7b71e1a69dc77a7d8fe7a07d24a7523b4af96b7d031d5919",
+  "forward_walk_derived_from_original_backward": true,
+  "authored_native_idle_run_sprint_jump_fall_land": true,
+  "original_game_run_jump_captures": false,
+  "world_root_motion_owner": "Jolt / Endorphin",
+  "gpu_visual_accepted": false
+}

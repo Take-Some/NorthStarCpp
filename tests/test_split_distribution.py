@@ -44,7 +44,6 @@ class SplitDistributionTests(unittest.TestCase):
             "bin/northstarcpp_editor_qt.exe": b"test-editor",
             "bin/qt_tools/northstarcpp_editor_qt.exe": b"test-qt",
             "bin/bootstrap.json": b"{}",
-            "bin/archive/northstar_shared.nsp": b"test-nsp",
             "sdk/include/northstarcpp/math.hpp": b"// sdk",
             "documentation/README.md": b"docs",
             "licenses/jolt.txt": b"licence",
@@ -53,6 +52,8 @@ class SplitDistributionTests(unittest.TestCase):
                 "schema": 1, "runtime": "MinGW-w64", "files": {}
             }).encode(),
         }
+        files.update({"bin/archive/northstar_" + group + ".nsp": b"test-" + group.encode()
+                      for group in ("audio", "textures", "models", "system", "api")})
         files.update({"bin/" + name + ".dll": b"provider-" + name.encode()
                       for name in CAPABILITIES})
         for relative, blob in files.items():
@@ -90,7 +91,8 @@ class SplitDistributionTests(unittest.TestCase):
         self.assertTrue((engine / "sdk/include/northstarcpp/math.hpp").is_file())
         self.assertFalse((engine / "bin/northstarcpp_player.exe").exists())
         self.assertTrue((client / "bin/northstarcpp_player.exe").is_file())
-        self.assertTrue((client / "bin/archive/northstar_shared.nsp").is_file())
+        for group in ("audio", "textures", "models", "system", "api"):
+            self.assertTrue((client / "bin/archive" / f"northstar_{group}.nsp").is_file())
         self.assertFalse((client / "sdk").exists())
         self.assertFalse((client / "bin/qt_tools").exists())
         self.assertEqual(verify_component(client)["version"], "0.7.0")

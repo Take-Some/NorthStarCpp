@@ -1,0 +1,8 @@
+{
+  "schema": "northstar.character.high-definition-import.v1",
+  "model": "characters/humanoid/variants/female_urban_01/models/female_urban_01.ydd",
+  "vertices": 45831,
+  "triangles": 63956,
+  "mesh_sections": 13,
+  "full_visual_verified": false
+}

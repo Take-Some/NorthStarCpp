@@ -85,6 +85,10 @@ WeaponGripLibrary parse_weapon_grips_xml(std::string_view bytes) {
         if(sight_axis.z<.06f || std::abs(sight_axis.x)>.02f ||
            std::abs(sight_axis.y)>.02f)
             throw std::invalid_argument("Invalid firearm sight alignment");
+        profile.reload_seconds=node.get<float>("<xmlattr>.reload_seconds",2.f);
+        if(!std::isfinite(profile.reload_seconds) ||
+           profile.reload_seconds<.25f || profile.reload_seconds>10.f)
+            throw std::invalid_argument("Invalid weapon reload duration");
         profile.sight_eye_distance=node.get<float>(
             "<xmlattr>.sight_eye_distance",.34f);
         if(!std::isfinite(profile.sight_eye_distance) ||

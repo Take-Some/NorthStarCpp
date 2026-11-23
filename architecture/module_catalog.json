@@ -110,17 +110,6 @@
       "role": "Flecs runtime entity/component provider"
     },
     {
-      "id": "physics_bullet",
-      "kind": "provider",
-      "directory": "physics/bullet",
-      "targets": [
-        "northstarcpp_physics_bullet"
-      ],
-      "contract": "physics_plugin.h",
-      "capability": "physics",
-      "role": "Optional legacy Bullet simulation (disabled in default CMake builds; sources retained)"
-    },
-    {
       "id": "physics_jolt",
       "kind": "provider",
       "directory": "physics/jolt",
@@ -152,6 +141,17 @@
       "contract": "render_plugin.h",
       "capability": "render",
       "role": "D3D12 render provider with fallback paths"
+    },
+    {
+      "id": "render_vulkan",
+      "kind": "provider",
+      "directory": "render/vulkan",
+      "targets": [
+        "northstarcpp_render_vulkan"
+      ],
+      "contract": "render_plugin.h",
+      "capability": "render",
+      "role": "Vulkan GPU render provider; source implementation exists, production parity pending"
     },
     {
       "id": "audio_northstar",

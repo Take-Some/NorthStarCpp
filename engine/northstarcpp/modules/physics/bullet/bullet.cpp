@@ -3,6 +3,8 @@
 // Updated: 2026
 
 #include <northstarcpp/physics_plugin.h>
+#include <northstarcpp/physics_clock_plugin.h>
+#include <northstarcpp/physics_rebase_plugin.h>
 #include "module_provider.hpp"
 #include "bullet_mesh.hpp"
 
@@ -13,6 +15,8 @@
 #include <memory>
 #include <stdexcept>
 #include <vector>
+#include <utility>
+#include <cstdint>
 
 namespace {
 
@@ -130,6 +134,7 @@ struct World {
             }
             world.stepSimulation(static_cast<btScalar>(fixed_step), 0);
             elapsed -= fixed_step;
+            ++completed_ticks;
         }
     }
 
@@ -408,6 +413,104 @@ struct World {
         }
     }
 
+
+    struct RebaseSnapshot {
+        World const* owner=nullptr;
+        std::uint64_t fixed_tick=0;
+        struct Pose {
+            btRigidBody* body=nullptr;
+            btTransform transform;
+            btTransform interpolation;
+        };
+        std::vector<Pose> bodies;
+    };
+    std::vector<btRigidBody*> rebase_bodies() const {
+        std::vector<btRigidBody*> out;
+        if(ground.rigid)out.push_back(ground.rigid.get());
+        for(auto const& body:bodies)
+            if(body.alive && body.rigid)out.push_back(body.rigid.get());
+        for(auto const& mesh:static_meshes)
+            if(mesh.rigid)out.push_back(mesh.rigid.get());
+        return out;
+    }
+    std::unique_ptr<RebaseSnapshot> capture_rebase() const {
+        auto snapshot=std::make_unique<RebaseSnapshot>();
+        snapshot->owner=this;
+        snapshot->fixed_tick=completed_ticks;
+        for(auto* b:rebase_bodies())
+            snapshot->bodies.push_back({b,b->getWorldTransform(),
+                b->getInterpolationWorldTransform()});
+        return snapshot;
+    }
+    static bool same(btTransform const& a,btTransform const& b) {
+        const auto pa=a.getOrigin(),pb=b.getOrigin();
+        const auto ra=a.getRotation(),rb=b.getRotation();
+        return pa.x()==pb.x()&&pa.y()==pb.y()&&pa.z()==pb.z()&&
+            ra.x()==rb.x()&&ra.y()==rb.y()&&
+            ra.z()==rb.z()&&ra.w()==rb.w();
+    }
+    bool validate_rebase(RebaseSnapshot const& snap,
+                         double dx,double dy,double dz) const {
+        if(snap.owner!=this || completed_ticks!=snap.fixed_tick ||
+           !std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz) ||
+           std::max({std::abs(dx),std::abs(dy),std::abs(dz)})>1000000.)
+            return false;
+        auto const current=rebase_bodies();
+        if(current.size()!=snap.bodies.size())return false;
+        for(std::size_t i=0;i<current.size();++i) {
+            const auto& saved=snap.bodies[i];
+            if(saved.body!=current[i] ||
+               !same(saved.transform,current[i]->getWorldTransform()) ||
+               !same(saved.interpolation,
+                     current[i]->getInterpolationWorldTransform()))return false;
+            auto const p=saved.transform.getOrigin();
+            for(double value:{
+                double(p.x())+dx,double(p.y())+dy,double(p.z())+dz})
+                if(!std::isfinite(value)||std::abs(value)>10000000.)
+                    return false;
+        }
+        return true;
+    }
+    static btTransform move(btTransform original,
+                            double dx,double dy,double dz) {
+        auto pos=original.getOrigin();
+        original.setOrigin(pos+btVector3(
+            btScalar(dx),btScalar(dy),btScalar(dz)));
+        return original;
+    }
+    void reset_rebase_contacts() {
+        world.updateAabbs();
+        world.computeOverlappingPairs();
+        for(int i=dispatcher.getNumManifolds()-1;i>=0;--i)
+            dispatcher.clearManifold(
+                dispatcher.getManifoldByIndexInternal(i));
+    }
+    bool apply_rebase(RebaseSnapshot const& snap,
+                      double dx,double dy,double dz) {
+        if(!validate_rebase(snap,dx,dy,dz))return false;
+        for(auto const& item:snap.bodies) {
+            item.body->setWorldTransform(
+                move(item.transform,dx,dy,dz));
+            item.body->setInterpolationWorldTransform(
+                move(item.interpolation,dx,dy,dz));
+        }
+        reset_rebase_contacts();
+        return true;
+    }
+    bool restore_rebase(RebaseSnapshot const& snap) {
+        if(snap.owner!=this || completed_ticks!=snap.fixed_tick)return false;
+        const auto current=rebase_bodies();
+        if(current.size()!=snap.bodies.size())return false;
+        for(std::size_t i=0;i<current.size();++i)
+            if(current[i]!=snap.bodies[i].body)return false;
+        for(auto const& item:snap.bodies) {
+            item.body->setWorldTransform(item.transform);
+            item.body->setInterpolationWorldTransform(item.interpolation);
+        }
+        reset_rebase_contacts();
+        return true;
+    }
+
     btDefaultCollisionConfiguration configuration;
     btCollisionDispatcher dispatcher{&configuration};
     btDbvtBroadphase broadphase;
@@ -419,6 +522,7 @@ struct World {
     std::vector<StaticMesh> static_meshes;
     btRigidBody* player = nullptr;
     double elapsed = 0.0;
+    std::uint64_t completed_ticks=0;
 };
 
 #include "bullet_mesh_impl.hpp"
@@ -549,6 +653,48 @@ const NorthStarPhysicsRuntimeApi runtime_api{
     NORTHSTARCPP_PHYSICS_RUNTIME_ABI, add_runtime_body, remove_runtime_body};
 
 static_assert(BT_BULLET_VERSION == 325, "Update Bullet provider metadata for a new SDK");
+std::uint64_t completed_physics_ticks(void const* world) {
+    return world?static_cast<World const*>(world)->completed_ticks:0;
+}
+double physics_fixed_seconds(void const*) {return fixed_step;}
+const NorthStarPhysicsClockApi clock_api{
+    NORTHSTARCPP_PHYSICS_CLOCK_ABI,sizeof(NorthStarPhysicsClockApi),
+    completed_physics_ticks,physics_fixed_seconds};
+void* capture_rebase(void const* world) {
+    if(!world)return nullptr;
+    try{return static_cast<World const*>(world)->capture_rebase().release();}
+    catch(...) {return nullptr;}
+}
+int validate_rebase(void const* world,void const* snap,
+                    double dx,double dy,double dz) {
+    if(!world||!snap)return 0;
+    try {return static_cast<World const*>(world)->validate_rebase(
+        *static_cast<World::RebaseSnapshot const*>(snap),dx,dy,dz)?1:0;}
+    catch(...) {return 0;}
+}
+int apply_rebase(void* world,void const* snap,
+                 double dx,double dy,double dz) {
+    if(!world||!snap)return 0;
+    return guarded([&] {
+        if(!static_cast<World*>(world)->apply_rebase(
+            *static_cast<World::RebaseSnapshot const*>(snap),dx,dy,dz))
+            throw std::runtime_error("Stale Bullet rebase snapshot");
+    });
+}
+int restore_rebase(void* world,void const* snap) {
+    if(!world||!snap)return 0;
+    return guarded([&] {
+        if(!static_cast<World*>(world)->restore_rebase(
+            *static_cast<World::RebaseSnapshot const*>(snap)))
+            throw std::runtime_error("Bullet rebase rollback failed");
+    });
+}
+void release_rebase(void* snap) {
+    delete static_cast<World::RebaseSnapshot*>(snap);
+}
+const NorthStarPhysicsRebaseApi rebase_api{
+    NORTHSTARCPP_PHYSICS_REBASE_ABI,sizeof(NorthStarPhysicsRebaseApi),
+    capture_rebase,validate_rebase,apply_rebase,restore_rebase,release_rebase};
 const NorthStarPhysicsApi api{create, destroy, step, read_poses, jump, move_static,
     sweep_sphere,add_static_mesh,apply_impulse};
 const NorthStarModule module{sizeof(NorthStarModule), NORTHSTARCPP_MODULE_ABI,
@@ -578,6 +724,18 @@ extern "C" const NorthStarModule* northstar_module_query(uint32_t host,
             NORTHSTARCPP_CAPABILITY_PHYSICS, "Bullet", "3.25",
             NORTHSTARCPP_PHYSICS_RUNTIME_MODULE_ABI, sizeof(runtime_api), &runtime_api, last_error};
         return match(extension, host, capability, version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_REBASE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_PHYSICS,"Bullet","3.25",
+            NORTHSTARCPP_PHYSICS_REBASE_ABI,sizeof(rebase_api),&rebase_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_CLOCK_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_PHYSICS,"Bullet","3.25",
+            NORTHSTARCPP_PHYSICS_CLOCK_ABI,sizeof(clock_api),&clock_api,last_error};
+        return match(ext,host,capability,version);
     }
     if (version == NORTHSTARCPP_PHYSICS_RESIDENCY_MODULE_ABI) {
         static NorthStarModule const extension{sizeof(NorthStarModule), NORTHSTARCPP_MODULE_ABI,

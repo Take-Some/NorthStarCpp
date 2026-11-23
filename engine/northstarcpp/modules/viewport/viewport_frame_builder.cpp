@@ -17,6 +17,7 @@ void ViewportFrameBuilder::reset_project() {
     procedural_.reset();
     surfaces_.reset();
     visual_modes_.reset();
+    grip_presets_.reset();
 }
 
 void ViewportFrameBuilder::prepare(Scene const& scene,bool world_surfaces_ready,
@@ -34,6 +35,7 @@ void ViewportFrameBuilder::prepare(Scene const& scene,bool world_surfaces_ready,
     procedural_.trim(budget);
     surfaces_.trim(budget);
     visual_modes_.trim(budget);
+    grip_presets_.trim(budget);
     ++epoch_;
     has_materials_=false;
 
@@ -66,6 +68,11 @@ void ViewportFrameBuilder::prepare(Scene const& scene,bool world_surfaces_ready,
                 name=="terrain_forest_floor"?3u:0u;
             if(value)surfaces_.set(component.entity_id,value,epoch_);
         }
+        if (component.type == "engine.model.weapon_grip" &&
+            component.version == 1 && component.entity_id &&
+            (component.payload == "pistol" || component.payload == "rifle")) {
+            grip_presets_.set(component.entity_id, component.payload, epoch_);
+        }
         if(first_person_camera &&
            component.type=="engine.model.visual_mode" &&
            component.version==1 && component.entity_id &&
@@ -85,7 +92,14 @@ void ViewportFrameBuilder::prepare(Scene const& scene,bool world_surfaces_ready,
                     // Legacy payloads end after "ads"/"ready".
                     if(input>>view.recoil_back) {
                         if(!(input>>view.recoil_arm))continue;
-                        if(input>>extra)continue;
+                        // Optional authored reload presentation (new protocol).
+                        // Only the actual skinned arms enter the FPS view pass;
+                        // the clip itself remains the sole owner of both wrists.
+                        if(input>>extra) {
+                            if(extra!="reload" && extra!="normal")continue;
+                            view.weapon_reload=(extra=="reload");
+                            if(input>>extra)continue;
+                        }
                     } else if(!input.eof())continue;
                 } else if(!input.eof())continue;
             } else if(!input.eof())continue;

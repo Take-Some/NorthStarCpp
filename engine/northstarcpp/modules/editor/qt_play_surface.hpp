@@ -11,6 +11,9 @@ public:
     explicit QtPlaySurface(QWidget* parent=nullptr);
     ~QtPlaySurface() override;
     void setPlayerProcessId(quint64 processId);
+    // Player draws the authoritative badge in its own final GPU UI pass.
+    // Keep the native label only as a loading / detached-window fallback.
+    void setGpuBadgeComposited(bool enabled);
     bool playerAttached() const noexcept {return player_window_!=0;}
     quintptr nativePlayerHandle() const noexcept {return player_window_;}
     quintptr nativeParentHandle() {return quintptr(winId());}
@@ -31,10 +34,13 @@ protected:
                      qintptr* result) override;
 private:
     void synchronizePlayerWindow();
+    // Persistent session-owned badge, always above the embedded GPU child HWND.
+    void keepPlayingBadgeAbovePlayer();
     QTimer sync_timer_;
     QLabel* placeholder_{};
     QLabel* playing_from_editor_{};
     quint64 expected_pid_=0;
+    bool gpu_badge_composited_=false;
     quintptr player_window_=0;
 };
 } // namespace northstarcpp::editor

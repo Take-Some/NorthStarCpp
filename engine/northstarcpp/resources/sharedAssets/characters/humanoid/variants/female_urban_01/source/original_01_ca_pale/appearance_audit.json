@@ -1,0 +1,79 @@
+{
+  "schema": "northstar.female-urban-appearance.v2",
+  "source_game": "Cyberpunk 2077",
+  "original_mesh": "base/characters/common/base_bodies/woman_average/t0_000_wa_base__full_lc.mesh",
+  "original_appearance": "01_ca_pale",
+  "original_chunk_material_count": 11,
+  "original_chunk_materials": [
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale",
+    "01_ca_pale"
+  ],
+  "material_instance_chain": [
+    "base/characters/common/skin/character_mat_instance/female/body/female_01_ca_pale.mi",
+    "base/characters/common/skin/character_mat_instance/__parameters/body__parameters/female_body__parameters/default_female_body_01_ca_pale.mi",
+    "base/characters/common/skin/character_mat_instance/__parameters/body__parameters/default_body_01_ca_pale.mi"
+  ],
+  "original_texture_depot_refs": {
+    "albedo": "base/characters/common/base_bodies/woman_average/textures/t0_000_wa__c_base_d02.xbm",
+    "normal": "base/characters/common/base_bodies/woman_average/textures/t0_000_wa__c_base_n02.xbm",
+    "roughness": "base/characters/common/base_bodies/woman_average/textures/t0_000_wa__c_base_rm02.xbm"
+  },
+  "original_texture_sha256": {
+    "albedo": "f9b7f94e5f3208825a9e46b9dba3bd57bf828235a0526c73f366861a25f5aefd",
+    "normal": "786d6cb0b74db1271be0ca3585ede6c015b798df70f17d496e973523f8978e8d",
+    "roughness": "a644c9fb48de81f6a03b3b99b22a646486c3c04938fa8924d325649b6a9b761f"
+  },
+  "native_material_library": "characters/humanoid/variants/female_urban_01/materials/urban.ymat",
+  "native_texture_dictionary": "characters/humanoid/variants/female_urban_01/textures/urban.ytd",
+  "native_ytd_entries": {
+    "body_albedo": "RGBA8_SRGB",
+    "body_normal": "RGBA8_UNORM",
+    "body_roughness": "RGBA8_UNORM"
+  },
+  "native_ymat_entries": [
+    "01_ca_pale",
+    "skin",
+    "jacket",
+    "pants",
+    "boots"
+  ],
+  "legacy_aliases_to_original_skin": {
+    "skin": "01_ca_pale",
+    "jacket": "01_ca_pale",
+    "pants": "01_ca_pale",
+    "boots": "01_ca_pale"
+  },
+  "legacy_alias_note": "Previous jacket/pants/boots slots on a naked base-body mesh are not garment materials; aliases preserve existing native YDD strings while rendering original skin",
+  "normal_conversion": "reconstruct tangent Z from signed X,Y; blue = 0.5+0.5*sqrt(max(0,1-X^2-Y^2))",
+  "roughness_conversion": "copy RED4 packed RM red channel into RGB for PBR roughness",
+  "source_maps_sha256": {
+    "albedo": "c288f2455b71521994e46e961b25d978f6d1c28648249e9feba9422e9dd8af0c",
+    "normal_xy": "460699c3494b9837854b9fb885327ab6a1b83b26701956f17c5e61a1a993f315",
+    "roughness_metallic_packed": "09a2c1ed5d2cc37a3b357d5e37606b5f85acfb46097b2d04b430e70c6981e4ae",
+    "normal_xyz": "80a67f3f62111f07e7247f4a966aba984dab40ba42510712cac5b7f419770c35",
+    "roughness_r": "36449d68398f5ff6a078bbabb72cf787a44786482cfeb3a896d4746bc2b6b707"
+  },
+  "native_ymat_sha256": "d5b63ebd9ac0128b380c0da7f1c98a36ee6755a1f767b5811671c7629e2aa23e",
+  "native_ytd_sha256": "3a0ea0f4d1de8b41b9d2bf30af2ac6c6fb2fc2dd29329b6b1e38481c8d9fe5cf",
+  "original_geometry_sha256": "ffd76745a8c6a8a2c9c79b68185bfa190aed99f04db444ff66015a921ad1724b",
+  "native_section_count": 11,
+  "native_vertex_count": 7292,
+  "native_triangle_count": 12402,
+  "native_skin_joint_count": 71,
+  "source_skin_joint_count": 77,
+  "provenance_verified": true,
+  "native_packaging_verified": true,
+  "gpu_visual_verified": false,
+  "redengine_skin_shader_parity_verified": false,
+  "full_clothing_character_verified": false,
+  "notes": "Original source is base female body, not fully clothed NPC. True REDengine skin shader features and 77-to-71 joint retargeting remain to be validated."
+}

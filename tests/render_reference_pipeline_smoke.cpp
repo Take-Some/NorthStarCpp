@@ -1,5 +1,5 @@
-#include "../engine/northstarcpp/modules/render/shared/gbuffer_semantics.hpp"
-#include "../engine/northstarcpp/modules/render/shared/height_fog.hpp"
+#include "../engine/northstarcpp/modules/render/shared/deferred/gbuffer_semantics.hpp"
+#include "../engine/northstarcpp/modules/render/shared/fog/height_fog.hpp"
 #include "../engine/northstarcpp/modules/render/d3d12/renderer_pass_graph.hpp"
 #include <algorithm>
 #include <cmath>
@@ -13,9 +13,15 @@ int main(){
   REQUIRE(gbuffer_color_count(GbufferVersion::Legacy)==3);
   REQUIRE(gbuffer_color_count(GbufferVersion::Extended)==4);
   REQUIRE(gbuffer_bytes_per_pixel(GbufferVersion::Extended)==24);
+  REQUIRE(gbuffer_bytes_per_pixel(GbufferVersion::Extended,true)==20);
+  REQUIRE(gbuffer_bytes_per_pixel(GbufferVersion::Legacy,true)==16);
   REQUIRE(parse_gbuffer_debug("material_ao")==GbufferDebug::MaterialAo);
   REQUIRE(parse_gbuffer_debug("clearcoat")==GbufferDebug::Clearcoat);
   REQUIRE(parse_gbuffer_debug("sheen")==GbufferDebug::Sheen);
+  REQUIRE(parse_gbuffer_debug("tile_lights")==GbufferDebug::TileLightDensity);
+  REQUIRE(parse_gbuffer_debug("tile_light_density")==GbufferDebug::TileLightDensity);
+  REQUIRE(parse_gbuffer_debug("csm_cascades")==GbufferDebug::CascadeIndex);
+  REQUIRE(parse_gbuffer_debug("cascade_index")==GbufferDebug::CascadeIndex);
   REQUIRE(parse_gbuffer_debug("bad_name")==GbufferDebug::Off);
   namespace D=northstarcpp::render::d3d12::detail;
   auto graph=D::build_frame_graph(true,true,true,true,true);

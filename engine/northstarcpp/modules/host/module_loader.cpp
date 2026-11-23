@@ -233,9 +233,10 @@ Module::Module(std::string capability, std::string preferred_provider)
 
 Module::~Module()
 {
-    if (handle)
+    if (handle) {
         release_scene_components_for_module(handle);
         CloseModule{}(handle);
+    }
 }
 
 void* Module::find_symbol(void* library, char const* name)
@@ -247,6 +248,15 @@ void* Module::find_symbol(void* library, char const* name)
 #else
     return dlsym(library, name);
 #endif
+}
+
+void Module::register_scene_components(void* library, fs::path const& candidate) const
+{
+    auto registrar = reinterpret_cast<NorthStarSceneComponentsRegisterC>(
+        find_symbol(library, "northstarcpp_register_scene_components_v1"));
+    if (registrar && !acquire_scene_components_for_module(library, registrar))
+        throw std::runtime_error("Scene component DLL registration failed for " +
+            capability_id + ": " + candidate.u8string());
 }
 
 void const* Module::resolve(uint32_t api_version, uint32_t api_size, Validator valid, Mode mode)
@@ -302,11 +312,7 @@ void const* Module::resolve(uint32_t api_version, uint32_t api_size, Validator v
             throw std::runtime_error("Legacy module cannot confirm selected provider for "+
                 capability_id);
         if (module || (!query && mode == Mode::legacy)) {
-            auto registrar=reinterpret_cast<NorthStarSceneComponentsRegisterC>(
-                find_symbol(library.get(),"northstarcpp_register_scene_components_v1"));
-            if(registrar && !acquire_scene_components_for_module(library.get(),registrar))
-                throw std::runtime_error("Scene component DLL registration failed for "+
-                    capability_id+": "+path.u8string());
+            register_scene_components(library.get(), path);
             descriptor = module;
             selected_query = query;
             handle = library.release();
@@ -334,11 +340,7 @@ void const* Module::resolve(uint32_t api_version, uint32_t api_size, Validator v
             find_symbol(library.get(), "northstar_module_query"));
         auto const* module = match(query);
         if (accepts(module)) {
-            auto registrar=reinterpret_cast<NorthStarSceneComponentsRegisterC>(
-                find_symbol(library.get(),"northstarcpp_register_scene_components_v1"));
-            if(registrar && !acquire_scene_components_for_module(library.get(),registrar))
-                throw std::runtime_error("Scene component DLL registration failed for "+
-                    capability_id+": "+candidate.u8string());
+            register_scene_components(library.get(), candidate);
             path = candidate;
             descriptor = module;
             selected_query = query;

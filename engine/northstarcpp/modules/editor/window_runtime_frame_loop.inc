@@ -12,19 +12,86 @@
                 ",\"revision\":"+std::to_string(e->revision)+"}";
             try {script_runtime->emit_event(name,payload);}
             catch(std::exception const& ex) {
-                std::fprintf(stderr,"[WARN] [engine.player] %s: %s\n",name,ex.what());
+                northstarcpp::diagnostics::console::logf("[WARN] [engine.player] %s: %s\n",name,ex.what());
             }
         }
         auto const lost=preview->dropped_controller_events();
         if(lost>reported_controller_event_overruns_) {
             reported_controller_event_overruns_=lost;
-            std::fprintf(stderr,
+            northstarcpp::diagnostics::console::logf(
                 "[WARN] [engine.player] Controller events overwritten: %llu\n",
                 static_cast<unsigned long long>(lost));
         }
     }
 
-    void publish_player_motion_events(float dt) {
+    bool character_obstacle(Vector3 position, std::size_t index, float x, float z) {
+        constexpr auto pawn_channel=static_cast<std::uint32_t>(
+            collision_authoring::ObjectType::Pawn);
+        const bool channel_query=preview->supports_channel_queries();
+        auto blocked_at=[&](float height) {
+            auto const from=position+Vector3{0.f,height,0.f};
+            auto const to=from+Vector3{x*.65f,0.f,z*.65f};
+            auto const hit=channel_query
+                ? preview->sweep_sphere_channel(from,to,.18f,pawn_channel,false,index)
+                : preview->sweep_sphere(from,to,.18f,index);
+            // Upward-facing support includes slopes and stair treads.
+            // A downward-facing lip can block the capsule.
+            if(!hit || hit->response!=2u || hit->normal.y>=.55f ||
+               hit->normal.x*x+hit->normal.z*z>=-.45f)
+                return false;
+            if(!channel_query && hit->object_index<preview->scene().objects.size()) {
+                auto const& scene=preview->scene();
+                return collision_authoring::for_object(scene,scene.objects[hit->object_index])
+                    .responses[pawn_channel]==collision_authoring::Response::Block;
+            }
+            return true;
+        };
+        return blocked_at(.65f) || blocked_at(.25f) || blocked_at(1.05f);
+    }
+
+    void publish_character_actions(std::vector<player_action_events::Event> const& transitions,
+                                   bool player) {
+        if(!script_runtime ||script_suspended)return;
+        for(auto const& event:transitions) {
+            auto const& m=event.motion;
+            auto const action=std::string(event.name+7);
+            auto payload=std::string("{\"pawn\":")+
+                script_json_quote(std::to_string(m.pawn))+
+                ",\"state\":"+script_json_quote(m.state)+
+                ",\"previous\":"+script_json_quote(event.previous_state)+
+                ",\"horizontalSpeed\":"+std::to_string(m.horizontal_speed)+
+                ",\"verticalSpeed\":"+std::to_string(m.vertical_speed)+
+                ",\"velocity\":{\"x\":"+std::to_string(m.velocity_x)+
+                    ",\"y\":"+std::to_string(m.vertical_speed)+
+                    ",\"z\":"+std::to_string(m.velocity_z)+"}"+
+                ",\"fallDistance\":"+std::to_string(m.fall_distance)+
+                ",\"impactSpeed\":"+std::to_string(m.impact_speed)+
+                ",\"grounded\":"+(m.grounded?"true":"false")+
+                ",\"moving\":"+(m.moving?"true":"false")+
+                ",\"source\":"+(player?"\"player\"":"\"ai\"")+
+                ",\"action\":"+script_json_quote(action)+"}";
+            auto emit=[&](std::string const& name) {
+                try {script_runtime->emit_event(name,payload);}
+                catch(std::exception const& error) {
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.character] Event %s callback failed: %s\n",
+                        name.c_str(),error.what());
+                }
+            };
+            if(player) {
+                emit(event.name);
+                emit("player.action");
+            }
+            emit("character."+action);
+            emit("character.action");
+        }
+    }
+
+    void publish_player_motion_events(float dt,float intent_x,float intent_z) {
+        // AI callbacks can modify NPCs. Dispatch after the physics loop releases
+        // its iterators, and before acquiring the current player Pawn.
+        publish_character_actions(npc_character_actions_,false);
+        npc_character_actions_.clear();
         if(!preview ||dt<=0.f) {
             if(!preview)player_action_tracker_.reset();
             return;
@@ -40,37 +107,18 @@
             grounded=animation->grounded;
         else {
             auto const hit=preview->sweep_sphere(
-                {pos.x,pos.y+.22f,pos.z},
-                {pos.x,pos.y-.35f,pos.z},.10f,*index);
+                {pos.x,pos.y+.22f,pos.z},{pos.x,pos.y-.35f,pos.z},.10f,*index);
             grounded=(hit && hit->normal.y>=.55f)||
                 (pos.y>=-.10f && pos.y<=.13f);
         }
         auto transitions=player_action_tracker_.step(
             preview->controlled_entity(),pos.x,pos.y,pos.z,grounded,dt);
-        if(!script_runtime ||script_suspended)return;
-        for(auto const& event:transitions) {
-            auto const& m=event.motion;
-            auto payload=std::string("{\"pawn\":")+
-                script_json_quote(std::to_string(m.pawn))+
-                ",\"state\":"+script_json_quote(m.state)+
-                ",\"previous\":"+script_json_quote(event.previous_state)+
-                ",\"horizontalSpeed\":"+std::to_string(m.horizontal_speed)+
-                ",\"verticalSpeed\":"+std::to_string(m.vertical_speed)+
-                ",\"fallDistance\":"+std::to_string(m.fall_distance)+
-                ",\"impactSpeed\":"+std::to_string(m.impact_speed)+
-                ",\"grounded\":"+(m.grounded?"true":"false")+
-                ",\"moving\":"+(m.moving?"true":"false")+
-                ",\"action\":"+script_json_quote(std::string(event.name+7))+"}";
-            try {
-                script_runtime->emit_event(event.name,payload);
-                // One catch-all channel for modular effects, audio and UI.
-                script_runtime->emit_event("player.action",payload);
-            }catch(std::exception const& err) {
-                std::fprintf(stderr,
-                    "[WARN] [engine.player] Event %s callback failed: %s\n",
-                    event.name,err.what());
-            }
+        if(script_runtime && !script_suspended) {
+            if(auto obstacle=player_action_tracker_.obstacle(intent_x,intent_z,
+                [&](float x,float z){return character_obstacle(pos,*index,x,z);}))
+                transitions.push_back(*obstacle);
         }
+        publish_character_actions(transitions,true);
     }
 
     void frame()
@@ -88,6 +136,7 @@
             return;
         }
         auto const raw_seconds = frame_clock.restart_seconds();
+        scene_streaming.set_render_frame_interval(static_cast<float>(raw_seconds*1000.0));
         diagnostics::FrameProfileScope frame_profile(frame_profiler.get(), raw_seconds);
         // GPU timing can synchronize the driver. Keep it OFF in production
         // and in ordinary CPU profiling runs to avoid distorting frame time.
@@ -99,21 +148,58 @@
             if (!gpu_profile || !frame_profiler || !frame_profiler->active() ||
                 !graphics) return;
             if (auto const gpu = graphics->gpu_frame_timing())
-                frame_profile.record_gpu_timing(gpu->total_gpu_ms);
+                frame_profile.record_gpu_timing(*gpu);
         };
         // The scheduler owns frame clamping and the PIE single-step policy.
         auto const slice=runtime_frame::advance(runtime_state_.pie_stepper,
             static_cast<float>(raw_seconds),
             fps != nullptr || scripted_first_person,runtime_state_.pie_paused,script_paused);
         float seconds=slice.seconds;
-        if(script_weapon_fx)script_weapon_fx->advance(seconds);
 
         // Keep rendering, message dispatch and async asset streaming alive while
         // freezing simulation time. Restarting FrameClock each render prevents a
         // catch-up physics step on Resume.
 
         bool const simulation_paused=slice.paused;
+        // Renderer consumes only a scene view committed after navigation,
+        // NEF8 streaming and collision residency synchronization. Never
+        // draw a new scene generation with an old World Origin/VFS epoch.
+        const auto scene_frame_publishable=[this]() {
+            // CityRoot/Sea of Rust uses its separate terrain residency path:
+            // the draw call deliberately passes nullptr instead of SceneWorld.
+            // Never reject that frame based on an unused scene snapshot.
+            if(preview && terrain_config_enabled &&
+               terrain_follow_entity=="CITYROOT Bastion")return true;
+            if(scene_streaming.frame_ready_for_render(
+                preview?preview->completed_fixed_ticks():0))return true;
+            static std::uint64_t rejected=0;
+            if((++rejected%120)==1)
+                diagnostics::console::logf(
+                    "[WARN] [engine.frame] Stale/unpublished World/Residency "
+                    "frame; render skipped (reason=%u)\n",
+                    static_cast<unsigned>(scene_streaming.frame_publication_status()));
+            return false;
+        };
 
+        // Post-physics receipt is additive: legacy Events.on("update") keeps
+        // its pre-physics input phase. New deterministic consumers receive
+        // the actual completed fixed-tick range and committed physics poses.
+        const auto publish_fixed_receipt=[this](
+            core::SimulationStepReceipt const& receipt) {
+            if(!receipt || !script_runtime || script_suspended)return;
+            const auto payload=std::string("{\"firstTick\":\"")+
+                std::to_string(receipt.first_tick)+
+                "\",\"lastTick\":\""+std::to_string(receipt.last_tick)+
+                "\",\"steps\":"+std::to_string(receipt.steps)+
+                ",\"seconds\":"+std::to_string(receipt.integrated_seconds)+"}";
+            try {
+                script_runtime->emit_event("physics.fixed",payload);
+            } catch(std::exception const& error) {
+                diagnostics::console::logf(
+                    "[WARN] [engine.frame] physics.fixed event: %s\n",error.what());
+                script_suspended=true;
+            }
+        };
         auto const state = input->poll();
         script_mouse_dx=state.mouse_dx;
         script_mouse_dy=state.mouse_dy;
@@ -147,13 +233,13 @@
                 try {
                     reload_fps_menu_asset();
                     fps_ui_stamp_=next;
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[INFO] [engine.ui] Reloaded %s\\n",
                         fps_ui_source_.u8string().c_str());
                 }catch(std::exception const& err) {
                     // Keep the last valid document. Never fail a running game
                     // because an in-progress authoring save was malformed.
-                    std::fprintf(stderr,
+                    northstarcpp::diagnostics::console::logf(
                         "[WARN] [engine.ui] Invalid FPS .nui: %s\\n",err.what());
                 }
             }
@@ -201,7 +287,7 @@
                     script_runtime->emit_event("ui.event",payload);
                 }
             } catch(std::exception const& error) {
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WARN] [engine.ui] UI dispatch error: %s\n",error.what());
                 script_suspended=true;
             }
@@ -211,6 +297,7 @@
                 scan_now-script_probe_last>=std::chrono::milliseconds(500)) {
                 script_probe_last=scan_now;
                 if (scripts_changed()) reload_project_scripts();
+                refresh_player_mods(); // independent VFS reparse and mod hot reload
             }
             // UI activation is independent of physics pause. Keep it ticking
             // so a short press/release effect finishes before project callbacks
@@ -221,7 +308,7 @@
                     static_cast<double>(raw_seconds),0.0,0.10);
                 script_runtime->emit_event("ui.update",std::to_string(ui_dt));
             } catch(const std::exception& e) {
-                std::fprintf(stderr,
+                northstarcpp::diagnostics::console::logf(
                     "[WARN] Project UI tick failed: %s\n",e.what());
                 script_suspended=true;
             }
@@ -232,22 +319,330 @@
                 notify_script_entities(*script_runtime,"entity.update",seconds);
             } catch (std::exception const& e) {
                 OutputDebugStringA(e.what());
-                std::fprintf(stderr,"Project script update failed: %s\n",e.what());
+                northstarcpp::diagnostics::console::logf("Project script update failed: %s\n",e.what());
                 script_suspended=true;
             }
         }
+        // Player extensions execute in separate, capped V8 realms; a failed
+        // extension is never allowed to suspend the primary game script.
+        if(player_mod_host && !simulation_paused) {
+            auto const started=Clock::now();
+            try {
+                auto results=player_mod_host->dispatch(
+                    "northstar.player.update",std::to_string(seconds));
+                for(auto const& result:results) {
+                    if(result.delivered)++player_mod_events_delivered;
+                    else ++player_mod_events_rejected;
+                }
+            }catch(std::exception const& error) {
+                ++player_mod_events_rejected;
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.player.mods] phase=tick reason=%s\n",
+                    error.what());
+            }
+            (void)started;
+        }
+        auto const heapNow=Clock::now();
+        if(script_runtime &&
+           heapNow-player_mod_heap_probe_last>=std::chrono::seconds(2)) {
+            player_mod_heap_probe_last=heapNow;
+            sample_player_mod_heap(); // only active with explicit QA env
+        }
         });
+        // Modal engine.ui document owns the cursor in both Player and PIE.
+        if(!editor && graphics && (fps || scripted_first_person)) {
+            const bool modal=graphics->ui_captures_gameplay_input();
+            if(modal != ui_modal_input_active_) {
+                ui_modal_input_active_=modal;
+                // Key-up may be consumed by Chromium: clear held gameplay keys.
+                if(input) {
+                    if(modal)input->feed_message(WM_KILLFOCUS,0,0);
+                    else if(game_has_foreground())
+                        input->feed_message(WM_SETFOCUS,0,0);
+                }
+            }
+            if(modal) {
+                if(fps_captured)release_fps_cursor();
+            } else if(!fps_captured && GetFocus()==window &&
+                      game_has_foreground()) {
+                capture_fps_cursor();
+            }
+        }
+        // Explicit local QA gate. Request capture only after a modal HTML
+        // document has been present for 120 UI frames, allowing CEF OSR
+        // paint to settle. This captures the *final scene*, not CEF pixels.
+        const char* qa_capture_path=(!editor && !config.packaged_game)?
+            std::getenv("NORTHSTARCPP_QA_UI_GPU_CAPTURE_BMP"):nullptr;
+        // Provider-owned GPU readback of the actual Player frame.
+        auto const* qa_pose_path=(!editor && !config.packaged_game)?
+            std::getenv("NORTHSTARCPP_QA_POSE_GPU_CAPTURE_BMP"):nullptr;
+        const bool qa_pose_enabled=qa_pose_path && *qa_pose_path;
+        if(qa_pose_enabled)qa_capture_path=qa_pose_path;
+        static const auto qa_pose_epoch=Clock::now();
+        double qa_pose_delay=9.;
+        if(qa_pose_enabled)
+            if(auto const* raw=std::getenv(
+                    "NORTHSTARCPP_QA_POSE_CAPTURE_AFTER_S");raw && *raw) {
+                char* end=nullptr;
+                const double value=std::strtod(raw,&end);
+                if(end && *end=='\0' && std::isfinite(value) &&
+                   value>=0. && value<=60.)
+                    qa_pose_delay=value;
+            }
+        const bool pose_due=qa_pose_enabled &&
+            std::chrono::duration<double>(Clock::now()-qa_pose_epoch).count()
+                >=qa_pose_delay;
+        if(qa_capture_path && *qa_capture_path && graphics &&
+           !qa_ui_capture_requested_ && !qa_ui_capture_finished_ &&
+           (pose_due || (graphics->ui_captures_gameplay_input() &&
+           ++qa_ui_capture_frames_>=120u))) {
+            try {
+                qa_ui_capture_requested_=graphics->request_scene_frame_capture();
+                if(!qa_ui_capture_requested_) {
+                    qa_ui_capture_finished_=true;
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.ui.qa] GPU capture API unavailable\n");
+                }
+            }catch(std::exception const& error) {
+                qa_ui_capture_finished_=true;
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.ui.qa] Capture request rejected: %s\n",
+                    error.what());
+            }
+        }
+        // Environment Volumes use the view/possessed-pawn position from the
+        // last completed simulation frame. Only one world clock exists.
+        if(sky_environment_.settings().enabled) {
+            SkyWorldPoint point{};
+            if(preview) {
+                if(fps_camera) {
+                    point={fps_pose.position.x,fps_pose.position.y,
+                           fps_pose.position.z};
+                } else if(auto index=preview->controlled_index();
+                          index && *index<preview->scene().objects.size()) {
+                    auto const& p=preview->scene().objects[*index].position;
+                    point={p.x,p.y,p.z};
+                }
+            } else {
+                auto const& p=editor_camera.pose.position;
+                point={p.x,p.y,p.z};
+            }
+            sky_environment_.set_observer(point);
+        }
+        // Native local feedback for modular VFX/audio and underwater PostFX.
+        sky_environment_feedback_.advance(sky_environment_,raw_seconds);
+        // Use up to ten deferred physics probes at 4 Hz, with no synchronous
+        // raycast from the render thread. Under roofs the precipitation VFX
+        // fades while the world weather continues outside.
+        const auto weather_location=sky_environment_.observer();
+        weather_probes_.update(preview.get(),
+            {float(weather_location.x),float(weather_location.y),
+             float(weather_location.z)},
+            std::clamp(float(raw_seconds),0.f,.25f),
+            preview && !simulation_paused && !script_paused);
+        if(script_weapon_fx)
+            script_weapon_fx->world_vfx().weather_contacts(
+                weather_probes_.contacts());
+        if(script_runtime && !script_suspended) {
+            const auto& feedback=sky_environment_feedback_.state();
+            auto quantize=[](double value) {
+                return std::clamp(int(std::lround(value*10.0)),0,10);
+            };
+            const int w=quantize(feedback.weather);
+            const int i=quantize(feedback.interior);
+            const int u=quantize(feedback.underwater);
+            if(w!=sky_feedback_weather_bin_ ||
+               i!=sky_feedback_interior_bin_ ||
+               u!=sky_feedback_underwater_bin_) {
+                sky_feedback_weather_bin_=w;
+                sky_feedback_interior_bin_=i;
+                sky_feedback_underwater_bin_=u;
+                const auto payload=std::string("{\"weather\":")+
+                    std::to_string(feedback.weather)+
+                    ",\"interior\":"+std::to_string(feedback.interior)+
+                    ",\"underwater\":"+std::to_string(feedback.underwater)+
+                    ",\"isUnderwater\":"+
+                    (feedback.underwater_active?"true":"false")+"}";
+                try {
+                    script_runtime->emit_event("environment.feedback",payload);
+                }catch(std::exception const& error) {
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.environment] Feedback event: %s\n",
+                        error.what());
+                }
+            }
+        }
+        // TimeCycle precipitation is authored separately from haze/fog.
+        // Feed existing engine.vfx WeatherSystem, not a second particle world.
+        if(preview && !simulation_paused && !script_paused) {
+            auto const precip=sky_environment_.snapshot();
+            auto const feedback=sky_environment_feedback_.state();
+            const float shelter=std::clamp(
+                1.f-float(std::max(feedback.interior,feedback.underwater)),0.f,1.f)*
+                weather_probes_.exposure();
+            const float rain=float(precip.rain_intensity)*shelter;
+            const float snow=float(precip.snow_intensity)*shelter;
+            const float fog=std::clamp(
+                float(precip.settings.fog_density*8.0),0.f,1.f)*shelter;
+            const bool audible_precip=(rain>.01f||snow>.01f);
+            const bool authored=audible_precip||fog>.35f;
+            if(authored || environment_weather_vfx_owned_) {
+                if(!script_weapon_fx)
+                    script_weapon_fx=std::make_unique<FpsWeaponEffects>();
+                auto& vfx=script_weapon_fx->world_vfx();
+                vfx.weather_fog(fog);
+                // Preserve both rain and snow during weather transitions;
+                // the particle system crossfades their individual rates.
+                vfx.precipitation_mix(
+                    std::clamp(rain,0.f,1.f),std::clamp(snow,0.f,1.f));
+                environment_weather_vfx_owned_=authored;
+            }
+            // Weather audio is exclusively sourced from recorded NAC clips
+            // through SkyWeatherAudio. Underwater DSP is mixer-owned.
+            if(script_voice_audio)
+                script_voice_audio->set_underwater(std::clamp(
+                    float(feedback.underwater),0.f,1.f));
+        }
+        // Advance after zone/weather selection so rain and snow appear in
+        // the current frame. Follow the actual observer, not a stale FPS
+        // camera which can be (0,0,0) in scripted non-FPS scenes.
+        if(script_weapon_fx) {
+            auto const observer=sky_environment_.observer();
+            script_weapon_fx->set_vfx_listener({
+                float(observer.x),float(observer.y),float(observer.z)});
+            // Keep thermal and solar conditions updating even after rain
+            // has stopped. Old water dries; cold snow melts when cleared.
+            if(sky_environment_.settings().enabled) {
+                auto const sky=sky_environment_.snapshot();
+                auto const fb=sky_environment_feedback_.state();
+                auto climate=vfx::WeatherDeposition{};
+                climate.exposure=std::clamp(
+                    1.f-float(std::max(fb.interior,fb.underwater)),0.f,1.f)*
+                    weather_probes_.exposure();
+                climate.sunlight=std::clamp(
+                    float(sky.sun_direction.y)*.7f+.15f,0.f,1.f);
+                climate.ambient_celsius=
+                    sky.snow_intensity>sky.rain_intensity?-2.f:12.f;
+                script_weapon_fx->world_vfx().weather_surface_conditions(climate);
+            }
+            script_weapon_fx->world_vfx().weather_wind(
+                sky_environment_.snapshot().wind);
+            // Wind direction and gusts share the GPU Sky clock.
+
+
+            script_weapon_fx->advance(seconds,preview.get());
+            // Only authoritative swept rain/geometry collisions may create
+            // rain audio; no collision -> no sound, even during a downpour.
+            auto const rain_hits=script_weapon_fx->world_vfx().take_rain_audio_impacts();
+            if(preview && !simulation_paused && !script_paused &&
+               !rain_hits.empty()) {
+                try {
+                    if(!script_voice_audio)
+                        script_voice_audio=std::make_unique<AudioEngine>();
+                    auto const observer=sky_environment_.observer();
+                    scene_rain_audio_.update(*script_voice_audio,rain_hits,
+                        {float(observer.x),float(observer.y),float(observer.z)});
+                }catch(std::exception const& error) {
+                    if(!scene_rain_audio_warned_) {
+                        scene_rain_audio_warned_=true;
+                        northstarcpp::diagnostics::console::logf(
+                            "[WARN] [engine.audio.rain] %s\n",error.what());
+                    }
+                }
+            }
+        }
         // One engine-owned sky clock advances only with gameplay simulation.
         // The public state updates every frame; GPU texture reuploads are
         // rate-limited because the current native Sky ABI owns a texture.
+        const auto sky_dt=std::clamp(double(seconds),0.,.25);
         if(sky_environment_.settings().enabled &&
            !simulation_paused && !script_paused) {
-            const auto sky_dt=std::clamp(double(seconds),0.,.25);
             sky_environment_.advance(sky_dt);
             sky_visual_elapsed_+=sky_dt;
             if(sky_visual_elapsed_>=5.) {
                 sky_visual_elapsed_=0.;
                 sky_visual_dirty_=true;
+            }
+        }
+        const auto wind_frame=sky_environment_.wind_frame();
+        if(graphics)graphics->set_world_wind(wind_frame);
+        // Physically sourced foliage: a 3D voice exists only while an actual,
+        // visible tree asset is present in the loaded physics scene and local
+        // SkyWind velocity is sufficient to move its canopy. No global
+        // "leaves ambience" is generated by the weather clock.
+        if(script_voice_audio && preview && !simulation_paused && !script_paused) {
+            try {
+                auto const position=sky_environment_.observer();
+                auto const feedback=sky_environment_feedback_.state();
+                float exposure=std::clamp(
+                    1.f-float(std::max(feedback.interior,feedback.underwater)),
+                    0.f,1.f);
+                // FPS camera already supplies its oriented listener. Outside
+                // FPS keep the scene observer as the sole 3D audio listener.
+                if(!fps && !scripted_first_person) {
+                    NorthStarAudioListener const listener{
+                        sizeof(NorthStarAudioListener),
+                        {float(position.x),float(position.y),float(position.z)},
+                        {0.f,0.f,1.f},{0.f,1.f,0.f}};
+                    script_voice_audio->set_listener(listener);
+                }
+                foliage_canopy_evidence_.begin_frame(2);
+                scene_foliage_audio_.update(*script_voice_audio,
+                    preview->scene(),wind_frame,
+                    {float(position.x),float(position.y),float(position.z)},
+                    exposure,[this](std::string const& asset) {
+                        return foliage_canopy_evidence_.verified(
+                            script_assets.get(),asset);
+                    },[this,position](NorthStarAudioVector3 source,
+                                     std::size_t ignore_index) {
+                        auto const ear=NorthStarAudioVector3{
+                            float(position.x),float(position.y),float(position.z)};
+                        if(!preview || !preview->supports_channel_queries())
+                            return acoustics::AcousticResult{};
+                        return acoustics::propagate(source,ear,
+                            [this,ignore_index](NorthStarAudioVector3 a,
+                                NorthStarAudioVector3 b)
+                                ->std::optional<acoustics::AcousticHit> {
+                                auto const hit=preview->raycast_channel(
+                                    {a.x,a.y,a.z},{b.x,b.y,b.z},2u,false,
+                                    ignore_index);
+                                if(!hit || hit->response!=2u)return std::nullopt;
+                                return acoustics::AcousticHit{
+                                    acoustics::from_physics_material(hit->material_id),
+                                    hit->fraction};
+                            });
+                    });
+            }catch(std::exception const& error) {
+                if(!scene_foliage_audio_warned_) {
+                    scene_foliage_audio_warned_=true;
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.audio.foliage] %s\n",error.what());
+                }
+                try {scene_foliage_audio_.reset(script_voice_audio.get());}
+                catch(...) {}
+            }
+        }else if(scene_foliage_audio_.voice_count()) {
+            scene_foliage_audio_.reset(script_voice_audio.get());
+        }
+        if(script_runtime && !script_suspended && !simulation_paused && !script_paused) {
+            const auto observer=sky_environment_.observer();
+            const auto wind=wind_frame.at(observer.x,observer.z);
+            const auto events=wind_events_.update(wind,sky_dt);
+            if(events.changed) {
+                const auto payload="{"+wind_json_fields(wind)+
+                    ",\"position\":{\"x\":"+std::to_string(observer.x)+
+                    ",\"y\":"+std::to_string(observer.y)+
+                    ",\"z\":"+std::to_string(observer.z)+"}"+
+                    ",\"simulationSeconds\":"+std::to_string(wind_frame.seconds)+
+                    ",\"gusting\":"+(events.gusting?"true":"false")+"}";
+                try {
+                    script_runtime->emit_event("environment.wind.changed",payload);
+                    if(events.gust_changed)
+                        script_runtime->emit_event("environment.wind.gust",payload);
+                } catch(std::exception const& error) {
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.environment] Wind event: %s\n",error.what());
+                }
             }
         }
         // GPU Sky providers receive a fixed-size uniform every frame;
@@ -258,7 +653,7 @@
             try {
                 graphics->set_sky_environment(sky_environment_);
             } catch(std::exception const& error) {
-                std::fprintf(stderr,"[WARN] [engine.sky] Sky presentation: %s\n",
+                northstarcpp::diagnostics::console::logf("[WARN] [engine.sky] Sky presentation: %s\n",
                     error.what());
             }
         }
@@ -267,7 +662,7 @@
             try { advance_scene_animations(seconds); }
             catch(std::exception const& error) {
                 OutputDebugStringA(error.what());
-                std::fprintf(stderr,"Project animation update failed: %s\n",error.what());
+                northstarcpp::diagnostics::console::logf("Project animation update failed: %s\n",error.what());
                 script_suspended=true;
             }
         }
@@ -377,7 +772,9 @@
             auto const& active_scene=gizmo_scene?*gizmo_scene:*authored;
             auto const overlay=editor ? std::optional<ViewportGizmo>(active_gizmo(active_scene)) :
                 std::optional<ViewportGizmo>{};
-            frame_profile.measure(diagnostics::FrameStage::rendering, [&] { graphics->draw(active_scene, selected_index(), false,
+            frame_profile.measure(diagnostics::FrameStage::rendering, [&] {
+                if(!scene_frame_publishable())return;
+                graphics->draw(active_scene, selected_index(), false,
                            nullptr,nullptr,false,editor ? &editor_camera.pose : nullptr,
                            (preview && terrain_config_enabled &&
                             terrain_follow_entity=="CITYROOT Bastion"
@@ -400,9 +797,13 @@
             if (!simulation_paused && !script_suspended)
                 frame_profile.measure(diagnostics::FrameStage::physics, [&] {
                     update_ai_motors(seconds);
-                    preview->step(seconds,script_move_x,script_move_z);
-                    update_ai_animations(seconds);
-                    publish_player_motion_events(seconds);
+                    auto const receipt=preview->step_tracked(
+                        seconds,script_move_x,script_move_z);
+                    if(receipt)
+                        update_ai_animations(float(receipt.integrated_seconds));
+                    publish_fixed_receipt(receipt);
+                    if(receipt)publish_player_motion_events(
+                        float(receipt.integrated_seconds),script_move_x,script_move_z);
                     advance_vehicles(seconds);
                     // Same-frame vehicle passenger sync: once Jolt has moved
                     // CityRoot, refresh scene parts from the *new* pose
@@ -415,35 +816,12 @@
                 });
             update_script_camera(script_paused ? 0.f : seconds);
             update_cinematic_postfx();
-            vehicle_visual_scene_scratch=preview->scene();
-            Scene& visual=vehicle_visual_scene_scratch;
-            frame_profile.measure(diagnostics::FrameStage::animation,[&] {
-                apply_vehicle_visuals(visual);
-                sync_vehicle_seat_ik(visual);
-            });
-            for (auto const& [index,color]:script_object_colors)
-                if (index<visual.objects.size()) visual.objects[index].color=color;
-            apply_ai_visual_facing(visual);
-            apply_scene_animation_visuals(visual);
-            for(auto const& [id,payload]:script_model_visual_modes)
-                visual.components.push_back(
-                    {id,"engine.model.visual_mode",1,payload});
-            for(auto const& [id,ref]:script_model_animations) {
-                auto found=std::find_if(visual.components.begin(),
-                    visual.components.end(),[&](auto const& component) {
-                        return component.entity_id==id &&
-                            component.type=="engine.model.animation" &&
-                            component.version==1;
-                    });
-                if(found!=visual.components.end())found->payload=ref;
-                else visual.components.push_back(
-                    {id,"engine.model.animation",1,ref});
-            }
-            for(auto const& [id,payload]:script_model_bone_attachments)
-                visual.components.push_back({id,"engine.model.bone_attachment",1,payload});
+            auto const& visual=prepare_runtime_visual_scene(frame_profile,true);
             frame_profile.measure(diagnostics::FrameStage::scene_streaming, [&] { update_scene_world(seconds); });
             apply_script_character(visual,script_paused ? 0.f : seconds);
-            frame_profile.measure(diagnostics::FrameStage::rendering, [&] { graphics->draw(visual,-2,false,preview.get(),nullptr,script_paused,
+            frame_profile.measure(diagnostics::FrameStage::rendering, [&] {
+                if(!scene_frame_publishable())return;
+                graphics->draw(visual,-2,false,preview.get(),nullptr,script_paused,
                            fps_camera ? &fps_pose : nullptr,(preview && terrain_config_enabled &&
                             terrain_follow_entity=="CITYROOT Bastion"
                             ?nullptr:scene_streaming.world()),false,
@@ -459,8 +837,12 @@
                 for (auto const index : fps->moving_indices())
                     preview->move_static(index, fps->moving_position(index));
                 auto const m = fps->movement(x,z);
-                frame_profile.measure(diagnostics::FrameStage::physics, [&] { preview->step(seconds,m.x,m.z); });
-                publish_player_motion_events(seconds);
+                frame_profile.measure(diagnostics::FrameStage::physics, [&] {
+                    auto const receipt=preview->step_tracked(seconds,m.x,m.z);
+                    publish_fixed_receipt(receipt);
+                    if(receipt)publish_player_motion_events(
+                        float(receipt.integrated_seconds),m.x,m.z);
+                });
                 if (!config.explore && (state.mouse_buttons[0] ||
                     std::any_of(std::begin(state.gamepads),std::end(state.gamepads),
                         [](auto const& p) {return p.connected && p.right_trigger > 0.35f;})))
@@ -491,7 +873,9 @@
             fps->tint(visual);
             frame_profile.measure(diagnostics::FrameStage::scene_streaming, [&] { update_scene_world(seconds); });
             apply_script_character(visual,fps_menu_visible ? 0.f : seconds);
-            frame_profile.measure(diagnostics::FrameStage::rendering, [&] { graphics->draw(visual,-2,false,preview.get(),fps.get(),fps_menu_visible,
+            frame_profile.measure(diagnostics::FrameStage::rendering, [&] {
+                if(!scene_frame_publishable())return;
+                graphics->draw(visual,-2,false,preview.get(),fps.get(),fps_menu_visible,
                            fps_camera ? &fps_pose : nullptr,(preview && terrain_config_enabled &&
                             terrain_follow_entity=="CITYROOT Bastion"
                             ?nullptr:scene_streaming.world()),
@@ -502,32 +886,32 @@
                                 : std::array<std::string,4>{}); });
             update_fps_title();
         } else {
+            float physics_seconds=0.f;
             if(!simulation_paused)
                 frame_profile.measure(diagnostics::FrameStage::physics, [&] {
                     update_ai_motors(seconds);
-                    preview->step(seconds,scripted_game ? script_move_x : x,
+                    auto const receipt=preview->step_tracked(seconds,
+                        scripted_game ? script_move_x : x,
                                   scripted_game ? script_move_z : z);
-                    update_ai_animations(seconds);
+                    if(receipt) {
+                        physics_seconds=float(receipt.integrated_seconds);
+                        update_ai_animations(physics_seconds);
+                    }
+                    publish_fixed_receipt(receipt);
                 });
-            if(!simulation_paused && !script_suspended)
-                publish_player_motion_events(seconds);
+            if(physics_seconds>0.f && !script_suspended)
+                publish_player_motion_events(physics_seconds,scripted_game ? script_move_x : x,
+                    scripted_game ? script_move_z : z);
             if(!simulation_paused && !script_suspended)
                 frame_profile.measure(diagnostics::FrameStage::physics,[&] {
                     advance_vehicles(seconds);
                 });
             frame_profile.measure(diagnostics::FrameStage::scene_streaming, [&] { update_scene_world(seconds); });
-            vehicle_visual_scene_scratch=preview->scene();
-            Scene& visual=vehicle_visual_scene_scratch;
-            frame_profile.measure(diagnostics::FrameStage::animation,[&] {
-                apply_vehicle_visuals(visual);
-                sync_vehicle_seat_ik(visual);
-            });
-            for (auto const& [index,color]:script_object_colors)
-                if (index<visual.objects.size()) visual.objects[index].color=color;
-            apply_ai_visual_facing(visual);
-            apply_scene_animation_visuals(visual);
+            auto const& visual=prepare_runtime_visual_scene(frame_profile,false);
             apply_script_character(visual,seconds);
-            frame_profile.measure(diagnostics::FrameStage::rendering, [&] { graphics->draw(visual,-2,false,preview.get(),
+            frame_profile.measure(diagnostics::FrameStage::rendering, [&] {
+                if(!scene_frame_publishable())return;
+                graphics->draw(visual,-2,false,preview.get(),
                            nullptr,false,nullptr,(preview && terrain_config_enabled &&
                             terrain_follow_entity=="CITYROOT Bastion"
                             ?nullptr:scene_streaming.world()),
@@ -538,5 +922,23 @@
                                 : std::array<std::string,4>{}); });
         }
         sample_gpu_frame();
+        // Poll after presentation (D3D12 usually ready immediately; Vulkan
+        // may finish on a later frame). Never block the normal Player.
+        if(qa_ui_capture_requested_ && !qa_ui_capture_finished_ && graphics) {
+            try {
+                if(auto frame=graphics->read_scene_frame_capture()) {
+                    ui_gpu_capture_qa::write_bmp(
+                        fs::u8path(qa_capture_path),*frame);
+                    qa_ui_capture_finished_=true;
+                    northstarcpp::diagnostics::console::logf(
+                        "[INFO] [engine.ui.qa] final_frame_saved path=%s size=%ux%u\n",
+                        qa_capture_path,frame->width,frame->height);
+                }
+            }catch(std::exception const& error) {
+                qa_ui_capture_finished_=true;
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.ui.qa] GPU capture failed: %s\n",error.what());
+            }
+        }
         frame_profile.measure(diagnostics::FrameStage::asset_streaming, [&] { update_asset_zones(); });
     }

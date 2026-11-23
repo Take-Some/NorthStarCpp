@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf8'?>
+<Character version="1" prefab="prefabs/characters/ellie.nprefab">
+  <Resources model="characters/ellie/models/ellie.ydd" skeleton="characters/ellie/models/ellie.ymt" material="characters/ellie/materials/ellie.ymat" textures="characters/ellie/textures/ellie.ytd" animationLibrary="characters/ellie/animations/animations.xml" />
+  <States idle="idle" walking="walk" running="run" sprinting="sprint" jumping="jump" falling="fall" landingSoft="land_soft" landingMedium="land_medium" landingHard="land_hard" crouching="crouch_idle" />
+</Character>

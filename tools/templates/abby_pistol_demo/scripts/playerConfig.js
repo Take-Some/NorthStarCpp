@@ -3,92 +3,17 @@
 //
 // Edit the resources, controls and camera settings here. Engine runtime code
 // never refers to this model or its animation names.
-import { Player, Keys } from "@northstar/engine";
+import { Player, Keys, Assets } from "@northstar/engine";
 
-// 1. OPTIONAL CHARACTER VISUAL: model, rig, appearance and animation.
- // This configuration associates a reusable Abby prefab with this demo Pawn.
- // Abby itself does not become a player or require a weapon.
-// Namespaced bundle; all resources are visible under Content / characters / abby.
-// Switching characters only requires changing this namespace and clip mapping.
-const characterRoot = "characters/abby";
-const characterAssets = {
-    model: `${characterRoot}/models/abby.ydd`,
-    skeleton: `${characterRoot}/models/abby.ymt`,
-    material: `${characterRoot}/materials/abby.ymat`,
-    textures: `${characterRoot}/textures/abby.ytd`,
-    animations: [
-        {
-            name: "idle",
-            source: `${characterRoot}/animations/mm-explore.ycd`,
-            clip: "abby-mm-explore-idle"
-        },
-        {
-            name: "walk",
-            source: `${characterRoot}/animations/mm-explore.ycd`,
-            clip: "abby-mm-explore-walk-loop-fw"
-        },
-        {
-            name: "run",
-            source: `${characterRoot}/animations/mm-explore.ycd`,
-            clip: "abby-mm-explore-run-loop-fw"
-        },
-        {
-            name: "sprint",
-            source: `${characterRoot}/animations/mm-explore.ycd`,
-            clip: "abby-mm-explore-sprint-loop-fw"
-        },
-        {
-            name: "jump",
-            source: `${characterRoot}/animations/traversal.ycd`,
-            clip: "abby-ground-jump-run"
-        },
-        {
-            name: "fall",
-            source: `${characterRoot}/animations/fall-medium.ycd`,
-            clip: "abby-fall-medium"
-        }
-    ]
-};
-
-// 2. GAMEPLAY: the root classes read this configuration automatically.
+// The character prefab supplies all presentation assets and animations.
 Player.configure({
     enabled: true,
     // Camera Rig component owns eye height and field of view.
 
     character: {
-        // One visual prefab for both camera modes; no second Abby entity.
-        // This remains independent of Pawn, Camera Rig and equipped weapons.
-        prefab: "prefabs/characters/abby.nprefab",
-        // True first-person presentation: original full body remains at the Pawn.
-        // The independent camera is at Abby's eyes; no mesh displacement.
-        // The head alone is hidden locally to prevent self-occlusion.
-        // Weapon held ready: in front of the torso, below the eye.
-        // All distances are metres in the camera frame. These authored
-        // values are consumed by the generic two-bone grip solver.
+        prefab: "prefabs/characters/female_urban_01.nprefab",
         firstPersonViewmodel: {forward:0.52,drop:0.24,right:0.12,armPitch:0},
-        resources: characterAssets,
-        states: {
-            idle: "idle",
-            // The renderer adds a generic two-hand attachment overlay; the
-            // authored exploration clip remains a lower-body base layer.
-            armed_third_person_pistol: "idle",
-            armed_first_person_pistol: "idle",
-            walking: "walk",
-            running: "run",
-            sprinting: "sprint",
-            jumping: "jump",
-            falling: "fall"
-        },
-        // Speeds reconstructed from stance-foot motion in Abby's in-place YCD.
-        // This is measured animation motion, not a verified runtime game constant.
-        locomotion: {
-            walkSpeed: 1.48, runSpeed: 2.95, sprintSpeed: 4.44,
-            walkToRun: 2.215, runToSprint: 3.695,
-            movementThreshold: 0.20, hysteresis: 0.18,
-            smoothingSeconds: 0.12,
-            minPlaybackRate: 0.65, maxPlaybackRate: 1.5
-        },
-        renderedByProject: true // Native YDD/YMT scene renderer on D3D12
+        renderedByProject: true
     },
 
     // 3. CAMERA: switch with V; zoom with the mouse wheel in third person.
@@ -138,12 +63,12 @@ Player.configure({
     weapon: {
         enabled: true,
         displayName: "Pistol",
-        prefab: "prefabs/weapon/pistol.nprefab",
-        // Generic socket, resolved against the active Abby skeletal pose.
+        prefab: "prefabs/weapon/pistol.nprefab", // One model for world and equipped states
+        // Generic socket, resolved against the active humanoid skeleton pose.
         // The local weapon grip pivot can be tuned in the project without
         // recompiling NorthStarCPP; it never follows a free camera offset.
         grip: {
-            bone: "r_hand_prop_attachment",
+            bone: "WeaponRight",
             offset: {x:0,y:0,z:0},
             // TPS socket-space calibration after the YDD/YMT basis fix.
             // Gun-local +Z points along the character's forward direction.
@@ -164,13 +89,16 @@ Player.configure({
         reserveAmmo: 72,
         roundsPerSecond: 5,
         reloadSeconds: 1.80,
-        animations: {
-            dictionary: "animations/weapon/pistol/military-pistol.ycd",
-            idle: "idle",
-            fire: "p-fire",
-            reload: "p-reload",
-            empty: "p-semiauto-empty"
-        },
+        // First-class combat data: damage delivered in the hit event.
+        // Sights remain exact (0 degrees); the optional accuracy system
+        // supports authored dispersal for other weapons/attachments.
+        damage: 35,
+        minimumDamage: 16,
+        damageFalloffStart: 25,
+        damageFalloffEnd: 95,
+        accuracyDegrees: 0,
+        aimAccuracyDegrees: 0,
+        animations: Assets.weaponAnimations("pistol"),
         range: 110,
         // Weapon-local barrel exit, relative to the animated pistol pivot.
         // This is authored geometry metadata, never a camera offset.
@@ -178,7 +106,7 @@ Player.configure({
         muzzleLocal: {x:0,y:0.0738,z:0.238},
         // Gun-local port position, resolved through the active weapon socket;
         // not a camera-based approximation. Calibrate in WeaponLab.
-        ejectionLocal: {x:0.047,y:0.064,z:0.035},
+        ejectionLocal: {x:0.011,y:0.085,z:0.095},
         casingType: "pistol",
         shellImpulse: 1.0,
         // Common weapon angular recoil, plus a short camera impulse.
@@ -215,6 +143,6 @@ Player.configure({
     session: {
         pauseKey: Keys.Escape,
         exitKey: Keys.F10,
-        title: "Abby Pistol Demo | WASD move | Mouse aim | LMB fire | RMB aim | R reload | V camera"
+        title: "Female Urban Pistol Demo | WASD move | Mouse aim | LMB fire | RMB aim | R reload | V camera"
     }
 });

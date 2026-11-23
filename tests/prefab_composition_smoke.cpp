@@ -208,7 +208,7 @@ int main(int argc,char** argv) {
         // Both project copies must remain strict Scene V3 without a
         // special-case lenient parser that could misread other prefabs.
         for(auto const& project:{"NorthStarFirstPersonPlatform","KaylaNightCity"}) {
-            auto const project_dir=repo/"Projects"/project;
+            auto const project_dir=repo.parent_path()/"Projects"/project;
             auto const bus=load_scene(project_dir/"prefabs/mahir_mt28.nprefab");
             require(bus.version==3 && bus.objects.size()==65,
                     "MT28 prefab failed Scene V3 parsing or lost entities");
@@ -449,7 +449,7 @@ int main(int argc,char** argv) {
         prefab.objects.push_back(instance);
         validate_scene(prefab);
         AssetManager assets;
-        assets.mount_content_assets(repo/"Projects/NorthStarFirstPersonPlatform"/"assets");
+        assets.mount_content_assets(repo.parent_path()/"Projects/NorthStarFirstPersonPlatform"/"assets");
         auto real=pp::load_composition(prefab,assets);
         require(real.visible_objects==2 && real.modeled_objects==2 &&
                 real.missing_assets==0 && real.triangles>30000 &&
@@ -474,7 +474,7 @@ int main(int argc,char** argv) {
                   "shared depth buffer, materials, light and visibility\n";
         // Regression: Abby's attached pistol prefab and model are both
         // loaded from shared engine content, not the project.
-        auto const abby_root=repo/"Projects/AbbyPistolDemo";
+        auto const abby_root=repo.parent_path()/"Projects/AbbyPistolDemo";
         require(!fs::is_regular_file(
                     abby_root/"assets/models/weapon/pistol/pistol.ydd"),
                 "QA requires a shared pistol, not project-local duplicate");

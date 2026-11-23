@@ -1,0 +1,120 @@
+{
+  "schema": "northstar.character.v1",
+  "id": "characters/abby",
+  "display_name": "Abby",
+  "model": "characters/abby/models/abby.ydd",
+  "skeleton": "characters/abby/models/abby.ymt",
+  "appearance": {
+    "material": "characters/abby/materials/abby.ymat",
+    "textures": "characters/abby/textures/abby.ytd"
+  },
+  "animations": [
+    {
+      "state": "weapon_pistol_idle",
+      "source": "animations/weapon/pistol/military-pistol.ycd",
+      "clip": "idle"
+    },
+    {
+      "state": "weapon_pistol_fire",
+      "source": "animations/weapon/pistol/military-pistol.ycd",
+      "clip": "p-fire"
+    },
+    {
+      "state": "weapon_pistol_reload",
+      "source": "animations/weapon/pistol/military-pistol.ycd",
+      "clip": "p-reload"
+    },
+    {
+      "state": "weapon_pistol_empty",
+      "source": "animations/weapon/pistol/military-pistol.ycd",
+      "clip": "p-semiauto-empty"
+    },
+    {
+      "state": "reload_pistol",
+      "source": "animations/weapon/pistol/military-pistol.ycd",
+      "clip": "p-reload"
+    },
+    {
+      "state": "idle",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-idle"
+    },
+    {
+      "state": "walk",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-walk-loop-fw"
+    },
+    {
+      "state": "run",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-run-loop-fw"
+    },
+    {
+      "state": "sprint",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-sprint-loop-fw"
+    },
+    {
+      "state": "jump",
+      "source": "characters/abby/animations/traversal.ycd",
+      "clip": "abby-ground-jump-run"
+    },
+    {
+      "state": "fall",
+      "source": "characters/abby/animations/fall-medium.ycd",
+      "clip": "abby-fall-medium"
+    },
+    {
+      "state": "walk_backward",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-walk-loop-bkwd-180"
+    },
+    {
+      "state": "run_backward",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-run-loop-bkwd-180"
+    },
+    {
+      "state": "walk_strafe_left",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-walk-loop-fw-90l"
+    },
+    {
+      "state": "walk_strafe_right",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-walk-loop-fw-90r"
+    },
+    {
+      "state": "run_strafe_left",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-run-loop-fw-90l"
+    },
+    {
+      "state": "run_strafe_right",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-run-loop-fw-90r"
+    },
+    {
+      "state": "land_soft",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-soft-landing^explore-idle"
+    },
+    {
+      "state": "land_medium",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-med-landing^explore-idle"
+    },
+    {
+      "state": "land_hard",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-hard-landing^explore-idle"
+    },
+    {
+      "state": "crouch_idle",
+      "source": "characters/abby/animations/mm-explore.ycd",
+      "clip": "abby-mm-explore-crouch-idle^explore-idle"
+    }
+  ],
+  "animation_library": "characters/abby/animations/animations.xml",
+  "generated_from": "characters/abby/character.xml"
+}

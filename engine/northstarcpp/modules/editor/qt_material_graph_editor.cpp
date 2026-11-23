@@ -1,10 +1,16 @@
 #include "qt_material_graph_editor.hpp"
+#include "qt_material_graph_document_defaults.hpp"
 #include "qt_material_authoring.hpp"
 #include "qt_material_function_editor.hpp"
+#include "qt_material_node_visual.hpp"
+#include "../material/material_expression_registry.hpp"
 #include <QFile>
 #include <QFileInfo>
 #include <northstarcpp/material.hpp>
 #include <QAction>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QPlainTextEdit>
 #include <QApplication>
 #include <QClipboard>
 #include <QColorDialog>
@@ -18,9 +24,13 @@
 #include <QTimer>
 #include <QFrame>
 #include <QToolButton>
+#include <QTabWidget>
 #include <QSignalBlocker>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QKeyEvent>
+#include <QCursor>
+#include <QWidgetAction>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
 #include <QGraphicsRectItem>
@@ -34,6 +44,10 @@
 #include <QJsonValue>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QLabel>
 #include <QLineF>
 #include <QMenu>
@@ -54,22 +68,90 @@
 
 namespace northstarcpp::editor {
 namespace {
-QStringList const operations{
-    "parameter","texture","scalar","vector2","vector3","color",
-    "add","multiply","lerp","dot","one_minus","saturate",
-    "normalize","component","cast","function"};
-QStringList const materialOutputs{
-    "base_color","roughness","metallic","emissive","opacity"};
+using material_graph_defaults::materialOutputs;
+using material_graph_defaults::starter;
+constexpr auto materialOperationMime="application/x-northstar-material-expression";
+QStringList const operations=[] {
+    QStringList result;
+    for(auto const& entry:northstarcpp::material_expressions::definitions)
+        if(entry.palette)
+            result.append(QString::fromLatin1(entry.operation.data(),
+                                              int(entry.operation.size())));
+    return result;
+}();
 QStringList const textureSlots{
     "base_color","normal","roughness","metallic","emissive"};
+QString sourceNodeId(QString const& reference) {
+    auto const dot=reference.indexOf('.');
+    return dot<0?reference:reference.left(dot);
+}
+QString sourceOutputPort(QString const& reference) {
+    auto const dot=reference.indexOf('.');
+    return dot<0?QString{}:reference.mid(dot+1);
+}
 QStringList const parameters{
     "base_color","roughness","metallic","opacity","uv"};
 QStringList inputs(QString const& op) {
-    if(op=="add" || op=="multiply" || op=="dot")return {"a","b"};
-    if(op=="lerp")return {"a","b","t"};
-    if(op=="one_minus" || op=="saturate" || op=="normalize" ||
-       op=="component" || op=="cast")return {"a"};
-    return {};
+    if(op=="get_attribute")return {"a"};
+    if(op=="make_attributes")
+        return {"base_color","roughness","metallic","emissive","opacity",
+                "ambient_occlusion","clearcoat","sheen","normal"};
+    if(op=="set_attributes")
+        return {"a","base_color","roughness","metallic","emissive",
+                "opacity","ambient_occlusion","clearcoat","sheen","normal"};
+    using northstarcpp::material_expressions::Pins;
+    auto const* definition=northstarcpp::material_expressions::find(
+        op.toStdString());
+    if(!definition)return {};
+    switch(definition->inputs) {
+    case Pins::Unary:return {"a"};
+    case Pins::Binary:return {"a","b"};
+    case Pins::Ternary:return {"a","b","t"};
+    default:return {};
+    }
+}
+QString paletteTitle(QString const& op) {
+    if(op=="parameter")return "Parameter";
+    if(op=="texture")return "Texture Sample";
+    if(op=="scalar")return "Scalar Constant";
+    if(op=="color")return "Color / Vector4";
+    if(op=="function")return "Material Function";
+    if(op=="static_switch")return "Static Switch Parameter";
+    if(op=="make_attributes")return "Make Material Attributes";
+    if(op=="get_attribute")return "Get Material Attribute";
+    if(op=="set_attributes")return "Set Material Attributes";
+    if(op=="blend_attributes")return "Blend Material Attributes";
+    if(op=="layer_stack")return "Material Layer Stack";
+    if(op=="component")return "Component Mask";
+    if(op=="cast")return "Cast / Convert";
+    if(op=="subtract")return "Subtract";
+    if(op=="divide")return "Divide";
+    if(op=="min")return "Min";
+    if(op=="max")return "Max";
+    if(op=="power")return "Power";
+    if(op=="clamp")return "Clamp";
+    if(op=="abs")return "Absolute Value";
+    if(op=="floor")return "Floor";
+    if(op=="ceil")return "Ceil";
+    if(op=="frac")return "Fraction";
+    if(op=="sine")return "Sine";
+    if(op=="cosine")return "Cosine";
+    if(op=="sqrt")return "Square Root";
+    if(op=="length")return "Vector Length";
+    if(op=="distance")return "Distance";
+    if(op=="cross")return "Cross Product";
+    if(op=="step")return "Step";
+    if(op=="smoothstep")return "Smoothstep";
+    if(op=="lerp")return "Linear Interpolate";
+    if(op=="dot")return "Dot Product";
+    if(op=="one_minus")return "One Minus";
+    if(op=="saturate")return "Saturate";
+    if(op=="normalize")return "Normalize";
+    if(op=="vector2")return "Vector2 Constant";
+    if(op=="vector3")return "Vector3 Constant";
+    if(op=="add")return "Add";
+    if(op=="multiply")return "Multiply";
+    return op;
 }
 QString nodeTitle(QJsonObject const& node) {
     QString const op=node.value("op").toString();
@@ -77,10 +159,38 @@ QString nodeTitle(QJsonObject const& node) {
     if(op=="texture")return "Texture: "+node.value("slot").toString();
     if(op=="function")return "Function: "+QFileInfo(node.value("path").toString()).completeBaseName()+" / "+node.value("output").toString();
     if(op=="function_input")return "Input: "+node.value("name").toString();
+    if(op=="static_switch")
+        return "Static Switch: "+node.value("parameter").toString("Default")+
+            (node.value("value").toBool(false)?" (True)":" (False)");
+    if(op=="get_attribute")
+        return "Get: "+node.value("attribute").toString("base_color");
+    if(op=="make_attributes")return "Make Material Attributes";
+    if(op=="set_attributes")return "Set Material Attributes";
+    if(op=="blend_attributes")return "Blend Material Attributes";
+    if(op=="layer_stack")
+        return "Layer Stack ("+QString::number(node.value("layers").toArray().size())+")";
     if(op=="scalar")return "Scalar: "+QString::number(node.value("value").toDouble(),'g',4);
     if(op=="color")return "Color Constant";
     if(op=="vector2")return "Vector2 Constant";
     if(op=="vector3")return "Vector3 Constant";
+    if(op=="subtract")return "Subtract";
+    if(op=="divide")return "Divide";
+    if(op=="min")return "Min";
+    if(op=="max")return "Max";
+    if(op=="power")return "Power";
+    if(op=="clamp")return "Clamp";
+    if(op=="abs")return "Absolute Value";
+    if(op=="floor")return "Floor";
+    if(op=="ceil")return "Ceil";
+    if(op=="frac")return "Fraction";
+    if(op=="sine")return "Sine";
+    if(op=="cosine")return "Cosine";
+    if(op=="sqrt")return "Square Root";
+    if(op=="length")return "Vector Length";
+    if(op=="distance")return "Distance";
+    if(op=="cross")return "Cross Product";
+    if(op=="step")return "Step";
+    if(op=="smoothstep")return "Smoothstep";
     if(op=="dot")return "Dot Product";
     if(op=="normalize")return "Normalize";
     if(op=="component")return "Component "+node.value("component").toString("x");
@@ -95,6 +205,19 @@ QString nodeTitle(QJsonObject const& node) {
 int estimatedWidth(QJsonArray const& array,QString const& id,
                    QSet<QString> seen={}) {
     if(id.isEmpty()||seen.size()>32||seen.contains(id))return 0;
+    auto const dot=id.indexOf('.');
+    if(dot>0) {
+        auto const base=id.left(dot),port=id.mid(dot+1);
+        if(port=="rgba")return estimatedWidth(array,base,seen);
+        if(port=="r"||port=="g"||port=="b"||port=="a") {
+            for(auto const& raw:array) {
+                auto const candidate=raw.toObject();
+                if(candidate.value("id").toString()==base &&
+                   candidate.value("op").toString()=="texture")return 1;
+            }
+        }
+        return 0;
+    }
     seen.insert(id);
     QJsonObject node;
     for(auto const& raw:array) {
@@ -104,10 +227,19 @@ int estimatedWidth(QJsonArray const& array,QString const& id,
     }
     if(node.isEmpty())return 0;
     QString const op=node.value("op").toString();
+    if(auto const* def=northstarcpp::material_expressions::find(op.toStdString())) {
+        if(auto const w=northstarcpp::material_expressions::width(def->output))
+            return int(w);
+    }
     if(op=="scalar"||op=="dot"||op=="component")return 1;
     if(op=="vector2")return 2;
     if(op=="vector3")return 3;
     if(op=="color"||op=="texture")return 4;
+    if(op=="get_attribute") {
+        auto field=node.value("attribute").toString("base_color");
+        return QStringList{"roughness","metallic","opacity",
+            "ambient_occlusion","clearcoat","sheen"}.contains(field)?1:4;
+    }
     if(op=="parameter") {
         QString value=node.value("parameter").toString();
         if(value=="uv")return 2;
@@ -124,21 +256,49 @@ int estimatedWidth(QJsonArray const& array,QString const& id,
     auto child=[&](QString const& input){
         return estimatedWidth(array,node.value(input).toString(),seen);
     };
-    if(op=="one_minus"||op=="saturate"||op=="normalize")
+    if(op=="static_switch")
+        return child(node.value("value").toBool(false)?"a":"b");
+    if(op=="one_minus"||op=="saturate"||op=="normalize"||
+       op=="abs"||op=="floor"||op=="ceil"||op=="frac"||
+       op=="sine"||op=="cosine"||op=="sqrt")
         return child("a");
-    if(op=="add"||op=="multiply"||op=="lerp") {
+    if(op=="add"||op=="multiply"||op=="subtract"||op=="divide"||
+       op=="min"||op=="max"||op=="power"||op=="lerp"||op=="clamp"||
+       op=="step"||op=="smoothstep") {
         int const a=child("a"),b=child("b");
         if(a<1||b<1 || (a!=b&&a!=1&&b!=1))return 0;
-        return std::max(a,b);
+        auto combined=std::max(a,b);
+        if(op=="clamp"||op=="smoothstep") {
+            int const limit=child("t");
+            if(limit<1 || (limit!=1 && limit!=combined))return 0;
+        }
+        return combined;
     }
     return 0;
 }
 QString sourceTypeLabel(QJsonObject const& node) {
     QString const op=node.value("op").toString();
+    if(auto const* def=northstarcpp::material_expressions::find(op.toStdString())) {
+        using northstarcpp::material_expressions::ValueKind;
+        if(def->output==ValueKind::Scalar)return "Scalar";
+        if(def->output==ValueKind::Vector2)return "Vector2";
+        if(def->output==ValueKind::Vector3)return "Vector3";
+        if(def->output==ValueKind::Vector4)return "Vector4";
+        if(def->output==ValueKind::Attributes)return "Attributes";
+    }
     if(op=="scalar"||op=="component"||op=="dot")return "Scalar";
     if(op=="vector2")return "Vector2";
     if(op=="vector3")return "Vector3";
     if(op=="color"||op=="texture")return "Vector4";
+    if(op=="make_attributes"||op=="set_attributes"||
+       op=="blend_attributes"||op=="layer_stack")
+        return "Attributes";
+    if(op=="get_attribute") {
+        auto field=node.value("attribute").toString("base_color");
+        return QStringList{"roughness","metallic","opacity",
+            "ambient_occlusion","clearcoat","sheen"}.contains(field)?
+            "Scalar":"Vector4";
+    }
     if(op=="parameter") {
         QString const value=node.value("parameter").toString();
         return value=="uv"?"Vector2":value=="base_color"?"Vector4":"Scalar";
@@ -155,15 +315,9 @@ QColor typeColor(QString const& type) {
     if(type=="Vector2")return QColor("#5cc4c8");
     if(type=="Vector3")return QColor("#71a9e0");
     if(type=="Vector4")return QColor("#be94dd");
+    if(type=="Attributes")return QColor("#e3a65c");
     if(type=="Vector")return QColor("#6aaff0");
     return QColor("#eac46e");
-}
-QJsonObject starter() {
-    return QJsonObject{
-        {"nodes",QJsonArray{
-            QJsonObject{{"id","base"},{"op","parameter"},
-                        {"parameter","base_color"},{"x",-140.0},{"y",100.0}}}},
-        {"outputs",QJsonObject{{"base_color","base"}}}};
 }
 QPainterPath wirePath(QPointF const& start,QPointF const& end) {
     QPainterPath path(start);
@@ -171,6 +325,28 @@ QPainterPath wirePath(QPointF const& start,QPointF const& end) {
     path.cubicTo(start+QPointF(d,0),end-QPointF(d,0),end);
     return path;
 }
+// Palette drag/drop uses a dedicated stable native MIME type: no JSON
+// serialization or editor-only graph mutations happen until a valid drop.
+class GraphExpressionPalette final : public QTreeWidget {
+public:
+    explicit GraphExpressionPalette(QWidget* parent):QTreeWidget(parent) {
+        setDragEnabled(true);
+        setDragDropMode(QAbstractItemView::DragOnly);
+        setDefaultDropAction(Qt::CopyAction);
+    }
+protected:
+    void startDrag(Qt::DropActions) override {
+        auto* selected=currentItem();
+        if(!selected)return;
+        auto const operation=selected->data(0,Qt::UserRole).toString();
+        if(!operations.contains(operation))return;
+        auto* drag=new QDrag(this);
+        auto* payload=new QMimeData;
+        payload->setData(materialOperationMime,operation.toUtf8());
+        drag->setMimeData(payload);
+        drag->exec(Qt::CopyAction);
+    }
+};
 class GraphCanvas final : public QGraphicsView {
 public:
     explicit GraphCanvas(MaterialGraphEditor* owner,QGraphicsScene* scene)
@@ -179,12 +355,48 @@ public:
         setViewportUpdateMode(QGraphicsView::BoundingRectViewportUpdate);
         setDragMode(QGraphicsView::RubberBandDrag);
         setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
-        setBackgroundBrush(QColor("#101821"));
+        setBackgroundBrush(QColor("#17191d"));
         setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setAcceptDrops(true);
+        viewport()->setAcceptDrops(true);
         setMinimumHeight(390);
     }
 protected:
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if(event->mimeData()->hasFormat(materialOperationMime)) {
+            event->acceptProposedAction();return;
+        }
+        QGraphicsView::dragEnterEvent(event);
+    }
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        if(event->mimeData()->hasFormat(materialOperationMime)) {
+            event->acceptProposedAction();return;
+        }
+        QGraphicsView::dragMoveEvent(event);
+    }
+    void dropEvent(QDropEvent* event) override {
+        if(event->mimeData()->hasFormat(materialOperationMime)) {
+            const auto operation=QString::fromUtf8(
+                event->mimeData()->data(materialOperationMime));
+            if(operations.contains(operation)) {
+                owner_->addOperationAt(operation,
+                    mapToScene(event->position().toPoint()));
+                event->acceptProposedAction();
+            }else event->ignore();
+            return;
+        }
+        QGraphicsView::dropEvent(event);
+    }
     void mousePressEvent(QMouseEvent* event) override {
+        // A right drag pans; a stationary right click opens the graph menu.
+        if(event->button()==Qt::RightButton) {
+            rightCandidate_=true;
+            suppressContext_=false;
+            rightPress_=event->position().toPoint();
+            last_=rightPress_;
+            event->accept();return;
+        }
         if(event->button()==Qt::MiddleButton) {
             pan_=true;
             last_=event->position().toPoint();
@@ -194,6 +406,11 @@ protected:
         if(event->button()==Qt::LeftButton) {
             int pin=owner_->pinAt(mapToScene(event->position().toPoint()));
             if(pin>=0) {
+                // Alt + left-click disconnects an input without a popup.
+                if(event->modifiers()&Qt::AltModifier) {
+                    owner_->disconnectPin(pin);
+                    event->accept();return;
+                }
                 pending_=pin;
                 pendingStart_=mapToScene(event->position().toPoint());
                 preview_=scene()->addPath(QPainterPath{},
@@ -202,9 +419,32 @@ protected:
                 event->accept();return;
             }
         }
+        if(event->button()==Qt::LeftButton && !heldSpawnOperation_.isEmpty() &&
+           !itemAt(event->position().toPoint())) {
+            owner_->addOperationAt(heldSpawnOperation_,
+                mapToScene(event->position().toPoint()));
+            event->accept();return;
+        }
         QGraphicsView::mousePressEvent(event);
     }
     void mouseMoveEvent(QMouseEvent* event) override {
+        if(rightCandidate_ && (event->buttons()&Qt::RightButton)) {
+            QPoint const current=event->position().toPoint();
+            if(!pan_ && (current-rightPress_).manhattanLength()>5) {
+                pan_=true;
+                suppressContext_=true;
+                setCursor(Qt::ClosedHandCursor);
+            }
+            if(pan_) {
+                QPoint const delta=current-last_;
+                horizontalScrollBar()->setValue(
+                    horizontalScrollBar()->value()-delta.x());
+                verticalScrollBar()->setValue(
+                    verticalScrollBar()->value()-delta.y());
+            }
+            last_=current;
+            event->accept();return;
+        }
         if(pan_) {
             QPoint current=event->position().toPoint();
             QPoint delta=current-last_;
@@ -226,6 +466,12 @@ protected:
         if(event->buttons() & Qt::LeftButton)owner_->refreshWires();
     }
     void mouseReleaseEvent(QMouseEvent* event) override {
+        if(rightCandidate_ && event->button()==Qt::RightButton) {
+            rightCandidate_=false;
+            pan_=false;
+            unsetCursor();
+            event->accept();return;
+        }
         if(pan_ && event->button()==Qt::MiddleButton) {
             pan_=false;unsetCursor();event->accept();return;
         }
@@ -235,12 +481,20 @@ protected:
             int from=pending_;
             pending_=-1;
             if(target>=0 && target!=from)owner_->connectPins(from,target);
+            else if(target<0)
+                owner_->contextMenuFromPin(from,
+                    mapToScene(event->position().toPoint()),
+                    event->globalPosition().toPoint());
             event->accept();return;
         }
         QGraphicsView::mouseReleaseEvent(event);
         if(event->button()==Qt::LeftButton)owner_->moveFinished();
     }
     void contextMenuEvent(QContextMenuEvent* event) override {
+        if(suppressContext_) {
+            suppressContext_=false;
+            event->accept();return;
+        }
         owner_->contextMenu(mapToScene(event->pos()),event->globalPos());
         event->accept();
     }
@@ -252,7 +506,7 @@ protected:
         QGraphicsView::mouseDoubleClickEvent(event);
     }
     void drawBackground(QPainter* painter,QRectF const& visible) override {
-        painter->fillRect(visible,QColor("#131820"));
+        painter->fillRect(visible,QColor("#17191d"));
         auto drawGrid=[&](int step,QColor tint) {
             painter->setPen(QPen(tint,0));
             const auto startX=qreal(std::floor(visible.left()/step))*step;
@@ -263,8 +517,53 @@ protected:
                 painter->drawLine(QPointF(visible.left(),y),QPointF(visible.right(),y));
         };
         if(transform().m11()>=.52)
-            drawGrid(16,QColor(39,47,58));
-        drawGrid(128,QColor(59,69,82));
+            drawGrid(16,QColor(37,40,45));
+        drawGrid(128,QColor(54,58,65));
+    }
+    void keyPressEvent(QKeyEvent* event) override {
+        if((event->key()==Qt::Key_Tab || event->key()==Qt::Key_Space) &&
+           event->modifiers()==Qt::NoModifier) {
+            auto local=viewport()->mapFromGlobal(QCursor::pos());
+            if(!viewport()->rect().contains(local))
+                local=viewport()->rect().center();
+            owner_->contextMenu(mapToScene(local),viewport()->mapToGlobal(local));
+            event->accept();return;
+        }
+        if(event->modifiers()==Qt::NoModifier ||
+           event->modifiers()==Qt::ShiftModifier) {
+            QString op;
+            switch(event->key()) {
+            case Qt::Key_A: op="add";break;
+            case Qt::Key_M: op="multiply";break;
+            case Qt::Key_D: op="divide";break;
+            case Qt::Key_E: op="power";break;
+            case Qt::Key_O: op="one_minus";break;
+            case Qt::Key_L: op="lerp";break;
+            case Qt::Key_T: op="texture";break;
+            case Qt::Key_S: op="scalar";break;
+            case Qt::Key_V: op="color";break;
+            case Qt::Key_N: op="normalize";break;
+            case Qt::Key_F: op="function";break;
+            case Qt::Key_1: op="scalar";break;
+            case Qt::Key_2: op="vector2";break;
+            case Qt::Key_3: op="vector3";break;
+            case Qt::Key_4: op="color";break;
+            default:break;
+            }
+            if(!op.isEmpty()) {
+                heldSpawnOperation_=op;
+                event->accept();return;
+            }
+        }
+        QGraphicsView::keyPressEvent(event);
+    }
+    void keyReleaseEvent(QKeyEvent* event) override {
+        if(!event->isAutoRepeat())heldSpawnOperation_.clear();
+        QGraphicsView::keyReleaseEvent(event);
+    }
+    void focusOutEvent(QFocusEvent* event) override {
+        heldSpawnOperation_.clear();
+        QGraphicsView::focusOutEvent(event);
     }
     void wheelEvent(QWheelEvent* event) override {
         double next=transform().m11()*(event->angleDelta().y()>0?1.12:1./1.12);
@@ -278,8 +577,12 @@ public:
 private:
     MaterialGraphEditor* owner_;
     bool pan_=false;
+    bool rightCandidate_=false;
+    bool suppressContext_=false;
+    QPoint rightPress_;
     QPoint last_;
     int pending_=-1;
+    QString heldSpawnOperation_;
     QPointF pendingStart_;
     QGraphicsPathItem* preview_=nullptr;
 };
@@ -290,7 +593,7 @@ QJsonObject MaterialGraphEditor::functionDescriptor(QString const& reference) co
     try {
         auto path=material_authoring::resolve_existing(functionRoot_,reference);
         QFile file(QString::fromStdWString(path.wstring()));
-        if(!file.open(QIODevice::ReadOnly)||file.size()>32768)return {};
+        if(!file.open(QIODevice::ReadOnly)||file.size()>northstarcpp::material_graph_limits::max_source_bytes)return {};
         auto doc=QJsonDocument::fromJson(file.readAll());
         if(!doc.isObject() ||
            doc.object().value("schema").toString()!="northstar.material-function.v1")
@@ -319,7 +622,54 @@ QString MaterialGraphEditor::nodePinType(
         }
         return "Numeric";
     }
-    if(node.value("op").toString()!="function")return "Numeric";
+    auto op=node.value("op").toString();
+    if(op=="make_attributes"||op=="set_attributes"||
+       op=="blend_attributes"||op=="layer_stack") {
+        if(input.isEmpty()||input=="a"||input=="b")return "Attributes";
+        if(input=="t"||QStringList{"roughness","metallic",
+            "opacity","ambient_occlusion","clearcoat","sheen"}.contains(input))
+            return "Scalar";
+        return "Vector4";
+    }
+    if(op=="get_attribute")return input.isEmpty()?
+        sourceTypeLabel(node):"Attributes";
+    if(op=="static_switch") {
+        // A Static Switch is polymorphic: unlike numeric switches, it may
+        // choose between two whole Material Attributes bundles. Deduce its
+        // semantic socket type from the connected authored branch. Do not
+        // serialize a fake "type" that can become stale after graph edits.
+        auto const nodes=document_.value("nodes").toArray();
+        for(auto const& branch:{"a","b"}) {
+            QString const ref=node.value(branch).toString();
+            if(ref.isEmpty())continue;
+            for(auto const& raw:nodes) {
+                auto const src=raw.toObject();
+                if(src.value("id").toString()!=ref)continue;
+                auto const sourceOp=src.value("op").toString();
+                if(sourceOp=="make_attributes"||sourceOp=="set_attributes"||
+                   sourceOp=="blend_attributes"||sourceOp=="layer_stack")
+                    return "Attributes";
+                // One additional switch hop is enough for menu-generated
+                // stacks; deeper cases remain compiler-validated.
+                if(sourceOp=="static_switch")
+                    for(auto const& nested:{"a","b"})
+                        for(auto const& innerRaw:nodes) {
+                            auto const inner=innerRaw.toObject();
+                            if(inner.value("id").toString() !=
+                                src.value(nested).toString())continue;
+                            if(QStringList{"make_attributes","set_attributes",
+                                "blend_attributes","layer_stack"}.contains(
+                                    inner.value("op").toString()))
+                                return "Attributes";
+                        }
+            }
+        }
+        return "Numeric";
+    }
+    if(op=="cross")return input.isEmpty()?"Vector3":"Vector3";
+    if(op=="length"||op=="distance")
+        return input.isEmpty()?"Scalar":"Vector";
+    if(op!="function")return "Numeric";
     auto const details=functionDescriptor(node.value("path").toString());
     auto const field=input.isEmpty()?"outputs":"inputs";
     for(auto const& raw:details.value(field).toArray()) {
@@ -343,7 +693,7 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
     auto* toolbar=new QHBoxLayout;
     palette_=new QComboBox(this);
     palette_->setObjectName("materialGraphNodePalette");
-    for(auto const& op:operations)palette_->addItem(nodeTitle({{"op",op}}),op);
+    for(auto const& op:operations)palette_->addItem(paletteTitle(op),op);
     search_=new QLineEdit(this);
     search_->setObjectName("materialGraphNodeSearch");
     search_->setPlaceholderText("Find node...");
@@ -357,46 +707,143 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
     auto* reset=new QPushButton("Reset",this);
     auto* enable=new QPushButton("Enable Graph",this);
     auto* verify=new QPushButton("Validate",this);
+    auto* source=new QPushButton("HLSL Source",this);
+    source->setObjectName("materialGraphShaderSourceButton");
+    source->setToolTip("Inspect validated graph expressions emitted by NorthStar");
     auto* frameAll=new QPushButton("Fit Graph",this);
     auto* frameSelected=new QPushButton("Focus",this);
+    auto* findButton=new QPushButton("Find Results",this);
+    findButton->setObjectName("materialGraphFindResultsButton");
+    findButton->setCheckable(true);
     auto* snap=new QCheckBox("Snap 16",this);
     snap->setObjectName("materialGraphSnapToGrid");
     snap->setChecked(true);
-    for(QWidget* control:std::initializer_list<QWidget*>{search_,palette_,add,remove,
-                           groupButton,back,forward,reset,enable,verify,
-                           frameAll,frameSelected,snap})toolbar->addWidget(control);
+    previewSelected_=new QCheckBox("Preview Node (GPU)",this);
+    previewSelected_->setObjectName("materialGraphPreviewSelectedNode");
+    previewSelected_->setToolTip("Preview the selected expression on the live GPU material; never changes YMAT outputs.");
+    // Separate high-frequency graph actions from authoring controls.
+    layout->setContentsMargins(8,8,8,6);
+    layout->setSpacing(6);
+    setStyleSheet(
+        "QWidget#northstarMaterialGraphEditor{background:#121920;color:#dbe7f1;}"
+        "QPushButton{background:#23303e;color:#dbe7f1;"
+        " border:1px solid #3c5062;border-radius:4px;padding:6px 10px;}"
+        "QPushButton:hover{border-color:#6fb2e1;background:#2b4154;}"
+        "QPushButton:pressed{background:#36536c;}"
+        "QLineEdit,QComboBox{background:#1b2936;color:#dbe7f1;"
+        " border:1px solid #3c5062;border-radius:4px;padding:5px;}"
+        "QLineEdit:focus,QComboBox:focus{border-color:#79b9e8;}"
+        "QSplitter::handle{background:#314253;}");
+    auto* title=new QLabel("MATERIAL GRAPH",this);
+    title->setStyleSheet(
+        "color:#89c4e7;font-weight:800;font-size:12px;letter-spacing:1.4px");
+    toolbar->addWidget(title);
+    toolbar->addStretch();
+    for(QWidget* control:std::initializer_list<QWidget*>{
+        enable,verify,previewSelected_,findButton,frameAll})
+        toolbar->addWidget(control);
+    auto* toolsToggle=new QToolButton(this);
+    toolsToggle->setObjectName("materialGraphToolsToggle");
+    toolsToggle->setCheckable(true);
+    toolsToggle->setText("Graph Tools");
+    toolsToggle->setToolTip("Show or hide extended graph editing tools");
+    toolbar->addWidget(toolsToggle);
     layout->addLayout(toolbar);
+    auto* toolsPanel=new QWidget(this);
+    toolsPanel->setObjectName("materialGraphToolsPanel");
+    auto* editRow=new QHBoxLayout(toolsPanel);
+    editRow->setContentsMargins(1,0,1,0);
+    editRow->setSpacing(5);
+    editRow->addWidget(source);
+    editRow->addWidget(frameSelected);
+    editRow->addWidget(snap);
+    auto* paletteLabel=new QLabel("EXPRESSION",this);
+    paletteLabel->setStyleSheet("color:#90a5bb;font-size:10px;font-weight:700");
+    editRow->addWidget(paletteLabel);
+    editRow->addWidget(palette_,1);
+    editRow->addWidget(add);
+    editRow->addSpacing(8);
+    for(QWidget* control:std::initializer_list<QWidget*>{
+        remove,groupButton,back,forward,reset})editRow->addWidget(control);
+    editRow->addSpacing(8);
+    editRow->addWidget(search_,1);
+    layout->addWidget(toolsPanel);
+    toolsPanel->setVisible(false);
+    connect(toolsToggle,&QToolButton::toggled,toolsPanel,&QWidget::setVisible);
     scene_=new QGraphicsScene(this);
     scene_->setSceneRect(-650,-450,2050,1300);
     view_=new GraphCanvas(this,scene_);
     view_->setObjectName("materialGraphCanvas");
     auto* workspace=new QSplitter(Qt::Horizontal,this);
     workspace->setObjectName("materialGraphWorkspace");
-    workspace->addWidget(view_);
+    // A native non-mutating Find Results dock alongside the graph canvas.
+    auto* canvasSplit=new QSplitter(Qt::Vertical,workspace);
+    canvasSplit->setObjectName("materialGraphCanvasSplitter");
+    canvasSplit->addWidget(view_);
+    findPanel_=new QWidget(canvasSplit);
+    findPanel_->setObjectName("materialGraphFindResultsPanel");
+    auto* findLayout=new QVBoxLayout(findPanel_);
+    findLayout->setContentsMargins(6,5,6,5);
+    findLayout->setSpacing(4);
+    auto* heading=new QLabel("FIND RESULTS  /  expressions, parameters, assets",findPanel_);
+    heading->setStyleSheet("color:#a6b9cb;font-weight:700;font-size:11px");
+    findLayout->addWidget(heading);
+    findQuery_=new QLineEdit(findPanel_);
+    findQuery_->setObjectName("materialGraphFindQuery");
+    findQuery_->setPlaceholderText("Find name, ID, type, parameter or asset...");
+    findQuery_->setClearButtonEnabled(true);
+    findLayout->addWidget(findQuery_);
+    findResults_=new QTreeWidget(findPanel_);
+    findResults_->setObjectName("materialGraphFindResults");
+    findResults_->setColumnCount(2);
+    findResults_->setHeaderLabels({"Expression / Property","Node ID"});
+    findResults_->setRootIsDecorated(false);
+    findResults_->setAlternatingRowColors(true);
+    findResults_->setMinimumHeight(95);
+    findLayout->addWidget(findResults_,1);
+    canvasSplit->addWidget(findPanel_);
+    canvasSplit->setStretchFactor(0,5);
+    canvasSplit->setStretchFactor(1,1);
+    canvasSplit->setSizes({680,180});
+    findPanel_->hide();
+    workspace->addWidget(canvasSplit);
     auto* sidebar=new QWidget(workspace);
     sidebar->setObjectName("materialGraphRightSidebar");
     auto* sidebarLayout=new QVBoxLayout(sidebar);
-    sidebarLayout->setContentsMargins(4,4,4,4);
-    sidebarLayout->setSpacing(5);
-    auto* libraryTitle=new QLabel("MATERIAL EXPRESSIONS",sidebar);
+    sidebarLayout->setContentsMargins(3,3,3,3);
+    sidebarLayout->setSpacing(2);
+    auto* inspectorTabs=new QTabWidget(sidebar);
+    inspectorTabs->setObjectName("materialGraphInspectorTabs");
+    sidebarLayout->addWidget(inspectorTabs,1);
+    auto* libraryPage=new QWidget(inspectorTabs);
+    auto* libraryLayout=new QVBoxLayout(libraryPage);
+    libraryLayout->setContentsMargins(3,5,3,4);
+    libraryLayout->setSpacing(4);
+    auto* detailsPage=new QWidget(inspectorTabs);
+    auto* detailsLayout=new QVBoxLayout(detailsPage);
+    detailsLayout->setContentsMargins(3,5,3,4);
+    detailsLayout->setSpacing(4);
+    inspectorTabs->addTab(detailsPage,"Details");
+    inspectorTabs->addTab(libraryPage,"Palette");
+    auto* libraryTitle=new QLabel("MATERIAL EXPRESSIONS",libraryPage);
     libraryTitle->setStyleSheet("color:#e9c76a;font-weight:600;padding:5px");
-    sidebarLayout->addWidget(libraryTitle);
-    auto* librarySearch=new QLineEdit(sidebar);
+    libraryLayout->addWidget(libraryTitle);
+    auto* librarySearch=new QLineEdit(libraryPage);
     librarySearch->setObjectName("materialGraphLibrarySearch");
     librarySearch->setPlaceholderText("Search expressions (Space)...");
     librarySearch->setClearButtonEnabled(true);
-    sidebarLayout->addWidget(librarySearch);
-    auto* library=new QTreeWidget(sidebar);
+    libraryLayout->addWidget(librarySearch);
+    auto* library=new GraphExpressionPalette(libraryPage);
     library->setObjectName("materialGraphNodeLibrary");
     library->setHeaderHidden(true);
     library->setRootIsDecorated(true);
     library->setIndentation(14);
     library->setMinimumHeight(130);
-    sidebarLayout->addWidget(library,1);
-    auto* detailsTitle=new QLabel("DETAILS",sidebar);
+    libraryLayout->addWidget(library,1);
+    auto* detailsTitle=new QLabel("NODE DETAILS",detailsPage);
     detailsTitle->setStyleSheet("color:#e9c76a;font-weight:600;padding:5px");
-    sidebarLayout->addWidget(detailsTitle);
-    auto* detailsScroll=new QScrollArea(sidebar);
+    detailsLayout->addWidget(detailsTitle);
+    auto* detailsScroll=new QScrollArea(detailsPage);
     detailsScroll->setObjectName("materialGraphDetailsPanel");
     detailsScroll->setWidgetResizable(true);
     detailsScroll->setMinimumWidth(225);
@@ -416,7 +863,7 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
         for(auto const* entry:entries) {
             QString const op=QString::fromLatin1(entry);
             auto* item=new QTreeWidgetItem(group,QStringList{
-                nodeTitle(QJsonObject{{"op",op}})});
+                paletteTitle(op)});
             item->setData(0,Qt::UserRole,op);
             item->setToolTip(0,"Double-click to add this expression to the graph");
         }
@@ -425,8 +872,13 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
     addLibraryCategory("Input / Constants",
         {"parameter","texture","scalar","vector2","vector3","color"});
     addLibraryCategory("Mathematics",
-        {"add","multiply","lerp","dot","one_minus","saturate","normalize"});
+        {"add","subtract","multiply","divide","min","max","power",
+         "lerp","clamp","dot","one_minus","saturate","normalize",
+         "abs","floor","ceil","frac","sine","cosine","sqrt"});
     addLibraryCategory("Conversions",{"component","cast"});
+    addLibraryCategory("Material Attributes / Layers",
+        {"make_attributes","get_attribute","set_attributes",
+         "blend_attributes","layer_stack","static_switch"});
     addLibraryCategory("Functions",{"function"});
     connect(librarySearch,&QLineEdit::textChanged,this,
         [library](QString const& query) {
@@ -452,11 +904,11 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
         if(!op.isEmpty())
             addNode(op,view_->mapToScene(view_->viewport()->rect().center()));
     });
-    sidebarLayout->addWidget(detailsScroll,2);
+    detailsLayout->addWidget(detailsScroll,1);
     workspace->addWidget(sidebar);
     workspace->setStretchFactor(0,1);
     workspace->setStretchFactor(1,0);
-    workspace->setSizes({920,280});
+    workspace->setSizes({760,265});
     layout->addWidget(workspace,1);
     message_=new QLabel(this);
     message_->setObjectName("materialGraphStatus");
@@ -468,6 +920,23 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
     layout->addWidget(stats_);
     connect(scene_,&QGraphicsScene::selectionChanged,
             this,&MaterialGraphEditor::updateNodeDetails);
+    connect(previewSelected_,&QCheckBox::toggled,this,
+            [this](bool) { updatePreviewSelection(); });
+    connect(findButton,&QPushButton::toggled,this,[this](bool open) {
+        if(findPanel_)findPanel_->setVisible(open);
+        if(open && findQuery_) {
+            updateFindResults();
+            findQuery_->setFocus();
+            findQuery_->selectAll();
+        }
+    });
+    connect(findQuery_,&QLineEdit::textChanged,this,
+            &MaterialGraphEditor::updateFindResults);
+    connect(findResults_,&QTreeWidget::currentItemChanged,this,
+            [this](QTreeWidgetItem* current,QTreeWidgetItem*) {
+        if(current && current->flags().testFlag(Qt::ItemIsSelectable))
+            focusFindResult(current->data(0,Qt::UserRole).toString());
+    });
     connect(frameAll,&QPushButton::clicked,this,&MaterialGraphEditor::focusAll);
     connect(frameSelected,&QPushButton::clicked,
             this,&MaterialGraphEditor::focusSelection);
@@ -500,20 +969,30 @@ MaterialGraphEditor::MaterialGraphEditor(QJsonObject const& graph,QWidget* paren
         emit graphChanged();
         QString error;
         if(validate(&error))setMessage("Graph enabled: ready for material compilation.");
-        else setMessage(error,true);
+        else showDiagnostic(error);
     });
+    connect(source,&QPushButton::clicked,this,
+            &MaterialGraphEditor::showShaderCode);
     connect(verify,&QPushButton::clicked,this,[this] {
         QString error;
         if(validate(&error))
             setMessage(enabled_?
                 "Graph validated by CPU compiler. GPU preview updates on save.":
                 "Graph inactive; click Enable Graph to use it.");
-        else setMessage(error,true);
+        else showDiagnostic(error);
     });
     auto* copyKey=new QShortcut(QKeySequence::Copy,this);
     auto* pasteKey=new QShortcut(QKeySequence::Paste,this);
     auto* deleteKey=new QShortcut(QKeySequence::Delete,view_);
+    auto* duplicateKey=new QShortcut(QKeySequence(Qt::CTRL|Qt::Key_D),view_);
+    duplicateKey->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(duplicateKey,&QShortcut::activated,this,
+            &MaterialGraphEditor::duplicateSelection);
     auto* findKey=new QShortcut(QKeySequence::Find,this);
+    auto* findResultsKey=new QShortcut(
+        QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_F),this);
+    connect(findResultsKey,&QShortcut::activated,findButton,
+            [findButton]{findButton->setChecked(true);});
     auto* spaceKey=new QShortcut(QKeySequence(Qt::Key_Space),view_);
     connect(spaceKey,&QShortcut::activated,librarySearch,
         [librarySearch]{librarySearch->setFocus();librarySearch->selectAll();});
@@ -561,7 +1040,8 @@ void MaterialGraphEditor::applyNodeDetail(QString const& id,QString const& field
         if(node.value(field)==value)return;
         // Do not create unknown attributes in the serialized graph.
         if(field!="value" && field!="parameter" && field!="slot" &&
-           field!="component" && field!="to" && field!="output")return;
+           field!="component" && field!="to" && field!="output" &&
+           field!="attribute" && field!="layers")return;
         node[field]=value;
         nodes.replace(i,node);
         changed=true;
@@ -576,6 +1056,46 @@ void MaterialGraphEditor::applyNodeDetail(QString const& id,QString const& field
         item->setSelected(true);
     }
     updateNodeDetails();
+}
+void MaterialGraphEditor::updateFindResults() {
+    if(!findResults_ || !findQuery_)return;
+    QSignalBlocker block(findResults_);
+    findResults_->clear();
+    const QString query=findQuery_->text().trimmed();
+    int matched=0;
+    for(auto const& raw:document_.value("nodes").toArray()) {
+        auto const node=raw.toObject();
+        auto const id=node.value("id").toString();
+        if(id.isEmpty())continue;
+        const QString title=nodeTitle(node);
+        const QString fields=QStringList{
+            title,id,node.value("op").toString(),
+            node.value("parameter").toString(),
+            node.value("slot").toString(),
+            node.value("path").toString(),
+            node.value("output").toString(),
+            node.value("component").toString(),
+            node.value("to").toString()}.join(' ');
+        if(!query.isEmpty() &&
+           !fields.contains(query,Qt::CaseInsensitive))continue;
+        auto* row=new QTreeWidgetItem(findResults_,{title,id});
+        row->setData(0,Qt::UserRole,id);
+        row->setToolTip(0,"Select this result to frame its live graph node.");
+        if(++matched==500)break; // bounded UI work on very large graphs
+    }
+    if(matched==0) {
+        auto* empty=new QTreeWidgetItem(findResults_,
+            {"No matching expressions",""});
+        empty->setFlags(Qt::ItemIsEnabled);
+    }
+}
+void MaterialGraphEditor::focusFindResult(QString const& nodeId) {
+    if(nodeId.isEmpty() || !view_ || !scene_)return;
+    auto* item=graphics_.value(nodeId,nullptr);
+    if(!item)return; // stale search result after a graph mutation
+    scene_->clearSelection();
+    item->setSelected(true);
+    view_->centerOn(item->sceneBoundingRect().center());
 }
 void MaterialGraphEditor::focusSelection() {
     QRectF bounds;
@@ -593,6 +1113,7 @@ void MaterialGraphEditor::focusAll() {
     view_->fitInView(bounds.adjusted(-110,-100,110,100),Qt::KeepAspectRatio);
 }
 void MaterialGraphEditor::updateNodeDetails() {
+    updatePreviewSelection();
     if(!detailsForm_ || !detailsContent_)return;
     while(detailsForm_->rowCount()>0)detailsForm_->removeRow(0);
     QString id;
@@ -652,6 +1173,10 @@ void MaterialGraphEditor::updateNodeDetails() {
     if(op=="texture")choice("slot",textureSlots,"Texture slot");
     if(op=="component")
         choice("component",{"x","y","z","w"},"Component");
+    if(op=="get_attribute")
+        choice("attribute",materialOutputs.mid(0,9),"Attribute");
+    if(op=="get_attribute")
+        choice("attribute",materialOutputs.mid(0,9),"Attribute");
     if(op=="cast")
         choice("to",{"scalar","vector2","vector3","vector4"},"Output type");
     if(op=="function") {
@@ -663,6 +1188,116 @@ void MaterialGraphEditor::updateNodeDetails() {
         auto* file=new QLabel(node.value("path").toString(),detailsContent_);
         file->setWordWrap(true);
         detailsForm_->addRow("Function",file);
+    }
+    if(op=="layer_stack") {
+        auto const layers=node.value("layers").toArray();
+        auto* help=new QLabel(
+            "Layer order is bottom to top. Each layer is a material-attribute "
+            "bundle; optional masks blend it over the preceding layers. "
+            "Changes are stored in the YMAT graph and participate in Undo/Redo.",
+            detailsContent_);
+        help->setWordWrap(true);
+        detailsForm_->addRow(help);
+        QStringList attributeNodes,numericNodes;
+        for(auto const& value:document_.value("nodes").toArray()) {
+            auto const candidate=value.toObject();
+            auto const key=candidate.value("id").toString();
+            if(key==id || key.isEmpty())continue;
+            auto const type=sourceTypeLabel(candidate);
+            if(type=="Attributes"||
+               candidate.value("op").toString()=="static_switch")
+                attributeNodes.append(key);
+            else numericNodes.append(key);
+        }
+        auto editLayer=[deferred,layers](int index,QString key,QJsonValue value) {
+            auto changed=layers;
+            if(index<0 || index>=changed.size())return;
+            auto entry=changed[index].toObject();
+            entry[key]=value;
+            changed[index]=entry;
+            deferred("layers",changed);
+        };
+        auto chooseNode=[&](QString const& label,QString const& value,
+                           QStringList const& options,int index,
+                           QString field) {
+            auto* combo=new QComboBox(detailsContent_);
+            combo->setObjectName("materialLayer_"+field+"_"+QString::number(index));
+            combo->addItem("None",QString{});
+            for(auto const& entry:options)combo->addItem(entry,entry);
+            auto const selected=combo->findData(value);
+            combo->setCurrentIndex(std::max(0,selected));
+            detailsForm_->addRow(label,combo);
+            connect(combo,QOverload<int>::of(&QComboBox::currentIndexChanged),
+                    this,[combo,index,field,editLayer](int) {
+                editLayer(index,field,combo->currentData().toString());
+            });
+        };
+        for(int i=0;i<layers.size();++i) {
+            auto const entry=layers[i].toObject();
+            auto* row=new QWidget(detailsContent_);
+            auto* buttons=new QHBoxLayout(row);
+            buttons->setContentsMargins(0,0,0,0);
+            auto* enabled=new QCheckBox(
+                "Layer "+QString::number(i+1),row);
+            enabled->setObjectName("materialLayerEnabled_"+QString::number(i));
+            enabled->setChecked(entry.value("enabled").toBool(true));
+            buttons->addWidget(enabled);
+            connect(enabled,&QCheckBox::toggled,this,
+                    [editLayer,i](bool state){
+                editLayer(i,"enabled",state);
+            });
+            auto* up=new QPushButton("Up",row);
+            auto* down=new QPushButton("Down",row);
+            auto* remove=new QPushButton("Remove",row);
+            up->setEnabled(i>0);
+            down->setEnabled(i+1<layers.size());
+            for(auto* button:{up,down,remove})buttons->addWidget(button);
+            auto reorder=[deferred,layers,i](int destination) {
+                if(destination<0||destination>=layers.size())return;
+                auto changed=layers;
+                auto item=changed[i];changed.removeAt(i);
+                changed.insert(destination,item);
+                deferred("layers",changed);
+            };
+            connect(up,&QPushButton::clicked,this,
+                    [reorder,i]{reorder(i-1);});
+            connect(down,&QPushButton::clicked,this,
+                    [reorder,i]{reorder(i+1);});
+            connect(remove,&QPushButton::clicked,this,
+                    [deferred,layers,i] {
+                auto changed=layers;
+                changed.removeAt(i);
+                deferred("layers",changed);
+            });
+            detailsForm_->addRow(row);
+            chooseNode("Attributes",entry.value("node").toString(),
+                       attributeNodes,i,"node");
+            chooseNode("Blend Mask",entry.value("mask").toString(),
+                       numericNodes,i,"mask");
+        }
+        auto* addLayer=new QPushButton("Add Material Layer",detailsContent_);
+        addLayer->setObjectName("materialGraphAddLayer");
+        detailsForm_->addRow(addLayer);
+        connect(addLayer,&QPushButton::clicked,this,[deferred,layers] {
+            auto changed=layers;
+            if(changed.size()>=32)return;
+            changed.append(QJsonObject{{"node",""},{"enabled",true}});
+            deferred("layers",changed);
+        });
+    }
+    if(op=="static_switch") {
+        auto* enabled=new QCheckBox("Use A / True branch",detailsContent_);
+        enabled->setObjectName("materialGraphStaticSwitchValue");
+        enabled->setChecked(node.value("value").toBool(false));
+        detailsForm_->addRow("Default state",enabled);
+        connect(enabled,&QCheckBox::toggled,this,
+                [deferred](bool checked){deferred("value",checked);});
+        auto* name=new QLineEdit(node.value("parameter").toString(),detailsContent_);
+        name->setObjectName("materialGraphStaticSwitchParameter");
+        name->setPlaceholderText("Optional static parameter name");
+        detailsForm_->addRow("Parameter",name);
+        connect(name,&QLineEdit::editingFinished,this,
+                [name,deferred]{deferred("parameter",name->text().trimmed());});
     }
     if(op=="scalar") {
         auto* control=new QDoubleSpinBox(detailsContent_);
@@ -747,149 +1382,6 @@ void MaterialGraphEditor::updateNodeDetails() {
     }
 }
 
-QJsonObject MaterialGraphEditor::graph() const {
-    return enabled_?withPositions():QJsonObject{};
-}
-void MaterialGraphEditor::setGraph(QJsonObject const& graph) {
-    if(functionMode_)
-        throw std::invalid_argument("Cannot apply material document to Function editor");
-    document_=graph.isEmpty()?starter():graph;
-    enabled_=!graph.isEmpty();
-    undo_.clear();
-    redo_.clear();
-    draw();
-    emit graphChanged();
-}
-QStringList MaterialGraphEditor::outputNames() const {
-    if(!functionMode_)return materialOutputs;
-    QStringList names;
-    for(auto const& value:functionDefinition_.value("outputs").toArray())
-        names.append(value.toObject().value("name").toString());
-    return names;
-}
-QString MaterialGraphEditor::outputType(QString const& name) const {
-    if(!functionMode_)
-        return name=="roughness"||name=="metallic"||name=="opacity"?
-            "Scalar":"Vector4";
-    for(auto const& value:functionDefinition_.value("outputs").toArray()) {
-        auto pin=value.toObject();
-        if(pin.value("name").toString()!=name)continue;
-        auto type=pin.value("type").toString();
-        return type=="scalar"?"Scalar":type=="vector2"?"Vector2":
-               type=="vector3"?"Vector3":type=="vector4"?"Vector4":"Numeric";
-    }
-    return "Numeric";
-}
-void MaterialGraphEditor::setFunctionDocument(
-    QJsonObject const& function,std::string reference) {
-    if(function.value("schema").toString()!="northstar.material-function.v1")
-        throw std::invalid_argument("Invalid Material Function graph schema");
-    functionMode_=true;
-    functionReference_=std::move(reference);
-    functionDefinition_=function;
-    QJsonObject outputs;
-    for(auto const& raw:function.value("outputs").toArray()) {
-        auto pin=raw.toObject();
-        outputs[pin.value("name").toString()]=pin.value("node").toString();
-    }
-    // Imported functions may have no canvas coordinates. Preserve their
-    // IDs and references: the compiler treats the same nodes as executable.
-    auto nodes=function.value("nodes").toArray();
-    for(int i=0;i<nodes.size();++i) {
-        auto node=nodes[i].toObject();
-        if(!node.contains("x"))node["x"]=-220.+(i%4)*235.;
-        if(!node.contains("y"))node["y"]=45.+(i/4)*150.;
-        nodes[i]=node;
-    }
-    document_=QJsonObject{{"nodes",nodes},{"outputs",outputs}};
-    if(function.contains("groups"))document_["groups"]=function.value("groups");
-    undo_.clear();redo_.clear();
-    enabled_=true;
-    draw();
-    emit graphChanged();
-    setMessage("Material Function graph: connect typed inputs to output pins.");
-}
-QJsonObject MaterialGraphEditor::functionDocument() const {
-    if(!functionMode_)return {};
-    QJsonObject function=functionDefinition_;
-    auto doc=withPositions();
-    function["nodes"]=doc.value("nodes").toArray();
-    auto outputs=function.value("outputs").toArray();
-    auto map=doc.value("outputs").toObject();
-    for(int i=0;i<outputs.size();++i) {
-        auto pin=outputs[i].toObject();
-        pin["node"]=map.value(pin.value("name").toString()).toString();
-        outputs[i]=pin;
-    }
-    function["outputs"]=outputs;
-    if(doc.contains("groups"))function["groups"]=doc.value("groups");
-    else function.remove("groups");
-    return function;
-}
-bool MaterialGraphEditor::validate(QString* reason) const {
-    if(!enabled_)return true;
-    try {
-        if(functionMode_) {
-            validateMaterialFunctionDocument(
-                functionDocument(),functionRoot_,functionReference_);
-            if(reason)reason->clear();
-            return true;
-        }
-        auto data=QJsonDocument(withPositions()).toJson(QJsonDocument::Compact);
-        (void)northstarcpp::compile_material_graph_with_functions(
-            data.toStdString(),[this](std::string const& reference) {
-                return material_authoring::material_function_source(
-                    functionRoot_,reference);
-            });
-        if(reason)reason->clear();
-        return true;
-    }catch(std::exception const& e) {
-        if(reason)*reason=QString::fromUtf8(e.what());
-        return false;
-    }
-}
-void MaterialGraphEditor::showDiagnostic(QString const& message) {
-    static QRegularExpression const pattern(
-        "Material Graph node ([A-Za-z0-9_]{1,48}):");
-    auto const match=pattern.match(message);
-    if(match.hasMatch()) {
-        auto const id=match.captured(1);
-        if(auto* item=graphics_.value(id,nullptr)) {
-            item->setPen(QPen(QColor("#f16c76"),2.6));
-            view_->centerOn(item);
-        }
-    }
-    setMessage(message,true);
-}
-void MaterialGraphEditor::setMessage(QString const& value,bool failure) {
-    message_->setText(value);
-    message_->setStyleSheet(failure?"color:#e99595;":"color:#a8c2d4;");
-}
-QJsonObject MaterialGraphEditor::withPositions() const {
-    auto result=document_;
-    auto nodes=result.value("nodes").toArray();
-    for(int i=0;i<nodes.size();++i) {
-        auto node=nodes[i].toObject();
-        auto* item=graphics_.value(node.value("id").toString(),nullptr);
-        if(item) {
-            node["x"]=item->scenePos().x();
-            node["y"]=item->scenePos().y();
-            nodes.replace(i,node);
-        }
-    }
-    result.insert("nodes",nodes);
-    auto groups=result.value("groups").toArray();
-    for(int i=0;i<groups.size();++i) {
-        auto group=groups[i].toObject();
-        if(auto* item=groupGraphics_.value(group.value("id").toString(),nullptr)) {
-            group["x"]=item->scenePos().x();
-            group["y"]=item->scenePos().y();
-            groups.replace(i,group);
-        }
-    }
-    if(result.contains("groups"))result["groups"]=groups;
-    return result;
-}
 void MaterialGraphEditor::commit(QJsonObject const& next) {
     auto previous=withPositions();
     if(next==previous) {
@@ -900,6 +1392,10 @@ void MaterialGraphEditor::commit(QJsonObject const& next) {
     redo_.clear();
     document_=next;
     enabled_=true;
+    gpuNodePreviews_.clear();
+    gpuNodeAtlasRegions_.clear();
+    gpuNodeAtlases_.clear();
+    nodeErrorId_.clear();nodeErrorText_.clear();
     draw();
     emit graphChanged();
     setMessage("Graph updated. Validate before saving.");
@@ -908,6 +1404,10 @@ void MaterialGraphEditor::undo() {
     if(undo_.isEmpty())return;
     redo_.push_back(withPositions());
     document_=undo_.takeLast();
+    gpuNodePreviews_.clear();
+    gpuNodeAtlasRegions_.clear();
+    gpuNodeAtlases_.clear();
+    nodeErrorId_.clear();nodeErrorText_.clear();
     draw();
     emit graphChanged();
     setMessage("Undo graph edit.");
@@ -916,11 +1416,17 @@ void MaterialGraphEditor::redo() {
     if(redo_.isEmpty())return;
     undo_.push_back(withPositions());
     document_=redo_.takeLast();
+    gpuNodePreviews_.clear();
+    gpuNodeAtlasRegions_.clear();
+    gpuNodeAtlases_.clear();
+    nodeErrorId_.clear();nodeErrorText_.clear();
     draw();
     emit graphChanged();
     setMessage("Redo graph edit.");
 }
 void MaterialGraphEditor::draw() {
+    drawing_=true;
+    QSignalBlocker sceneChangeBlocker(scene_);
     pins_.clear();graphics_.clear();groupGraphics_.clear();wires_.clear();
     scene_->clear();
     auto addText=[](QGraphicsItem* owner,QString const& text,qreal x,qreal y,
@@ -933,8 +1439,8 @@ void MaterialGraphEditor::draw() {
         auto* circle=new QGraphicsEllipseItem(-6,-6,12,12,box);
         circle->setPos(x,y);
         circle->setZValue(4);
-        circle->setPen(QPen(QColor("#dce8ed"),1.3));
-        circle->setBrush(typeColor(type));
+        circle->setPen(QPen(typeColor(type).lighter(135),2.0));
+        circle->setBrush(QColor("#161c25"));
         circle->setToolTip((isSource?"Output: ":"Input: ")+type+
             (isSource?". Drag to another pin.":
             ". Drop an output here; right-click to disconnect."));
@@ -964,49 +1470,61 @@ void MaterialGraphEditor::draw() {
         QString id=item.value("id").toString();
         QString op=item.value("op").toString();
         auto in=nodeInputs(item);
-        qreal height=std::max<qreal>(78,54+in.size()*28);
-        auto* box=scene_->addRect(0,0,212,height,QPen(QColor("#5e7890"),1.3),
-                                   QBrush(QColor("#202b38")));
+        qreal height=std::max<qreal>(86,58+in.size()*28);
+        if(op=="texture")height=std::max<qreal>(height,196);
+        if(material_visual::has_literal_preview(op))
+            height=std::max<qreal>(height,168);
+        auto* box=new material_visual::ExpressionCard(
+            QRectF(0,0,212,height),item);
+        scene_->addItem(box);
         box->setFlag(QGraphicsItem::ItemIsMovable,true);
         box->setFlag(QGraphicsItem::ItemIsSelectable,true);
         box->setFlag(QGraphicsItem::ItemSendsGeometryChanges,true);
         box->setZValue(2);
         box->setPos(item.value("x").toDouble(0),item.value("y").toDouble(0));
         box->setToolTip("Double click to edit; Delete removes selected node");
-        auto* bar=new QGraphicsRectItem(0,0,212,30,box);
-        bar->setPen(Qt::NoPen);
-        QColor barColor=op=="function_input"?QColor("#366b61"):
-           op=="function"?QColor("#69527e"):
-           op=="texture"?QColor("#406875"):
-          op=="parameter"?QColor("#5b587b"):
-          op=="color"||op=="scalar"?QColor("#686147"):QColor("#345b68");
-        bar->setBrush(barColor);
-        addText(box,nodeTitle(item).left(28),9,6);
-        if(op=="color") {
-            auto rgba=item.value("value").toArray();
-            if(rgba.size()>=3) {
-                QColor tint;
-                tint.setRgbF(std::clamp(rgba[0].toDouble(),0.,1.),
-                             std::clamp(rgba[1].toDouble(),0.,1.),
-                             std::clamp(rgba[2].toDouble(),0.,1.));
-                auto* swatch=new QGraphicsRectItem(16,39,128,15,box);
-                swatch->setBrush(tint);
-                swatch->setPen(QPen(QColor("#a9bac5"),.8));
+        // Rounded, layered Slate-style expression cards with type-category
+        // headers and literal thumbnails, implemented entirely in Qt.
+        auto* heading=new QGraphicsSimpleTextItem(
+            nodeTitle(item).left(28),box);
+        auto headingFont=heading->font();
+        headingFont.setPointSize(9);
+        headingFont.setWeight(QFont::DemiBold);
+        heading->setFont(headingFont);
+        heading->setBrush(QColor("#eaf0f7"));
+        heading->setPos(10,5);
+        addText(box,id,12,height-22,QColor("#79909f"));
+        addPin(box,id,op=="texture"?"rgba":QString{},true,212,44,
+               op=="function"||op=="function_input"||op=="static_switch"?
+               nodePinType(item,{}):sourceTypeLabel(item));
+        addText(box,material_visual::output_label(op),155,36,
+                typeColor(sourceTypeLabel(item)));
+        if(op=="texture") {
+            constexpr char const* channels[]={"r","g","b","a"};
+            for(int c=0;c<4;++c) {
+                auto const port=QString::fromLatin1(channels[c]);
+                auto const y=qreal(65+c*22);
+                addPin(box,id,port,true,212,y,"Scalar");
+                addText(box,port.toUpper(),185,y-9,
+                        typeColor("Scalar"));
             }
         }
-        addText(box,id,12,height-22,QColor("#91a9bc"));
-        addPin(box,id,{},true,212,44,
-               op=="function"||op=="function_input"?
-               nodePinType(item,{}):sourceTypeLabel(item));
         for(int j=0;j<in.size();++j) {
             qreal y=44+j*28;
             QString required=op=="function"?nodePinType(item,in[j]):
                op=="dot"||op=="normalize"?"Vector":
-               op=="component"?"Vector":"Numeric";
+               op=="component"?"Vector":nodePinType(item,in[j]);
             addPin(box,id,in[j],false,0,y,required);
             addText(box,in[j].toUpper(),12,y-10,QColor("#adcdd3"));
         }
+        box->setData(0,id);
+        if(previewSelected_ && previewSelected_->isChecked() &&
+           id==previewNode_)box->setData(1,true);
         graphics_.insert(id,box);
+        if(gpuNodeAtlases_.contains(id) && gpuNodeAtlasRegions_.contains(id))
+            box->setGpuExpressionAtlas(gpuNodeAtlases_.value(id),gpuNodeAtlasRegions_.value(id));
+        else if(auto const image=gpuNodePreviews_.value(id);!image.isNull())
+            box->setGpuExpressionPreview(image);
     }
     // Each node belongs to at most one frame; children move with the frame.
     QSet<QString> grouped;
@@ -1027,23 +1545,45 @@ void MaterialGraphEditor::draw() {
     // Material Function output pins are derived from the selected asset's
     // typed signature; material outputs remain the existing five slots.
     auto names=outputNames();
-    auto* output=scene_->addRect(0,0,220,
-        std::max(95,65+30*int(names.size())),
-        QPen(QColor("#cba55f"),1.7),QBrush(QColor("#302d31")));
+    auto* output=new material_visual::ExpressionCard(
+        QRectF(0,0,220,std::max(95,65+30*int(names.size()))),
+        QJsonObject{{"op","material_output"}});
+    scene_->addItem(output);
     output->setPos(625,80);
     output->setZValue(2);
-    auto* bar=new QGraphicsRectItem(0,0,220,37,output);
-    bar->setPen(Qt::NoPen);bar->setBrush(QColor("#80653b"));
-    addText(output,functionMode_?"Function Outputs":"Material Output",14,9);
+    output->setToolTip(
+        "Material root outputs: PBR surface channels and shading parameters");
+    auto* rootTitle=new QGraphicsSimpleTextItem(
+        functionMode_?"Function Outputs":"Material Output",output);
+    auto titleFont=rootTitle->font();
+    titleFont.setPointSize(10);
+    titleFont.setBold(true);
+    rootTitle->setFont(titleFont);
+    rootTitle->setBrush(QColor("#f5e5c7"));
+    rootTitle->setPos(14,7);
     for(int i=0;i<names.size();++i) {
         int y=60+i*30;
         addPin(output,{},names[i],false,0,y,outputType(names[i]));
         addText(output,names[i].toUpper(),14,y-11);
+        if(names[i]=="ambient_occlusion"||names[i]=="clearcoat"||names[i]=="sheen")
+            pins_.back().item->setToolTip("Extended GBuffer V2 output (D3D12/Vulkan deferred); forward renderers use defaults.");
     }
     refreshWires();
-    if(stats_)stats_->setText(QString("Nodes: %1  |  Links: %2  |  Comment groups: %3  |  Zoom: wheel  |  Pan: middle mouse  |  Frame: F / Home")
+    updateTextureCards();
+    updateFindResults();
+    if(stats_)stats_->setText(QString("Nodes: %1  |  Links: %2  |  Comment groups: %3  |  Zoom: wheel | Pan: RMB/MMB | Add: Space/Tab or hold key + left-click | Duplicate: Ctrl+D | Frame: F/Home")
         .arg(nodes.size()).arg(wires_.size()).arg(groups.size()));
     updateNodeDetails();
+    if(!nodeErrorId_.isEmpty()) {
+        if(auto* item=graphics_.value(nodeErrorId_,nullptr)) {
+            item->setPen(QPen(QColor("#f16c76"),2.6));
+            item->setToolTip(nodeErrorText_);
+        }
+    }
+    if(!previewNode_.isEmpty() && !graphics_.contains(previewNode_))
+        previewNode_.clear();
+    updateNodeDetails();
+    drawing_=false;
     if(search_)highlightSearch(search_->text());
 }
 void MaterialGraphEditor::refreshWires() {
@@ -1051,13 +1591,20 @@ void MaterialGraphEditor::refreshWires() {
     wires_.clear();
     auto wire=[this](QString const& source,QString const& target,QString const& input) {
         QGraphicsEllipseItem *from=nullptr,*to=nullptr;
+        auto const node=sourceNodeId(source);
+        auto const port=sourceOutputPort(source);
         for(auto const& p:pins_) {
-            if(p.source && p.node==source)from=p.item;
+            if(p.source && p.node==node &&
+               (p.input==port || (port.isEmpty() && p.input=="rgba")))
+                from=p.item;
             if(!p.source && p.node==target && p.input==input)to=p.item;
         }
         if(!from || !to)return;
+        QColor tint=from->pen().color();
+        if(!tint.isValid())tint=QColor("#c8cdd3");
+        QPen stroke(tint,2.4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);
         auto* edge=scene_->addPath(wirePath(from->scenePos(),to->scenePos()),
-            QPen(QColor(target.isEmpty()?"#d9b86a":"#77bbcc"),2.2));
+            stroke);
         edge->setZValue(0);
         wires_.push_back(edge);
     };
@@ -1085,14 +1632,14 @@ int MaterialGraphEditor::pinAt(QPointF position) const {
 }
 bool MaterialGraphEditor::wouldCycle(QString const& source,
                                      QString const& destination) const {
-    if(source==destination)return true;
+    if(sourceNodeId(source)==destination)return true;
     QHash<QString,QJsonObject> nodes;
     for(auto const& entry:document_.value("nodes").toArray()) {
         auto obj=entry.toObject();nodes.insert(obj.value("id").toString(),obj);
     }
     QSet<QString> visited;
     std::function<bool(QString const&)> traverse=[&](QString const& id)->bool {
-        if(id==destination)return true;
+        if(sourceNodeId(id)==destination)return true;
         if(visited.contains(id))return false;
         visited.insert(id);
         auto node=nodes.value(id);
@@ -1100,7 +1647,7 @@ bool MaterialGraphEditor::wouldCycle(QString const& source,
             auto child=node.value("op").toString()=="function"?
                 node.value("inputs").toObject().value(input).toString():
                 node.value(input).toString();
-            if(!child.isEmpty() && traverse(child))return true;
+            if(!child.isEmpty() && traverse(sourceNodeId(child)))return true;
         }
         return false;
     };
@@ -1118,7 +1665,16 @@ void MaterialGraphEditor::connectPins(int a,int b) {
     auto next=withPositions();
     if(destination.node.isEmpty()) {
         auto outputs=next.value("outputs").toObject();
-        outputs[destination.input]=source.node;
+        // As in UE's Use Material Attributes mode, one attribute bundle
+        // drives all PBR pins. Switching modes must not retain the
+        // starter graph's Base Color link as a hidden override.
+        if(destination.input=="material_attributes") {
+            for(auto const& name:materialOutputs)
+                if(name!="material_attributes")outputs.remove(name);
+        }else outputs.remove("material_attributes");
+        outputs[destination.input]=source.node+
+            ((source.input.isEmpty()||source.input=="rgba")?
+              QString{}:"."+source.input);
         next["outputs"]=outputs;
     }else {
         auto nodes=next.value("nodes").toArray();
@@ -1127,16 +1683,65 @@ void MaterialGraphEditor::connectPins(int a,int b) {
             if(node.value("id").toString()!=destination.node)continue;
             if(node.value("op").toString()=="function") {
                 auto bound=node.value("inputs").toObject();
-                bound[destination.input]=source.node;
+                bound[destination.input]=source.node+
+                    ((source.input.isEmpty()||source.input=="rgba")?
+                     QString{}:"."+source.input);
                 node["inputs"]=bound;
-            }else node[destination.input]=source.node;
+            }else node[destination.input]=source.node+
+                ((source.input.isEmpty()||source.input=="rgba")?
+                 QString{}:"."+source.input);
             nodes.replace(i,node);break;
         }
         next["nodes"]=nodes;
     }
+    {
+        QJsonObject sourceNode,targetNode;
+        for(auto const& raw:next.value("nodes").toArray()) {
+            auto const n=raw.toObject();
+            if(n.value("id").toString()==source.node)sourceNode=n;
+            if(n.value("id").toString()==destination.node)targetNode=n;
+        }
+        QString const actual=(sourceNode.value("op").toString()=="texture" &&
+                              !source.input.isEmpty() &&
+                              source.input!="rgba")?"Scalar":
+            (nodePinType(sourceNode,{})=="Numeric"?
+             sourceTypeLabel(sourceNode):nodePinType(sourceNode,{}));
+        QString const expected=destination.node.isEmpty()?
+            outputType(destination.input):nodePinType(targetNode,destination.input);
+        auto const op=targetNode.value("op").toString();
+        bool const allowedSwitch=(op=="static_switch" &&
+                                  destination.input=="a" ||
+                                  op=="static_switch" &&
+                                  destination.input=="b");
+        if(op=="static_switch" &&
+           (destination.input=="a"||destination.input=="b")) {
+            auto const other=targetNode.value(
+                destination.input=="a"?"b":"a").toString();
+            for(auto const& raw:next.value("nodes").toArray()) {
+                auto const candidate=raw.toObject();
+                if(candidate.value("id").toString()!=other)continue;
+                auto const otherType=nodePinType(candidate,{} )=="Numeric"?
+                    sourceTypeLabel(candidate):nodePinType(candidate,{});
+                if((otherType=="Attributes")!=(actual=="Attributes")) {
+                    setMessage("Static Switch requires both branches to have "
+                               "the same semantic type.",true);
+                    return;
+                }
+            }
+        }
+        if((actual=="Attributes")!=(expected=="Attributes") &&
+           !(allowedSwitch && expected=="Numeric")) {
+            setMessage("Connection rejected: Material Attributes can only connect "
+                       "to attribute pins or a Static Switch. Use Get Material "
+                       "Attribute to expose a numeric PBR channel.",true);
+            return;
+        }
+    }
     if(!destination.node.isEmpty() || functionMode_) {
         QJsonArray const nodes=next.value("nodes").toArray();
-        int sourceWidth=estimatedWidth(nodes,source.node);
+        int sourceWidth=estimatedWidth(nodes,source.node+
+            ((source.input.isEmpty()||source.input=="rgba")?
+             QString{}:"."+source.input));
         if(sourceWidth==0) {
             for(auto const& raw:nodes) {
                 auto const src=raw.toObject();
@@ -1192,10 +1797,12 @@ void MaterialGraphEditor::connectPins(int a,int b) {
         if(op=="dot") {
             bad=sourceWidth==1 || incompatible(
                 destination.input=="a"?"b":"a");
-        }else if(op=="add"||op=="multiply"||op=="lerp") {
+        }else if(op=="add"||op=="multiply"||op=="subtract"||
+                 op=="divide"||op=="min"||op=="max"||op=="power"||
+                 op=="lerp"||op=="clamp") {
             if(destination.input=="a")bad=incompatible("b");
             else if(destination.input=="b")bad=incompatible("a");
-            if(op=="lerp" && destination.input=="t") {
+            if((op=="lerp"||op=="clamp") && destination.input=="t") {
                 int const base=estimatedWidth(nodes,target.value("a").toString());
                 bad=sourceWidth>1 && base>1 && sourceWidth!=base;
             }
@@ -1266,7 +1873,7 @@ void MaterialGraphEditor::moveFinished() {
 void MaterialGraphEditor::addNode(QString const& op,QPointF position) {
     auto next=withPositions();
     auto nodes=next.value("nodes").toArray();
-    if(nodes.size()>=64) {setMessage("Node limit: 64 per material.",true);return;}
+    if(nodes.size()>=int(northstarcpp::material_graph_limits::max_nodes)) {setMessage("Material Graph exceeds configured node count.",true);return;}
     QSet<QString> ids;
     for(auto const& raw:nodes)ids.insert(raw.toObject().value("id").toString());
     QString id;
@@ -1282,6 +1889,12 @@ void MaterialGraphEditor::addNode(QString const& op,QPointF position) {
     if(op=="vector3")node["value"]=QJsonArray{0.5,0.5,0.5};
     if(op=="color")node["value"]=QJsonArray{1.0,1.0,1.0,1.0};
     if(op=="component")node["component"]="x";
+    if(op=="static_switch") {
+        node["value"]=false;
+        node["parameter"]="";
+    }
+    if(op=="get_attribute")node["attribute"]="base_color";
+    if(op=="layer_stack")node["layers"]=QJsonArray{};
     if(op=="cast")node["to"]="vector4";
     if(op=="function") {
         auto paths=material_authoring::list_material_functions(functionRoot_);
@@ -1313,7 +1926,89 @@ void MaterialGraphEditor::addNode(QString const& op,QPointF position) {
     commit(next);
 }
 void MaterialGraphEditor::addAt(QPointF position) {
-    addNode(palette_->currentData().toString(),position);
+    addOperationAt(palette_->currentData().toString(),position);
+}
+void MaterialGraphEditor::addOperationAt(QString const& operation,
+                                         QPointF position) {
+    if(!operations.contains(operation)) {
+        setMessage("Unsupported expression: "+operation,true);
+        return;
+    }
+    addNode(operation,position);
+}
+void MaterialGraphEditor::duplicateSelection() {
+    auto next=withPositions();
+    auto nodes=next.value("nodes").toArray();
+    QSet<QString> selected,used;
+    for(auto it=graphics_.cbegin();it!=graphics_.cend();++it)
+        if(it.value()->isSelected())selected.insert(it.key());
+    for(auto const& raw:nodes)
+        used.insert(raw.toObject().value("id").toString());
+    if(selected.isEmpty()) {
+        setMessage("Select expressions before duplicating (Ctrl+D).");
+        return;
+    }
+    if(nodes.size()+selected.size()>int(northstarcpp::material_graph_limits::max_nodes)) {
+        setMessage("Duplicate rejected: graph exceeds node budget.",true);
+        return;
+    }
+    QHash<QString,QString> remap;
+    unsigned serial=1;
+    for(auto const& raw:nodes) {
+        auto const original=raw.toObject();
+        auto const id=original.value("id").toString();
+        if(!selected.contains(id))continue;
+        if(original.value("op").toString()=="function_input") {
+            setMessage("Function signature inputs cannot be duplicated.",true);
+            return;
+        }
+        QString clone;
+        do {clone="node_"+QString::number(serial++);}
+        while(used.contains(clone));
+        used.insert(clone);
+        remap.insert(id,clone);
+    }
+    QJsonArray copies;
+    for(auto const& raw:nodes) {
+        auto node=raw.toObject();
+        auto const id=node.value("id").toString();
+        if(!remap.contains(id))continue;
+        node["id"]=remap.value(id);
+        node["x"]=std::clamp(node.value("x").toDouble()+64.,-9000.,9000.);
+        node["y"]=std::clamp(node.value("y").toDouble()+48.,-9000.,9000.);
+        if(node.value("op").toString()=="function") {
+            QJsonObject internal;
+            auto const inputs=node.value("inputs").toObject();
+            for(auto const& key:inputs.keys()) {
+                auto const origin=inputs.value(key).toString();
+                if(remap.contains(sourceNodeId(origin)))
+                    internal[key]=remap.value(sourceNodeId(origin))+
+                        origin.mid(sourceNodeId(origin).size());
+            }
+            node["inputs"]=internal;
+        }else for(auto const& pin:nodeInputs(node)) {
+            auto const origin=node.value(pin).toString();
+            if(remap.contains(sourceNodeId(origin)))
+                node[pin]=remap.value(sourceNodeId(origin))+
+                    origin.mid(sourceNodeId(origin).size());
+            else node.remove(pin);
+        }
+        copies.append(node);
+    }
+    for(auto const& copy:copies)nodes.append(copy);
+    next["nodes"]=nodes;
+    if(QJsonDocument(next).toJson(QJsonDocument::Compact).size()>qint64(northstarcpp::material_graph_limits::max_source_bytes)) {
+        setMessage("Duplicate rejected: graph exceeds CPU byte budget.",true);
+        return;
+    }
+    commit(next);
+    QSet<QString> copyIds;
+    for(auto const& copy:copies)
+        copyIds.insert(copy.toObject().value("id").toString());
+    for(auto it=graphics_.cbegin();it!=graphics_.cend();++it)
+        it.value()->setSelected(copyIds.contains(it.key()));
+    setMessage(QString("%1 expressions duplicated; internal wires preserved.")
+                   .arg(copies.size()));
 }
 void MaterialGraphEditor::deleteSelected() {
     QStringList selection;
@@ -1341,10 +2036,10 @@ void MaterialGraphEditor::deleteSelected() {
         for(auto const& input:nodeInputs(node)) {
             if(node.value("op").toString()=="function") {
                 auto bound=node.value("inputs").toObject();
-                if(selection.contains(bound.value(input).toString()))
+                if(selection.contains(sourceNodeId(bound.value(input).toString())))
                     bound.remove(input);
                 node["inputs"]=bound;
-            }else if(selection.contains(node.value(input).toString()))
+            }else if(selection.contains(sourceNodeId(node.value(input).toString())))
                 node.remove(input);
         }
         nodes.push_back(node);
@@ -1363,7 +2058,8 @@ void MaterialGraphEditor::deleteSelected() {
     if(next.contains("groups"))next["groups"]=groups;
     auto outputs=next.value("outputs").toObject();
     for(auto const& key:outputs.keys())
-        if(selection.contains(outputs.value(key).toString()))outputs.remove(key);
+        if(selection.contains(sourceNodeId(outputs.value(key).toString())))
+            outputs.remove(key);
     next["outputs"]=outputs;
     commit(next);
 }
@@ -1464,6 +2160,38 @@ void MaterialGraphEditor::editAt(QPointF position) {
     auto id=nodeAt(position);
     if(!id.isEmpty())editNode(id);
 }
+void MaterialGraphEditor::contextMenuFromPin(
+    int pinIndex,QPointF position,QPoint globalPosition) {
+    if(pinIndex<0||pinIndex>=pins_.size())return;
+    // Record stable identities BEFORE the dialog. Creating a node re-builds
+    // the scene and invalidates all earlier graphics-item/pin indices.
+    auto const original=pins_.at(pinIndex);
+    QSet<QString> existing;
+    for(auto const& raw:document_.value("nodes").toArray())
+        existing.insert(raw.toObject().value("id").toString());
+    contextMenu(position,globalPosition);
+    QString created;
+    for(auto const& raw:document_.value("nodes").toArray()) {
+        auto const id=raw.toObject().value("id").toString();
+        if(!existing.contains(id)) {created=id;break;}
+    }
+    if(created.isEmpty())return; // User cancelled the contextual search.
+    int oldIndex=-1;
+    int newIndex=-1;
+    for(int i=0;i<pins_.size();++i) {
+        auto const& pin=pins_[i];
+        if(pin.node==original.node &&
+           pin.input==original.input &&
+           pin.source==original.source)oldIndex=i;
+        if(pin.node!=created)continue;
+        // When dragging FROM an output, connect to a new input;
+        // when dragging FROM an input, use the new expression output.
+        if(pin.source!=original.source && newIndex<0)
+            newIndex=i;
+    }
+    if(oldIndex>=0&&newIndex>=0)
+        connectPins(oldIndex,newIndex); // Reuses type/cycle validation.
+}
 void MaterialGraphEditor::contextMenu(QPointF position,QPoint globalPosition) {
     QMenu menu(this);
     int pin=pinAt(position);
@@ -1475,9 +2203,40 @@ void MaterialGraphEditor::contextMenu(QPointF position,QPoint globalPosition) {
     }
     if(!id.isEmpty()) {
         auto* edit=menu.addAction("Edit Node...");
+        QAction* previewAction=nullptr;
+        if(previewSelected_ && previewSelected_->isEnabled()) {
+            previewAction=menu.addAction(
+                previewSelected_->isChecked() && previewNode_==id?
+                "Stop Previewing Node (GPU)":
+                "Start Previewing Node (GPU)");
+        }
+        auto* duplicate=menu.addAction("Duplicate Selection (Ctrl+D)");
         auto* remove=menu.addAction("Delete Node");
         auto* selected=menu.exec(globalPosition);
         if(selected==edit)editNode(id);
+        if(selected==previewAction && previewAction) {
+            bool const stopping=previewSelected_->isChecked() &&
+                previewNode_==id;
+            if(stopping) {
+                previewSelected_->setChecked(false);
+                updatePreviewSelection();
+            }else {
+                for(auto* item:graphics_)item->setSelected(false);
+                if(auto* item=graphics_.value(id,nullptr))
+                    item->setSelected(true);
+                previewSelected_->setChecked(true);
+                updatePreviewSelection();
+            }
+        }
+        if(selected==duplicate) {
+            bool any=false;
+            for(auto* item:graphics_)any=any||item->isSelected();
+            if(!any) {
+                if(auto* item=graphics_.value(id,nullptr))
+                    item->setSelected(true);
+            }
+            duplicateSelection();
+        }
         if(selected==remove) {
             for(auto* item:graphics_)item->setSelected(false);
             if(auto* item=graphics_.value(id,nullptr))item->setSelected(true);
@@ -1498,14 +2257,92 @@ void MaterialGraphEditor::contextMenu(QPointF position,QPoint globalPosition) {
         }
         return;
     }
-    auto* comment=menu.addAction("Create Comment Group");
+    // Graph canvas quick-add: searchable, categorized native Qt palette.
+    // This is original NorthStar UI; compiler operation identifiers are
+    // unchanged and only compiler-supported nodes can be instantiated.
+    menu.setObjectName("materialGraphQuickAddMenu");
+    auto* searchAction=new QWidgetAction(&menu);
+    auto* query=new QLineEdit(&menu);
+    query->setObjectName("materialGraphQuickAddSearch");
+    query->setPlaceholderText("Search material expressions...");
+    query->setClearButtonEnabled(true);
+    query->setMinimumWidth(265);
+    searchAction->setDefaultWidget(query);
+    menu.addAction(searchAction);
     menu.addSeparator();
-    for(auto const& op:operations) {
-        auto* action=menu.addAction("Add "+op);
-        action->setData(op);
-    }
+    auto* comment=menu.addAction("Create Comment Group");
+    comment->setShortcut(QKeySequence(Qt::Key_C));
+    menu.addSeparator();
+
+    struct Entry {
+        QAction* action;
+        QString op;
+        QString label;
+    };
+    QList<Entry> entries;
+    QList<QMenu*> categories;
+    auto addCategory=[&](QString const& title,
+                         std::initializer_list<char const*> expressions) {
+        auto* category=menu.addMenu(title);
+        categories.append(category);
+        for(auto const* expression:expressions) {
+            auto const op=QString::fromLatin1(expression);
+            if(!operations.contains(op))continue;
+            auto const label=paletteTitle(op);
+            auto* action=category->addAction(label);
+            action->setData(op);
+            entries.append({action,op,label});
+        }
+    };
+    addCategory("Inputs and Constants",
+                {"parameter","texture","scalar","vector2","vector3","color"});
+    addCategory("Math and Blending",
+                {"add","subtract","multiply","divide","min","max","power",
+          "lerp","clamp","dot","one_minus","saturate","normalize",
+          "abs","floor","ceil","frac","sine","cosine","sqrt"});
+    addCategory("Channels and Conversion",{"component","cast"});
+    addCategory("Material Attributes and Layers",
+        {"make_attributes","get_attribute","set_attributes",
+         "blend_attributes","layer_stack","static_switch"});
+    addCategory("Material Functions",{"function"});
+    connect(query,&QLineEdit::textChanged,&menu,
+            [query,entries,categories,comment](QString const& value) {
+        auto const filter=value.trimmed();
+        for(auto const& entry:entries)
+            entry.action->setVisible(filter.isEmpty() ||
+                entry.label.contains(filter,Qt::CaseInsensitive) ||
+                entry.op.contains(filter,Qt::CaseInsensitive));
+        for(auto* category:categories) {
+            bool visible=false;
+            for(auto* action:category->actions())
+                visible=visible||action->isVisible();
+            category->menuAction()->setVisible(visible);
+        }
+        comment->setVisible(filter.isEmpty() ||
+            QStringLiteral("comment group").contains(
+                filter,Qt::CaseInsensitive));
+        Q_UNUSED(query);
+    });
+    QAction* viaKeyboard=nullptr;
+    connect(query,&QLineEdit::returnPressed,&menu,
+            [&menu,&viaKeyboard,entries,comment,query] {
+        if(comment->isVisible() && !query->text().trimmed().isEmpty() &&
+           QStringLiteral("comment group").contains(
+               query->text().trimmed(),Qt::CaseInsensitive)) {
+            viaKeyboard=comment;
+        } else {
+            for(auto const& entry:entries)
+                if(entry.action->isVisible()) {
+                    viaKeyboard=entry.action;break;
+                }
+        }
+        if(viaKeyboard)menu.close();
+    });
+    QTimer::singleShot(0,query,[query]{query->setFocus();});
     auto* selected=menu.exec(globalPosition);
+    if(!selected)selected=viaKeyboard;
     if(selected==comment)createCommentGroup();
-    else if(selected)addNode(selected->data().toString(),position);
+    else if(selected && !selected->data().toString().isEmpty())
+        addOperationAt(selected->data().toString(),position);
 }
 } // namespace northstarcpp::editor

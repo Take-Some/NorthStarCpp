@@ -1,4 +1,4 @@
-#include "../engine/northstarcpp/modules/render/shared/render_graph_vulkan_executor.hpp"
+#include "../engine/northstarcpp/modules/render/shared/graph/render_graph_vulkan_executor.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
@@ -12,10 +12,13 @@ struct BarrierRecord {
 };
 std::vector<BarrierRecord> recorded;
 unsigned dispatches=0;
+std::vector<VkBufferMemoryBarrier2> recorded_buffers;
 void VKAPI_CALL mock_barrier(VkCommandBuffer command,const VkDependencyInfo* info) {
     REQUIRE(command!=VK_NULL_HANDLE);
     REQUIRE(info!=nullptr && info->sType==VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
     ++dispatches;
+    for(std::uint32_t i=0;i<info->bufferMemoryBarrierCount;++i)
+        recorded_buffers.push_back(info->pBufferMemoryBarriers[i]);
     for(std::uint32_t i=0;i<info->imageMemoryBarrierCount;++i) {
         const auto& b=info->pImageMemoryBarriers[i];
         REQUIRE(b.sType==VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
@@ -100,4 +103,35 @@ int main() {
             [](PassId,VkCommandBuffer) {});
     }catch(const std::invalid_argument&) {rejected=true;}
     REQUIRE(rejected);
+    // Mixed opaque-depth IMAGE + particles SSBO BUFFER. A UAV WAW barrier
+    // must not be omitted by the Vulkan executor.
+    RenderGraph weather;
+    auto d=weather.add_resource("opaque depth",true,ResourceAccess::DepthWrite);
+    auto ssbo=weather.add_resource("particle state",true,
+        ResourceAccess::StorageRead,ResourceKind::Buffer);
+    weather.add_pass({"simulation",{ssbo},{ssbo},{},
+        {{ssbo,ResourceAccess::StorageWrite}}});
+    weather.add_pass({"collide",{d,ssbo},{ssbo},{},
+        {{d,ResourceAccess::ShaderRead},
+         {ssbo,ResourceAccess::StorageWrite}}});
+    weather.add_pass({"draw",{ssbo},{},{},
+        {{ssbo,ResourceAccess::StorageRead}}});
+    std::vector<VulkanGraphImage> weather_resources(2);
+    weather_resources[d].image=reinterpret_cast<VkImage>(
+        static_cast<std::uintptr_t>(0x400));
+    weather_resources[d].range={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+    auto const storage_buffer=reinterpret_cast<VkBuffer>(
+        static_cast<std::uintptr_t>(0x500));
+    weather_resources[ssbo].buffer=storage_buffer;
+    recorded_buffers.clear();
+    record_vulkan_graph(cmd,mock_barrier,weather.compile(),weather_resources,
+        [](PassId,VkCommandBuffer){});
+    REQUIRE(recorded_buffers.size()==3);
+    REQUIRE(recorded_buffers[0].buffer==storage_buffer);
+    REQUIRE(recorded_buffers[1].srcAccessMask&
+            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    REQUIRE(recorded_buffers[1].dstAccessMask&
+            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    REQUIRE(recorded_buffers[2].dstAccessMask&
+            VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }

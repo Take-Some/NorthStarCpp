@@ -8,6 +8,10 @@ from pathlib import Path
 from collections import defaultdict
 from urllib.parse import urlsplit, unquote
 import argparse, json, re, sys, os
+try:
+    from tools import capability_registry as feature_catalog
+except ImportError:  # Direct execution: python tools/docs_audit.py
+    import capability_registry as feature_catalog
 
 ROOT=Path(__file__).resolve().parents[1]
 DOCS=ROOT/"docs"
@@ -15,38 +19,52 @@ INDEX=DOCS/"INDEX.md"
 EXCLUDE={".git","out","dist","build","vendor","node_modules","__pycache__","generated",".northstarcpp"}
 CANONICAL={
 "INDEX.md":"Full documentation catalog (generated)",
+"CAPABILITIES.md":"Source-backed feature inventory and provider register (generated)",
 "DOC_POLICY.md":"Documentation style, ownership and historical evidence",
 "CURRENT_STATUS.md":"Current engineering status and release acceptance",
 "START_HERE.md":"Supported build and launch guide",
-"ARCHITECTURE.md":"Architecture and dependency boundaries",
-"MODULES.md":"Provider plugin and ABI contracts",
-"ENGINE_LAYOUT.md":"Source layout and migration provenance",
-"SCRIPTING_API.md":"Native scripting contract",
-"SCENE_V3_STREAMING.md":"Scene V3 and streaming",
-"PREFABS.md":"Prefab format and authoring",
-"CAMERA_SYSTEM.md":"Camera API",
-"VEHICLE_SYSTEM.md":"Vehicle API",
-"UI_API.md":"UI API",
-"NAC_FORMAT_V1.md":"Audio NAC format",
-"YMAT_XML_ONLY_MIGRATION_2026-11-18.md":"XML YMAT migration and format acceptance",
-"ASSET_PIPELINE_P1_FOUNDATION_2026-11-18.md":"Asset Pipeline and DDC foundation",
-"GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md":"Dated gameplay test evidence",
-"NORTHSTARCPP_1_0_EXECUTION_PLAN_2026-11-18.md":"Release acceptance criteria",
-"DISTRIBUTION.md":"Packaging and distribution",
-"AUTHORSHIP.md":"Authorship and third-party notices"}
-CATEGORIES=[
-("Characters and animation",("ABBY","ELLIE","TLOU","ANIMATION","SKELET","IK_","GROUNDED","POSE","CLAVICLE")),
-("Gameplay and weapons",("GAMEPLAY","PLAYER","FPS","PAWN","WEAPON","PISTOL","BALLISTIC","ROOT_MOTION","FIRST_PERSON")),
-("Render and GPU",("RENDER","VULKAN","D3D","SHADER","SKY","CLOUD","GPU","ZF_","FRAME_PIPELINE")),
-("Editor and tools",("EDITOR","QT_","UE532_EDITOR","WORLD_OUTLINER","CONTENT_BROWSER","PROJECT_BROWSER","PLACE_ACTORS","PIE_","PLAY_IN_EDITOR","ASSET_BROWSER")),
-("Assets and materials",("ASSET","MATERIAL","YMAT","NEF8","PREFAB","VFS","NATIVE_MODEL","WORLD_SURFACES","NSP_")),
-("World, scene and vehicles",("VEHICLE","WORLD","SCENE","MT28","BASTION","RUSTSEA")),
-("Scripting and APIs",("SCRIPT","V8_","ENGINE_API","SDK","PERLIN","NUI")),
-("UI and audio",("AUDIO","FOOTSTEP","NAC_","UI_","NUI_")),
-("Release and architecture",("RELEASE","BUILD","QA","DISTRIBUTION","ARCHITECT","ENGINE_LAYOUT","GCC","PERFORMANCE","FOUNDATION","LOGGER","NORTHSTARCPP_"))]
+"architecture/ARCHITECTURE.md":"Architecture and dependency boundaries",
+"architecture/MODULES.md":"Provider plugin and ABI contracts",
+"architecture/ENGINE_LAYOUT.md":"Source layout and migration provenance",
+"scripting/SCRIPTING_API.md":"Native scripting contract",
+"world/SCENE_V3_STREAMING.md":"Scene V3 and streaming",
+"gameplay/PREFABS.md":"Prefab format and authoring",
+"camera/CAMERA_SYSTEM.md":"Camera API",
+"vehicles/VEHICLE_SYSTEM.md":"Vehicle API",
+"ui/UI_API.md":"UI API",
+"audio/NAC_FORMAT_V1.md":"Audio NAC format",
+"materials/YMAT_XML_ONLY_MIGRATION_2026-11-18.md":"XML YMAT migration and format acceptance",
+"assets/ASSET_PIPELINE_P1_FOUNDATION_2026-11-18.md":"Asset Pipeline and DDC foundation",
+"gameplay/GAMEPLAY_FRAMEWORK_PRODUCTION_GATES_2026-11-18.md":"Dated gameplay test evidence",
+"release/NORTHSTARCPP_1_0_EXECUTION_PLAN_2026-11-18.md":"Release acceptance criteria",
+"release/DISTRIBUTION.md":"Packaging and distribution",
+"release/AUTHORSHIP.md":"Authorship and third-party notices"}
+ROOT_ENTRYPOINTS={"INDEX.md","CAPABILITIES.md","CURRENT_STATUS.md","DOC_POLICY.md","START_HERE.md"}
+DIRECTORY_LABELS = {
+    "architecture":"Architecture / Core",
+    "rendering":"Rendering / GPU",
+    "physics":"Physics / Collisions",
+    "materials":"Materials / Shaders",
+    "animation":"Animation / Characters",
+    "gameplay":"Gameplay / Player / Weapons",
+    "ai":"AI / Navigation",
+    "vehicles":"Vehicles / Traffic",
+    "environment":"Sky / Weather / TimeCycle",
+    "audio":"Audio / NAC",
+    "ui":"UI / HUD",
+    "editor":"Editor / Tools",
+    "scripting":"Scripting / API",
+    "assets":"Assets / VFS / NSP",
+    "world":"World / Scenes",
+    "camera":"Camera / Cinematics",
+    "vfx":"VFX / Particles",
+    "release":"Release / QA / Documentation",
+    "history":"Historical Archive",
+    "root":"Other reference",
+}
 
 def source_files():
-    bases=[ROOT/"README.md",*DOCS.rglob("*.md"),*(ROOT/"Projects").rglob("*.md"),
+    bases=[ROOT/"README.md",*DOCS.rglob("*.md"),*(ROOT.parent/"Projects").rglob("*.md"),
            *(ROOT/"engine").rglob("*.md"),*(ROOT/"tools").rglob("*.md"),
            *(ROOT/"tests").rglob("*.md")]
     return sorted({p.resolve() for p in bases if p.is_file()
@@ -76,11 +94,10 @@ def generate_index():
     all_docs=sorted(DOCS.rglob("*.md"))
     buckets=defaultdict(list)
     for p in all_docs:
-        if p.name in CANONICAL:continue
-        upper=p.name.upper()
-        topic=next((name for name,keywords in CATEGORIES
-                    if any(keyword in upper for keyword in keywords)),
-                   "Other research and work notes")
+        relpath=p.relative_to(DOCS).as_posix()
+        if relpath in CANONICAL:continue
+        folder=p.relative_to(DOCS).parts
+        topic=folder[0] if len(folder)>1 else "root"
         buckets[topic].append(p)
     tick=chr(96)
     lines=[
@@ -88,20 +105,33 @@ def generate_index():
         "> Generated using "+tick+"python tools/docs_audit.py --write-index"+tick+".",
         "> Do not edit this inventory manually. See [Documentation Policy](DOC_POLICY.md).","",
         "## Where to start","",
-        "Use [Current Status](CURRENT_STATUS.md) for live engineering conclusions,",
+        "Use [Capability Registry](CAPABILITIES.md) for source-backed features,",
+        "[Current Status](CURRENT_STATUS.md) for release risk summaries,",
         "[Quick Start](START_HERE.md) for builds, and",
-        "[Architecture](ARCHITECTURE.md) for provider boundaries.",
+        "[Architecture](architecture/ARCHITECTURE.md) for provider boundaries.",
         "Dated reports preserve historical evidence and are not current specifications.","",
         "## Canonical and maintained references","",
         "| Document | Responsibility |","| --- | --- |"]
     for name,descr in CANONICAL.items():
         p=DOCS/name
-        if p.exists() or p==INDEX:lines.append("| ["+name+"]("+rel(INDEX,p)+") | "+descr+" |")
+        if p.exists() or p==INDEX:
+            lines.append("| ["+Path(name).name+"]("+rel(INDEX,p)+") | "+descr+" |")
+    lines += ["", "## Subject directories", "",
+              "| Subject | Directory | Documents |",
+              "| --- | --- | ---: |"]
+    for folder in sorted(buckets):
+        if not buckets[folder]:continue
+        title=DIRECTORY_LABELS.get(folder,folder.replace("_"," ").title())
+        directory=("| ["+folder+"/]("+folder+"/) |" if folder!="root"
+                   else "| unclassified root files |")
+        lines.append("| "+title+" "+directory+" "+
+                     str(len(buckets[folder]))+" |")
     lines+=["","## Dated engineering reports and historical notes","",
             "Reports remain intact for provenance and original QA data.",
             "Later findings do not retroactively overwrite earlier test evidence.",""]
-    for name in [*[x for x,_ in CATEGORIES],"Other research and work notes"]:
-        entries=sorted(buckets.pop(name,[]))
+    for folder in sorted(buckets, key=lambda x:(x=="root",x)):
+        entries=sorted(buckets[folder])
+        name=DIRECTORY_LABELS.get(folder,folder.replace("_"," ").title())
         if not entries:continue
         lines+=["### "+name+" ("+str(len(entries))+")",""]
         for p in entries:lines.append("- ["+doc_title(p)+"]("+rel(INDEX,p)+")")
@@ -163,12 +193,22 @@ def audit():
             x.endswith("/README.md") for x in paths))
         return snapshots or any(paths<=allowed for allowed in pairs)
     unexpected=[row for row in repeat if not intentional(row[1])]
+    registry,modules=feature_catalog.load()
+    feature_issues=feature_catalog.verify(registry,modules)
+    feature_current=(feature_catalog.TARGET.exists() and
+        feature_catalog.TARGET.read_text(encoding="utf8")==
+        feature_catalog.document(registry,modules))
+    noncategory_root_docs=sorted(
+        p.name for p in DOCS.glob("*.md") if p.name not in ROOT_ENTRYPOINTS)
     return {"documents":len(src),"docs_markdown":len(list(DOCS.rglob("*.md"))),
+            "uncategorized_root_documents":noncategory_root_docs,
             "links_checked":local_links,"broken_links":sorted(bad),
             "h1_violations":sorted(h1),
             "cross_document_identical_long_paragraphs":sorted(repeat,reverse=True),
             "unexpected_duplicate_paragraphs":sorted(unexpected,reverse=True),
-            "index_current":INDEX.exists() and INDEX.read_text("utf8")==generate_index()}
+            "index_current":INDEX.exists() and INDEX.read_text("utf8")==generate_index(),
+            "capability_registry_issues":feature_issues,
+            "capability_document_current":feature_current}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -176,7 +216,16 @@ def main():
     parser.add_argument("--check",action="store_true")
     parser.add_argument("--json",action="store_true")
     args=parser.parse_args()
-    if args.write_index:INDEX.write_text(generate_index(),encoding="utf8",newline="\n")
+    if args.write_index:
+        registry,modules=feature_catalog.load()
+        issues=feature_catalog.verify(registry,modules)
+        if issues:
+            for issue in issues:print("Capability registry: "+issue,file=sys.stderr)
+            return 1
+        feature_catalog.TARGET.write_text(
+            feature_catalog.document(registry,modules),
+            encoding="utf8",newline="\n")
+        INDEX.write_text(generate_index(),encoding="utf8",newline="\n")
     findings=audit()
     if args.json:print(json.dumps(findings,ensure_ascii=True,indent=2))
     else:
@@ -184,7 +233,10 @@ def main():
             print(key,len(val) if isinstance(val,list) else val)
             if key in ("broken_links","h1_violations"):
                 for item in val[:20]:print(str(item).encode("ascii","backslashreplace").decode())
-    return int(args.check and (findings["broken_links"] or findings["h1_violations"]
+    return int(bool(args.check and (findings["broken_links"] or findings["h1_violations"]
                                or findings["unexpected_duplicate_paragraphs"]
-                               or not findings["index_current"]))
+                               or not findings["index_current"]
+                               or findings["capability_registry_issues"]
+                               or not findings["capability_document_current"]
+                               or findings["uncategorized_root_documents"])))
 if __name__=="__main__":sys.exit(main())

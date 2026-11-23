@@ -12,7 +12,7 @@ import ast
 ROOT=Path(__file__).resolve().parents[2]
 files=[
     ROOT/"tools/templates/moving_cities/main.js",
-    ROOT/"Projects/MovingCitiesPrototype/assets/scripts/main.js",
+    ROOT.parent/"Projects/MovingCitiesPrototype/assets/scripts/main.js",
 ]
 a,b=[p.read_text("utf8") for p in files]
 if a!=b:raise RuntimeError("Template/project script divergence; manual reconciliation required")

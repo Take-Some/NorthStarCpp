@@ -80,7 +80,14 @@ int main(int argc,char** argv) {
     Scene scene;
     scene.version=3;
     scene.name="Player Blueprint Smoke";
-    auto created=player::create(scene,"Hero",{12,0,15},true);
+    for(auto const* invalid:{""," ","models/hero.ymat","../hero.ydd","models/hero.ydd@"}) {
+        bool rejected=false;
+        try { (void)player::create(scene,"Invalid",{12,0,15},invalid); }
+        catch(std::invalid_argument const&) { rejected=true; }
+        check(rejected && scene.objects.empty() && scene.components.empty(),
+              "Model-less Blueprint creation must leave the scene unchanged");
+    }
+    auto created=player::create(scene,"Hero",{12,0,15},"models/hero.ydd");
     check(scene.objects.size()==5,"Expected 5 separate entities");
     check(created.controller && created.pawn && created.motor &&
           created.camera && created.mesh &&
@@ -95,6 +102,9 @@ int main(int argc,char** argv) {
     auto motorIndex=gameplay::entity_index(scene,created.motor).value();
     auto cameraIndex=gameplay::entity_index(scene,created.camera).value();
     auto meshIndex=gameplay::entity_index(scene,created.mesh).value();
+    check(scene.objects[meshIndex].node.asset=="models/hero.ydd" &&
+          scene.objects[meshIndex].node.visible,
+          "Blueprint must own a visible model at creation");
     check(scene.objects[motorIndex].node.parent==created.pawn &&
           scene.objects[cameraIndex].node.parent==created.pawn &&
           scene.objects[meshIndex].node.parent==created.pawn,
@@ -142,7 +152,7 @@ int main(int argc,char** argv) {
     check(!controller.auto_possess(choices) &&
           !scene_pawn::local_index(choices),
           "Explicit controller opt-out was overridden by a legacy Pawn flag");
-    auto alternate=player::create(choices,"Alternate",{2,0,0},true);
+    auto alternate=player::create(choices,"Alternate",{2,0,0},"models/hero.ydd");
     check(controller.auto_possess(choices) &&
           controller.controlled_entity()==alternate.pawn &&
           scene_pawn::is_local(choices,alternate.pawn),
@@ -188,6 +198,7 @@ int main(int argc,char** argv) {
     check(tune.run_speed>tune.walk_speed &&
           tune.jump_speed>0.f,"Character Motor metadata missing");
     tune.walk_speed=6.25f;
+    tune.run_speed=8.f; // User-authored speeds must obey run >= walk.
     player_blueprint::set_motor(scene,created.motor,tune);
     check(gameplay::motor_settings(scene,created.pawn).walk_speed==6.25f,
           "Independent CharacterMotor settings not applied");
@@ -380,7 +391,7 @@ int main(int argc,char** argv) {
 
     Scene npc;
     npc.version=3;
-    auto npcIds=player::create(npc,"NPC",{0,0,0},false);
+    auto npcIds=player::create(npc,"NPC",{0,0,0},"models/hero.ydd",false);
     auto npcLayout=player::layout(npc,npcIds.pawn);
     check(npcLayout && npcLayout->controller==npcIds.controller,
           "Nonlocal PlayerController lost its Pawn binding");

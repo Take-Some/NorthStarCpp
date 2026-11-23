@@ -58,6 +58,8 @@ Options parse_options(bool editor)
             result.explore = true;
             result.fps = true;
         }
+        else if (!editor && arg == L"--no-startup-logos")
+            result.no_startup_logos = true;
         else if (arg == L"--packaged-game")
             result.packaged_game = true;
         else if (arg == L"--fps-ui-smoke")
@@ -75,7 +77,7 @@ Options parse_options(bool editor)
             result.smoke_output = args[++i];
         else
             throw std::runtime_error("Usage: --scene FILE, or --archive FILE [--archive-data FILE] --scene VIRTUAL_PATH. "
-                "Options: --inspect-providers, --warp, --smoke, --check-scene, --fps, --explore, --character-smoke, --smoke-output FILE, --new-scene FILE (editor), --check-shared-assets DIR, --shared-assets DIR, --asset-zones FILE.");
+                "Options: --inspect-providers, --warp, --smoke, --check-scene, --fps, --explore, --no-startup-logos, --character-smoke, --smoke-output FILE, --new-scene FILE (editor), --check-shared-assets DIR, --shared-assets DIR, --asset-zones FILE.");
     }
     if ((!result.archive_path.empty() && result.scene_path.empty()) ||
         (!result.archive_data.empty() && result.archive_path.empty()))

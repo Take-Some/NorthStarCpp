@@ -3,6 +3,7 @@
 #pragma once
 
 #include "frame_memory_counters.hpp"
+#include "frame_qos.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <northstarcpp/render_timing_api.h>
 
 namespace northstarcpp::diagnostics {
 
@@ -39,7 +41,10 @@ struct FrameSample {
     // Optional hardware GPU frame timestamp; 0 is not considered a sample.
     double gpu_frame_ms = 0;
     bool gpu_valid = false;
+    std::array<double,4> gpu_pass_ms{}; // opaque, deferred, postfx and HUD
+    bool gpu_passes_valid = false;
     std::array<double, static_cast<std::size_t>(FrameStage::count)> stage_ms{};
+    FrameQosSnapshot qos{};
 };
 
 struct FrameStatistics {
@@ -70,6 +75,15 @@ public:
         if (frames < 1 || frames > 1000000)
             throw std::invalid_argument("Invalid frame profiler sample count");
         samples_.reserve(frames);
+        auto const* warmup=std::getenv("NORTHSTARCPP_PROFILE_WARMUP_FRAMES");
+        if(warmup && *warmup) {
+            std::size_t parsed=0;
+            auto const count=std::char_traits<char>::length(warmup);
+            auto const status=std::from_chars(warmup,warmup+count,parsed);
+            if(status.ec!=std::errc{} || status.ptr!=warmup+count || parsed>10000)
+                throw std::invalid_argument("Invalid frame profiler warmup count");
+            warmup_remaining_=parsed;
+        }
     }
 
     // QA-only partial report when the application exits before its frame goal.
@@ -81,7 +95,7 @@ public:
             return;
         std::fprintf(stderr, "[WARN] [engine.profile] incomplete_frames=%zu target=%zu\n",
                      samples_.size(), target_);
-        try { report(stderr); } catch (...) {}
+        try { report(stderr); report_to_file(); } catch (...) {}
     }
 
     static std::size_t requested_frames()
@@ -92,10 +106,18 @@ public:
         std::size_t result = 0;
         auto const length = std::char_traits<char>::length(text);
         auto const parsed = std::from_chars(text, text + length, result);
+        // Explicit short-run QA is useful when a real open-world scene
+        // cannot finish a full thousand-frame capture within the test budget.
+        // Production profiling retains its >=1000-frame contract.
+        auto const* short_mode=std::getenv("NORTHSTARCPP_PROFILE_ALLOW_SHORT");
+        const bool short_qa=short_mode && short_mode[0]=='1' &&
+                            short_mode[1]=='\0';
+        const std::size_t minimum=short_qa?60u:1000u;
         if (parsed.ec != std::errc{} || parsed.ptr != text + length ||
-            result < 1000 || result > 1000000)
-            throw std::invalid_argument(
-                "NORTHSTARCPP_PROFILE_FRAMES must be an integer in [1000, 1000000]");
+            result < minimum || result > 1000000)
+            throw std::invalid_argument(short_qa?
+                "NORTHSTARCPP_PROFILE_FRAMES must be in [60, 1000000] in short QA mode":
+                "NORTHSTARCPP_PROFILE_FRAMES must be in [1000, 1000000]");
         return result;
     }
 
@@ -106,7 +128,12 @@ public:
     {
         if (!active())
             return;
+        if(warmup_remaining_) {
+            --warmup_remaining_;
+            return;
+        }
         samples_.push_back(sample);
+        qos_totals_.record(sample.qos);
         for (std::size_t i=0; i<memory.size(); ++i) {
             auto const& delta=memory[i];
             auto& total=memory_[i];
@@ -118,8 +145,10 @@ public:
             total.device_allocations+=delta.device_allocations;
             total.device_allocation_bytes+=delta.device_allocation_bytes;
         }
-        if (!active())
+        if (!active()) {
             report(stderr);
+            report_to_file();
+        }
     }
 
     FrameStatistics statistics_interval() const { return statistics([](FrameSample const& s) { return s.interval_ms; }); }
@@ -149,6 +178,28 @@ public:
         return memory_[static_cast<std::size_t>(stage)];
     }
 
+    // Conventional "1% low" FPS: inverse of the mean slowest 1% frame
+    // intervals, rather than inverse of the 99th-percentile sample.
+    // Interval includes wait/present scheduling; not GPU execution time.
+    std::pair<double,double> fps_statistics() const
+    {
+        std::vector<double> ms;
+        ms.reserve(samples_.size());
+        double total=0.;
+        for(auto const& sample:samples_)
+            if(std::isfinite(sample.interval_ms) && sample.interval_ms>0.) {
+                ms.push_back(sample.interval_ms);
+                total+=sample.interval_ms;
+            }
+        if(ms.empty())return {0.,0.};
+        std::sort(ms.begin(),ms.end(),[](double a,double b){return a>b;});
+        auto const n=std::max<std::size_t>(1,(ms.size()+99)/100);
+        double slowSum=0.;
+        for(std::size_t i=0;i<n;++i)slowSum+=ms[i];
+        return {1000.*double(ms.size())/total,
+                1000.*double(n)/slowSum};
+    }
+
     void report(std::FILE* out) const
     {
         // CPU and GPU clocks are independent. Hardware timing is optional.
@@ -165,9 +216,23 @@ public:
         print("raw_frame_interval", statistics_interval(), false);
         print("frame_cpu_wall", statistics_wall(), true);
         print("gpu_frame", statistics_gpu(), true);
+        constexpr std::array<char const*,4> passes{
+            "gpu_opaque","gpu_deferred","gpu_postfx","gpu_hud"};
+        for(std::size_t i=0;i<passes.size();++i) {
+            std::vector<double> values;
+            values.reserve(valid_gpu);
+            for(const auto& sample:samples_)
+                if(sample.gpu_passes_valid)values.push_back(sample.gpu_pass_ms[i]);
+            if(!values.empty())print(passes[i],summarize_frames(std::move(values)),true);
+        }
         for (std::size_t i = 0; i < frame_stage_names.size(); ++i)
             print(frame_stage_names[i], statistics_stage(static_cast<FrameStage>(i)), true);
-        std::fputs("},\"memory\":{\"coverage\":\"instrumented_buffers\",\"stages\":{",out);
+        auto const [averageFps,lowOnePercent]=fps_statistics();
+        std::fprintf(out,
+            "},\"fps\":{\"average\":%.4f,\"low_1pct\":%.4f,"
+            "\"definition\":\"slowest_1pct_mean_frame_interval\"},"
+            "\"memory\":{\"coverage\":\"instrumented_buffers\",\"stages\":{",
+            averageFps,lowOnePercent);
         for (std::size_t i=0; i<memory_.size(); ++i) {
             auto const& value=memory_[i];
             std::fprintf(out,
@@ -183,11 +248,45 @@ public:
                 static_cast<unsigned long long>(value.device_allocations),
                 static_cast<unsigned long long>(value.device_allocation_bytes));
         }
-        std::fputs("}}}\n",out);
+        std::fputs("}},\"qos\":{",out);
+        std::fprintf(out,
+            "\"streaming_prefetch_started\":%llu,"
+            "\"streaming_prefetch_deferred\":%llu,"
+            "\"streaming_chunk_decode_started\":%llu,"
+            "\"streaming_chunk_decode_deferred\":%llu,"
+            "\"hlod_preload_started\":%llu,"
+            "\"hlod_preload_deferred\":%llu,"
+            "\"visibility_candidates\":%llu,"
+            "\"visibility_rejected\":%llu,"
+            "\"streaming_queue_peak\":%u,"
+            "\"streaming_cells_peak\":%u,"
+            "\"streaming_pending_bytes_peak\":%llu,"
+            "\"streaming_resident_bytes_peak\":%llu}}\n",
+            static_cast<unsigned long long>(qos_totals_.streaming_prefetch_started),
+            static_cast<unsigned long long>(qos_totals_.streaming_prefetch_deferred),
+            static_cast<unsigned long long>(qos_totals_.streaming_chunk_decode_started),
+            static_cast<unsigned long long>(qos_totals_.streaming_chunk_decode_deferred),
+            static_cast<unsigned long long>(qos_totals_.hlod_preload_started),
+            static_cast<unsigned long long>(qos_totals_.hlod_preload_deferred),
+            static_cast<unsigned long long>(qos_totals_.visibility_candidates),
+            static_cast<unsigned long long>(qos_totals_.visibility_rejected),
+            qos_totals_.streaming_queue_peak,qos_totals_.streaming_cells_peak,
+            static_cast<unsigned long long>(qos_totals_.streaming_pending_bytes_peak),
+            static_cast<unsigned long long>(qos_totals_.streaming_resident_bytes_peak));
         std::fflush(out);
     }
 
 private:
+    // Optional standalone QA report; stderr may be redirected by the host.
+    void report_to_file() const noexcept {
+        auto const* path=std::getenv("NORTHSTARCPP_PROFILE_REPORT_PATH");
+        if(!path || !*path || std::char_traits<char>::length(path)>512)
+            return;
+        if(auto* output=std::fopen(path,"wb")) {
+            try {report(output);}catch(...) {}
+            std::fclose(output);
+        }
+    }
     template<class F>
     FrameStatistics statistics(F&& field) const
     {
@@ -198,8 +297,10 @@ private:
         return summarize_frames(std::move(values));
     }
     std::size_t target_;
+    std::size_t warmup_remaining_=0;
     std::vector<FrameSample> samples_;
     FrameMemory memory_{};
+    FrameQosTotals qos_totals_{};
 };
 
 // Scope guard also records frames that return early from the editor branch.
@@ -235,12 +336,55 @@ public:
     }
 
     // Record only valid hardware timestamps in explicit GPU profiling mode.
+    void record_streaming_qos(FrameQosSnapshot const& snapshot) noexcept {
+        if (!profiler_) return;
+        sample_.qos.streaming_requests=snapshot.streaming_requests;
+        sample_.qos.streaming_ready=snapshot.streaming_ready;
+        sample_.qos.streaming_pending_chunks=snapshot.streaming_pending_chunks;
+        sample_.qos.streaming_resident_cells=snapshot.streaming_resident_cells;
+        sample_.qos.streaming_pending_bytes=snapshot.streaming_pending_bytes;
+        sample_.qos.streaming_resident_bytes=snapshot.streaming_resident_bytes;
+        sample_.qos.streaming_prefetch_started+=snapshot.streaming_prefetch_started;
+        sample_.qos.streaming_prefetch_deferred+=snapshot.streaming_prefetch_deferred;
+        sample_.qos.streaming_chunk_decode_started+=snapshot.streaming_chunk_decode_started;
+        sample_.qos.streaming_chunk_decode_deferred+=snapshot.streaming_chunk_decode_deferred;
+    }
+    static void record_streaming_current(FrameQosSnapshot const& stats) noexcept {
+        if(current_)current_->record_streaming_qos(stats);
+    }
+    static void record_hlod_current(std::uint32_t started,
+                                    std::uint32_t deferred) noexcept {
+        if(!current_ || !current_->profiler_)return;
+        current_->sample_.qos.hlod_preload_started+=started;
+        current_->sample_.qos.hlod_preload_deferred+=deferred;
+    }
+    static void record_visibility_current(std::uint32_t candidates,
+                                          std::uint32_t rejected) noexcept {
+        if(!current_ || !current_->profiler_)return;
+        current_->sample_.qos.visibility_candidates+=candidates;
+        current_->sample_.qos.visibility_rejected+=rejected;
+    }
     void record_gpu_timing(double milliseconds) noexcept
     {
         if (!profiler_ || !std::isfinite(milliseconds) ||
             milliseconds <= 0.0 || milliseconds >= 10000.0) return;
         sample_.gpu_frame_ms = milliseconds;
         sample_.gpu_valid = true;
+    }
+
+    void record_gpu_timing(const NorthStarRenderTimingStats& timing) noexcept
+    {
+        if(!timing.valid || !timing.gpu_timestamp_frequency_hz)return;
+        record_gpu_timing(timing.total_gpu_ms);
+        if(!sample_.gpu_valid)return;
+        const std::array<double,4> passes{timing.opaque_gpu_ms,timing.deferred_gpu_ms,
+            timing.postfx_gpu_ms,timing.hud_gpu_ms};
+        if(std::all_of(passes.begin(),passes.end(),[](double ms) {
+            return std::isfinite(ms) && ms>=0.0 && ms<10000.0;
+        })) {
+            sample_.gpu_pass_ms=passes;
+            sample_.gpu_passes_valid=true;
+        }
     }
 
     template<class F>

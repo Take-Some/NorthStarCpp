@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Native NorthStar vehicle asset. Project-independent visual and physical spec. -->
+<NorthStarVehicleRig version="4" mass="1320" yaw_inertia="2350"
+  center_of_mass_y="-0.15" engine_force="8600" brake_force="17000"
+  aerodynamic_drag="0.4" rolling_resistance="0.014" abs="1" tcs="1"
+  surface_friction="1.05" contact_mode="physics">
+  <Identity model="Scout 01" manufacturer="Kayla's Systems" class="car"/>
+  <Visual mesh="models/vehicles/scout_01_body.ydr"
+          wheel_mesh="models/vehicles/scout_01_wheel.ydr"/>
+  <Handling front_drive_bias="0" front_brake_bias="0.65"
+    steering_factor="1" longitudinal_grip="1.15" lateral_grip="1.2"
+    spring_factor="1" damper_factor="1" air_drag_factor="1"
+    rolling_factor="1"/>
+  <Traffic cruise_speed_mps="12" minimum_gap_m="4"
+    headway_seconds="1.7" comfortable_brake_mps2="4"
+    obey_signals="1" allow_overtake="0"/>
+  <Wheel x="-0.80" y="-0.65" z="1.34" radius="0.34"
+    rest_length="0.27" travel="0.23" spring_rate="27500" damper_rate="3500"
+    grip_long="1.2" grip_lat="1.2" brake="1" inertia="4.2"
+    steer="1" drive="0" visual="Scout 01 Wheel FL"/>
+  <Wheel x="0.80" y="-0.65" z="1.34" radius="0.34"
+    rest_length="0.27" travel="0.23" spring_rate="27500" damper_rate="3500"
+    grip_long="1.2" grip_lat="1.2" brake="1" inertia="4.2"
+    steer="1" drive="0" visual="Scout 01 Wheel FR"/>
+  <Wheel x="-0.80" y="-0.65" z="-1.34" radius="0.34"
+    rest_length="0.27" travel="0.23" spring_rate="27500" damper_rate="3500"
+    grip_long="1.2" grip_lat="1.2" brake="1" inertia="4.2"
+    steer="0" drive="1" visual="Scout 01 Wheel RL"/>
+  <Wheel x="0.80" y="-0.65" z="-1.34" radius="0.34"
+    rest_length="0.27" travel="0.23" spring_rate="27500" damper_rate="3500"
+    grip_long="1.2" grip_lat="1.2" brake="1" inertia="4.2"
+    steer="0" drive="1" visual="Scout 01 Wheel RR"/>
+  <Seat x="-0.49" y="0.37" z="0.34" yaw="0" role="1"/>
+  <Seat x="0.49" y="0.37" z="0.34" yaw="0" role="0"/>
+  <Seat x="-0.49" y="0.37" z="-0.84" yaw="0" role="0"/>
+  <Seat x="0.49" y="0.37" z="-0.84" yaw="0" role="0"/>
+</NorthStarVehicleRig>

@@ -1,10 +1,54 @@
     class WeaponEffects {
         static #shots=0;
+        // Jolt PhysicsSurface ABI 1: IDs are physical contact categories,
+        // not material filename guesses. Unknown is explicit and harmless.
+        static surfaceFromHit(hit) {
+            if(hit && typeof hit.surface==="string" &&
+               ["unknown","metal","concrete","wood","soil",
+                "glass","organic"].includes(hit.surface))
+                return hit.surface;
+            const categories=["unknown","soil","soil","metal","soil",
+                              "soil","concrete",null,"wood"];
+            const id=hit?.materialId;
+            return Number.isSafeInteger(id) && id>=0 && id<categories.length?
+                categories[id]:"unknown";
+        }
+        // Automatic, rig-independent ejection port for every firearm.
+        // Author-supplied ejectionLocal always takes precedence.
+        static resolveEjectionLocal(profile) {
+            if(!profile || typeof profile!=="object")
+                throw new TypeError("Invalid weapon ejection profile");
+            if(profile.emitCasing===false)return null;
+            const point=p=>p && [p.x,p.y,p.z].every(Number.isFinite);
+            if(profile.ejectionLocal!==undefined && profile.ejectionLocal!==null) {
+                if(!point(profile.ejectionLocal))
+                    throw new TypeError("Invalid authored casing port");
+                return profile.ejectionLocal;
+            }
+            const muzzle=profile.muzzleLocal;
+            const barrel=profile.barrelAxisLocal??{x:0,y:0,z:1};
+            if(!point(muzzle)||!point(barrel))
+                throw new TypeError("Automatic casing ejection requires a muzzle");
+            const magnitude=Math.hypot(barrel.x,barrel.y,barrel.z);
+            if(magnitude<1e-6)throw new RangeError("Invalid barrel axis");
+            const forward={x:barrel.x/magnitude,y:barrel.y/magnitude,
+                z:barrel.z/magnitude};
+            const side={x:forward.z,y:0,z:-forward.x};
+            const n=Math.hypot(side.x,side.z);
+            const right=n>.05?{x:side.x/n,y:0,z:side.z/n}:
+                {x:1,y:0,z:0};
+            return Object.freeze({
+                x:muzzle.x-forward.x*.115+right.x*.025,
+                y:muzzle.y-forward.y*.115+.015,
+                z:muzzle.z-forward.z*.115+right.z*.025
+            });
+        }
         static #recoilMotion=new WeaponRecoilMotion();
         static advanceMotion(dt) {return WeaponEffects.#recoilMotion.advance(dt);}
         static viewMotion() {return WeaponEffects.#recoilMotion.sample();}
         static resetMotion() {WeaponEffects.#recoilMotion.reset();}
         static #casingFailures=0;
+        static #casingsSpawned=0;
         // Registry only observes Jolt contact events; the actual shell remains
         // a persistent dynamic Scene entity, never a visual-only particle.
         static #shellContacts=new Map();
@@ -14,7 +58,7 @@
         static #contactSubscription=null;
         static #contactStop=null;
         static #ensureContacts() {
-            if (WeaponEffects.#contactSubscription || typeof engine.on!=="function")
+            if (WeaponEffects.#contactSubscription || !Events.available())
                 return;
             WeaponEffects.#contactSubscription=Physics.onContacts((events,dt)=>
                 WeaponEffects.#processContacts(events,dt));
@@ -28,7 +72,7 @@
         static #playShell(shell,index,clip,variation,gain) {
             // Each impact is emitted at the *actual* Jolt casing position.
             // In an audio ABI-1 environment the 2D NAC fallback still works.
-            if(typeof engine.scene?.entities?.objects==="function" &&
+            if(Scene.available() &&
                typeof Audio.playNacAt==="function") {
                 const position=Scene.get(index)?.position;
                 if(position)
@@ -87,7 +131,7 @@
          *  Runtime contacts are consumed only by Physics.onContacts. */
         static update(dt) {
             if (WeaponEffects.#contactSubscription) return;
-            if (typeof engine.on==="function") return;
+            if (Events.available()) return;
             WeaponEffects.#processContacts(Physics.pollContacts(256),dt);
         }
 
@@ -127,7 +171,7 @@
         }
 
         static fire({shot, casingType="pistol", casingPrefab=null,
-                      shellImpulse=1, emitCasing=true,
+                      shellImpulse=1, emitCasing=true,emitMuzzleFlash=true,
                       casingAudio=null,
                       casingMaterial={friction:.30,restitution:.42},
                       recoil=null}={}) {
@@ -137,7 +181,8 @@
                !Number.isFinite(shellImpulse) ||
                shellImpulse<0 || shellImpulse>10 ||
                (casingType!=="pistol"&&casingType!=="rifle") ||
-               typeof emitCasing!=="boolean")
+               (typeof emitCasing!=="boolean" ||
+                typeof emitMuzzleFlash!=="boolean"))
                 throw new TypeError("Invalid weapon effects descriptor");
             const normal=v=>{
                 const length=Math.hypot(v.x,v.y,v.z);
@@ -159,11 +204,50 @@
             // camera recoil or the *physical* brass ejection.
             let particles=false;
             try {
-                particles=Particles.tryEmit("weapon.muzzle", {
-                    position:shot.muzzle, direction:barrel
-                });
+                if(emitMuzzleFlash)
+                    particles=Particles.tryEmit("weapon.muzzle", {
+                        position:shot.muzzle, direction:barrel
+                    });
             } catch(error) {
                 Logger.warn("[engine.weaponfx] muzzle VFX: "+String(error));
+            }
+            // All visuals consume the original, authoritative ballistic hit.
+            if(!shot.blocked && shot.shotRay &&
+               point(shot.shotRay.from) && point(shot.shotRay.to)) {
+                const {from,to}=shot.shotRay;
+                const h=shot.hit;
+                const fraction=h && Number.isFinite(h.fraction)?
+                    Math.max(0,Math.min(1,h.fraction)):1;
+                const resolvedEnd=h?{
+                    x:from.x+(to.x-from.x)*fraction,
+                    y:from.y+(to.y-from.y)*fraction,
+                    z:from.z+(to.z-from.z)*fraction
+                }:to;
+                try {
+                    Particles.tryEmit("weapon.tracer",{
+                        position:from,end:resolvedEnd,direction:barrel
+                    });
+                    if(h) {
+                        const incoming=shot.direction;
+                        const hitNormal=point(h.normal) &&
+                            Math.hypot(h.normal.x,h.normal.y,h.normal.z)>0.5?
+                            h.normal:{
+                                x:-incoming.x,y:-incoming.y,z:-incoming.z
+                            };
+                        const surface=WeaponEffects.surfaceFromHit(h);
+                        // Water is an explicit category; until a real
+                        // splash emitter is available, do not paint a
+                        // dusty bullet hole onto a liquid surface.
+                        if(surface!==null)
+                            Particles.tryEmit("weapon.impact",{
+                                position:resolvedEnd,normal:hitNormal,
+                                direction:incoming,surface
+                            });
+                    }
+                } catch(error) {
+                    Logger.warn("[engine.weaponfx] ballistic visual: "+
+                        String(error));
+                }
             }
             // Recoil is independent from smoke, mesh/material loading and
             // cartridge spawning. Never leave it behind a throwing branch.
@@ -189,33 +273,44 @@
                 const origin=socket.origin;
                 try {
                     const instance=Factory.prefab(prefab,{position:origin});
-                    const index=instance.root.index;
+                    const index=instance?.root?.index;
+                    if(!Number.isSafeInteger(index)||index<0)
+                        throw new Error("Casing prefab returned no dynamic scene body");
                     const vector={
                         x:(right.x*.018+up.x*.012-barrel.x*.003)*factor,
                         y:(right.y*.018+up.y*.012-barrel.y*.003)*factor,
                         z:(right.z*.018+up.z*.012-barrel.z*.003)*factor
                     };
-                    // Real physics impulse, not a particle "flying casing".
-                    // Crucially: NEVER destroy this instance on FX expiry.
-                    const configured=Physics.setBodyMaterial(
-                        index,casingMaterial);
-                    if(!configured && WeaponEffects.#shots===1)
-                        Logger.warn("[engine.weaponfx] Physics provider lacks "+
-                            "body surface material ABI; casing bounces use provider defaults");
+                    // Contact-material/audio providers are optional: neither
+                    // may interrupt the physical eject impulse.
+                    try {
+                        const configured=Physics.setBodyMaterial(index,casingMaterial);
+                        if(!configured && WeaponEffects.#shots===1)
+                            Logger.warn("[engine.weaponfx] Casing uses default body material");
+                    } catch(error) {
+                        if(WeaponEffects.#shots===1)
+                            Logger.warn("[engine.weaponfx] Casing material fallback: "+
+                                String(error));
+                    }
                     Physics.applyImpulse(index,vector);
                     casing=instance;
+                    ++WeaponEffects.#casingsSpawned;
                     if(casingAudio) {
-                        // Bound the audio registry without deleting physics
-                        // actors. Stale records simply age out of sound tracking.
-                        if(WeaponEffects.#shellContacts.size>=2048) {
-                            const oldest=WeaponEffects.#shellContacts.keys().next().value;
-                            WeaponEffects.#shellContacts.delete(oldest);
+                        try {
+                            if(WeaponEffects.#shellContacts.size>=2048) {
+                                const oldest=WeaponEffects.#shellContacts.keys().next().value;
+                                WeaponEffects.#shellContacts.delete(oldest);
+                            }
+                            WeaponEffects.#shellContacts.set(index,{
+                                audio:casingAudio,serial:WeaponEffects.#shots,
+                                contacts:0,lastContact:-1,rolled:false
+                            });
+                            WeaponEffects.#ensureContacts();
+                        } catch(error) {
+                            if(WeaponEffects.#shots===1)
+                                Logger.warn("[engine.weaponfx] Casing audio fallback: "+
+                                    String(error));
                         }
-                        WeaponEffects.#shellContacts.set(index,{
-                            audio:casingAudio,serial:WeaponEffects.#shots,
-                            contacts:0,lastContact:-1,rolled:false
-                        });
-                        WeaponEffects.#ensureContacts();
                     }
                 } catch(error) {
                     ++WeaponEffects.#casingFailures;
@@ -232,6 +327,7 @@
 
         static stats() {
             return Object.freeze({shots:WeaponEffects.#shots,
+                casingsSpawned:WeaponEffects.#casingsSpawned,
                 casingFailures:WeaponEffects.#casingFailures,
                 trackedShells:WeaponEffects.#shellContacts.size,
                 contactSounds:WeaponEffects.#contactSounds,

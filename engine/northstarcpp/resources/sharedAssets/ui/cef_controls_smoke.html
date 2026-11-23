@@ -1,0 +1,19 @@
+<main style="position:relative;width:100%;height:100%;background:#182132;color:white;font:14px Segoe UI,Arial,sans-serif">
+<label style="position:absolute;top:20px;left:20px"><input id="enable" name="enable" type="checkbox" style="width:20px;height:20px;margin:0;padding:0;accent-color:#f3be52"> Enable</label>
+<label style="position:absolute;top:70px;left:20px"><input id="modeA" name="mode" type="radio" value="manual" style="width:20px;height:20px;margin:0;padding:0;accent-color:#f3be52"> Manual</label>
+<input id="brightness" name="brightness" type="range" min="0" max="100" value="25" style="position:absolute;left:20px;top:120px;width:180px;padding:0;accent-color:#f3be52">
+<select id="quality" name="quality" style="position:absolute;top:175px;left:20px;padding:7px;background:#263550;color:white"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+<input id="playerName" name="playerName" type="text" placeholder="Name" style="position:absolute;left:20px;top:230px;width:130px">
+<textarea id="notes" name="notes" rows="2" style="position:absolute;left:20px;top:290px"></textarea>
+<div style="position:absolute;left:315px;top:16px;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+<input id="email" name="email" type="email" placeholder="Email"><input id="password" name="password" type="password" placeholder="Password">
+<input id="url" name="url" type="url" placeholder="URL"><input id="number" name="number" type="number" min="0" max="99" step="1" value="10">
+<input id="search" name="search" type="search" placeholder="Search"><input id="phone" name="phone" type="tel" placeholder="Telephone">
+<input id="date" name="date" type="date"><input id="time" name="time" type="time">
+<input id="month" name="month" type="month"><input id="week" name="week" type="week">
+<input id="datetime" name="datetime" type="datetime-local"><input id="theme" name="theme" type="color" value="#efb947">
+<select id="multi" name="multi" multiple size="2" style="background:#263550;color:white"><option value="a">A</option><option value="b">B</option></select>
+<input id="resource" name="resource" type="file">
+</div>
+<input id="internal" type="hidden" value="private">
+</main>

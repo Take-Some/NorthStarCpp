@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kayla's Systems - Kayla Verner.
 // Requires a V8 monolithic SDK built for the active Windows C++ toolchain.
 #include <northstarcpp/scripting_plugin.h>
+#include <northstarcpp/scripting_heap_api.h>
 #include "module_provider.hpp"
 #include <libplatform/libplatform.h>
 #include <v8.h>
@@ -431,6 +432,27 @@ NorthStarModule const module{
 };
 } // namespace
 
+// Optional exact per-isolate V8 heap diagnostics. Must run on owner thread.
+extern "C" NORTHSTARCPP_MODULE_EXPORT int northstar_scripting_heap_read(
+    void* raw,NorthStarScriptHeapStats* out) {
+    return guarded([&] {
+        require(raw && out && out->struct_size==sizeof(*out),
+                "Invalid native V8 heap telemetry destination");
+        auto& ctx=*static_cast<Context*>(raw);
+        std::lock_guard<std::mutex> lock(ctx.mutex);
+        v8::Locker locker(ctx.isolate);
+        v8::Isolate::Scope scope(ctx.isolate);
+        v8::HeapStatistics heap;
+        ctx.isolate->GetHeapStatistics(&heap);
+        *out=NorthStarScriptHeapStats{};
+        out->struct_size=sizeof(*out);
+        out->kind=NORTHSTARCPP_SCRIPT_HEAP_EXACT;
+        out->heap_used_bytes=heap.used_heap_size();
+        out->heap_total_bytes=heap.total_heap_size();
+        out->heap_limit_bytes=heap.heap_size_limit();
+        out->external_bytes=heap.external_memory();
+    });
+}
 extern "C" const NorthStarModule* northstar_module_query(
     std::uint32_t host, char const* capability, std::uint32_t version) {
     return northstarcpp::module_provider::match(module, host, capability, version);

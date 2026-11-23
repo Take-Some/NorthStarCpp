@@ -111,7 +111,7 @@ def verify(player: Path) -> None:
     try:
         with tempfile.TemporaryDirectory(prefix="northstar-fp-protocol-") as tmp:
             project = Path(tmp) / "game"
-            shutil.copytree(ROOT / "Projects/NorthStarFirstPersonPlatform", project)
+            shutil.copytree(ROOT.parent / "Projects/NorthStarFirstPersonPlatform", project)
             source = project / "scripts/main.js"
             source.write_text(source.read_text(encoding="utf-8") + "\n" + QA,
                               encoding="utf-8")

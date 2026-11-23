@@ -1,6 +1,7 @@
 // NorthStarCpp Scene V3 prefabs: extraction, instancing, validation, serialization.
 #include "editor_prefab.hpp"
 #include "editor_tools.hpp"
+#include "../engine/northstarcpp/modules/host/vehicle_signal_visual.hpp"
 #include <northstarcpp/scene.hpp>
 #include <northstarcpp/assets.hpp>
 #include <northstarcpp/collision_authoring.hpp>
@@ -202,7 +203,7 @@ int main(int argc, char** argv) {
     for(char const* project:{"AbbyPistolDemo","KaylaNightCity",
                              "NorthStarFirstPersonPlatform"}) {
         AssetStore mounted;
-        mounted.mount_project_assets(repository/"Projects"/project,shared);
+        mounted.mount_project_assets(repository.parent_path()/"Projects"/project,shared);
         for(auto const& variant:weapon_cases) {
             // The canonical weapon subtree must resolve in every project.
             auto const bytes=mounted.read(variant.prefab);
@@ -213,6 +214,49 @@ int main(int argc, char** argv) {
                resolved.objects[0].node.asset!=variant.mesh ||
                std::abs(resolved.objects[0].mass-variant.mass)>1.e-5f)
                 return 33;
+        }
+    }
+    // Two independent GTA signal prefab instances retain remapped parents,
+    // separate automatic signal controllers, all original lens bindings.
+    for(auto const* name:{"traffic_light_01a.nprefab",
+                           "traffic_light_02a.nprefab"}) {
+        std::string const ref=std::string("prefabs/traffic/")+name;
+        AssetStore base;
+        base.mount_project_assets(repository.parent_path()/"Projects"/
+            "NorthStarFirstPersonPlatform",shared);
+        auto const bytes=base.read(ref);
+        auto const template_scene=parse_scene_data(
+            std::string(bytes.begin(),bytes.end()));
+        validate_scene(template_scene);
+        bool const large=std::string(name).find("01a")!=std::string::npos;
+        if(template_scene.objects.size()!=(large?8u:5u) ||
+           template_scene.components.size()!=4u ||
+           template_scene.objects.front().node.visible ||
+           template_scene.components.front().type!=
+              vehicle_traffic::visual::controller_component_type)
+            return 41;
+        Scene destination;
+        destination.name="Traffic prefab duplicate smoke";
+        auto const a=instantiate_prefab(destination,template_scene,{10.f,0.f,20.f});
+        auto const b=instantiate_prefab(destination,template_scene,{110.f,0.f,30.f});
+        auto id_a=destination.objects.at(a).node.id;
+        auto id_b=destination.objects.at(b).node.id;
+        if(id_a==id_b||id_a==1||id_b==1)return 42;
+        vehicle_traffic::JunctionController signals;
+        if(vehicle_traffic::visual::ensure_signals(destination,signals)!=2 ||
+           !signals.contains(static_cast<std::uint32_t>(id_a)) ||
+           !signals.contains(static_cast<std::uint32_t>(id_b)))return 43;
+        auto rendered=destination;
+        auto stats=vehicle_traffic::visual::apply(rendered,signals);
+        if(stats.bindings!=6||stats.lit!=2||stats.invalid)return 44;
+        auto const restored=parse_scene_v3(serialize_scene_v3(destination));
+        if(restored.components.size()!=destination.components.size())
+            return 45;
+        for(auto const* project:{"KaylaNightCity","AbbyPistolDemo",
+                                 "NorthStarFirstPersonPlatform"}) {
+            AssetStore mounted;
+            mounted.mount_project_assets(repository.parent_path()/"Projects"/project,shared);
+            if(mounted.read(ref)!=bytes)return 46;
         }
     }
     return 0;

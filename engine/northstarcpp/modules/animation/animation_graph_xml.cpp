@@ -39,6 +39,7 @@ std::vector<std::string> AnimationGraph::references() const {
     };
     for(auto const& state:states) {
         add(state.clip);for(auto const& p:state.points)add(p.clip);
+        for(auto const& p:state.points2d)add(p.clip);
     }
     for(auto const& layer:layers)add(layer.clip);
     return result;
@@ -72,7 +73,7 @@ AnimationGraph parse_animation_graph_xml(std::string const& xml) {
                 if(!s.sync_group.empty())identifier(s.sync_group);
                 for(auto const& data:n) {
                     if(data.first=="<xmlattr>")continue;
-                    verify(s.clip.empty()&&s.points.empty(),
+                    verify(s.clip.empty()&&s.points.empty()&&s.points2d.empty(),
                         "Graph state requires one source");
                     if(data.first=="Clip") {
                         s.clip=attr(data.second,"ref");reference(s.clip);
@@ -93,9 +94,29 @@ AnimationGraph parse_animation_graph_xml(std::string const& xml) {
                         for(std::size_t i=1;i<s.points.size();++i)
                             verify(s.points[i-1].at<s.points[i].at,
                                 "Duplicate Blend1D threshold");
+                    } else if(data.first=="Blend2D") {
+                        s.parameter=attr(data.second,"x");identifier(s.parameter);
+                        s.parameter_y=attr(data.second,"y");identifier(s.parameter_y);
+                        verify(s.parameter!=s.parameter_y,"Blend2D parameters must differ");
+                        for(auto const& pt:data.second) {
+                            if(pt.first=="<xmlattr>")continue;
+                            verify(pt.first=="Point"&&s.points2d.size()<32,
+                                   "Invalid Blend2D points");
+                            AnimationBlendPoint2D point;
+                            point.x=number(pt.second,"x",0.f);
+                            point.y=number(pt.second,"y",0.f);
+                            point.clip=attr(pt.second,"ref");reference(point.clip);
+                            verify(std::abs(point.x)<=100.f &&std::abs(point.y)<=100.f,
+                                   "Blend2D coordinate outside safe range");
+                            for(auto const& other:s.points2d)
+                                verify(other.x!=point.x||other.y!=point.y,
+                                       "Duplicate Blend2D point");
+                            s.points2d.push_back(std::move(point));
+                        }
+                        verify(s.points2d.size()>=3,"Blend2D requires at least three points");
                     } else throw std::invalid_argument("Unknown state source");
                 }
-                verify(!s.clip.empty()||!s.points.empty(),"Empty graph state");
+                verify(!s.clip.empty()||!s.points.empty()||!s.points2d.empty(),"Empty graph state");
                 result.states.push_back(std::move(s));
             } else if(section.first=="Transitions") {
                 verify(node.first=="Transition" && result.transitions.size()<512,

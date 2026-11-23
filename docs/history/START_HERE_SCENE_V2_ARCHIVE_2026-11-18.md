@@ -9,7 +9,7 @@ Engine sources live in `engine/northstarcpp/modules/`. All CMake configurations
 use one build tree: `out/build/`. Packages and logs live in `out/package/`
 and `out/logs/`. To build: `cmake --preset release`, then
 `cmake --build --preset release`. Do not run Debug and Release builds
-concurrently. See [Single Build Layout](../SINGLE_BUILD_LAYOUT_2026-11-17.md).
+concurrently. See [Single Build Layout](../release/SINGLE_BUILD_LAYOUT_2026-11-17.md).
 
 ## Graphical interface
 
@@ -38,7 +38,7 @@ The C++ runtime exposes `northstarcpp::PhysicsScene` from `<northstarcpp/physics
 .\northstarcpp.cmd run --target player
 ```
 
-The editor and player are early native applications; the complete game-development pipeline is still evolving. Physics providers are discovered automatically from the module directory. Other providers follow the [module configuration](../MODULES.md). The hub's separate **Launch Engine** control requires a configured `runtime` and the necessary game resources.
+The editor and player are early native applications; the complete game-development pipeline is still evolving. Physics providers are discovered automatically from the module directory. Other providers follow the [module configuration](../architecture/MODULES.md). The hub's separate **Launch Engine** control requires a configured `runtime` and the necessary game resources.
 
 Example `config/northstarcpp.json` runtime configuration, to be used only when the game application is ready:
 

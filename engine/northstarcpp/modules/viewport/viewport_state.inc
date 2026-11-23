@@ -53,21 +53,43 @@ struct Viewport::State {
             rigid_api->struct_size<sizeof(NorthStarRenderRigidInstancesApi) ||
             !rigid_api->upload_mesh || !rigid_api->clear_meshes ||
             !rigid_api->set_instances || !rigid_api->read_stats))rigid_api=nullptr;
+        rigid_layers_api=rigid_api?
+            module->query_extension<NorthStarRenderRigidLayersApi>(
+                NORTHSTARCPP_RENDER_RIGID_LAYERS_MODULE_ABI):nullptr;
+        if(rigid_layers_api &&
+           (rigid_layers_api->abi_version!=NORTHSTARCPP_RENDER_RIGID_LAYERS_ABI ||
+            rigid_layers_api->struct_size<sizeof(NorthStarRenderRigidLayersApi) ||
+            !rigid_layers_api->set_instances_v2))rigid_layers_api=nullptr;
+        layer_prewarm_api=rigid_layers_api?
+            module->query_extension<NorthStarRenderLayerPrewarmApi>(
+                NORTHSTARCPP_RENDER_LAYER_PREWARM_MODULE_ABI):nullptr;
+        if(layer_prewarm_api &&
+            (layer_prewarm_api->abi_version!=NORTHSTARCPP_RENDER_LAYER_PREWARM_ABI ||
+            layer_prewarm_api->struct_size<sizeof(NorthStarRenderLayerPrewarmApi) ||
+            !layer_prewarm_api->submit))layer_prewarm_api=nullptr;
         rigid_residency_api=rigid_api?
             module->query_extension<NorthStarRenderRigidResidencyApi>(
                 NORTHSTARCPP_RENDER_RIGID_RESIDENCY_MODULE_ABI):nullptr;
         // Explicit opt-out makes an identical-scene legacy-vs-GPU A/B run
         // possible without modifying authoring, textures, camera or scene.
         if(auto const* disabled=std::getenv("NORTHSTARCPP_DISABLE_RIGID_GPU");
-           disabled && disabled[0]=='1')rigid_api=nullptr;
+           disabled && disabled[0]=='1') {
+            rigid_api=nullptr;
+            rigid_layers_api=nullptr;
+            layer_prewarm_api=nullptr;
+        }
         shader_reload_api=module->query_extension<NorthStarRenderShaderReloadApi>(
             NORTHSTARCPP_RENDER_SHADER_RELOAD_MODULE_ABI);
         shader_reload_v2=module->query_extension<NorthStarRenderShaderReloadApiV2>(
             NORTHSTARCPP_RENDER_SHADER_RELOAD_V2_MODULE_ABI);
         postfx_api=module->query_extension<NorthStarRenderPostFxApi>(
             NORTHSTARCPP_RENDER_POSTFX_MODULE_ABI);
+        preview_api=module->query_extension<NorthStarRenderPreviewApi>(
+            NORTHSTARCPP_RENDER_PREVIEW_MODULE_ABI);
         timing_api=module->query_extension<NorthStarRenderTimingApi>(
             NORTHSTARCPP_RENDER_TIMING_MODULE_ABI);
+        material_timing_api=module->query_extension<NorthStarRenderMaterialTimingApi>(
+            NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI);
         skinned_material_api=module->query_extension<NorthStarRenderSkinnedMaterialsApi>(
             NORTHSTARCPP_RENDER_SKINNED_MATERIALS_MODULE_ABI);
         lights_api=module->query_extension<NorthStarRenderLightsApi>(
@@ -84,9 +106,18 @@ struct Viewport::State {
             NORTHSTARCPP_RENDER_CAPTURE_MODULE_ABI);
         sky_gpu_api=module->query_extension<NorthStarRenderSkyApi>(
             NORTHSTARCPP_RENDER_SKY_MODULE_ABI);
+        sky_frame_api=module->query_extension<NorthStarRenderSkyFrameApi>(
+            NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI);
+        sky_layers_api=module->query_extension<NorthStarRenderSkyLayersApi>(
+            NORTHSTARCPP_RENDER_SKY_LAYERS_MODULE_ABI);
         try {
-            cubes.reserve(max_scene_objects);
-            surface_ids.reserve(max_scene_objects);
+            // max_scene_objects is the UINT32 wire-format ceiling, not a
+            // startup allocation request. Large scenes grow these vectors on
+            // demand; reserving UINT32_MAX cubes caused std::bad_alloc before
+            // the first Player frame.
+            constexpr std::size_t initial_viewport_primitives=1024;
+            cubes.reserve(initial_viewport_primitives);
+            surface_ids.reserve(initial_viewport_primitives);
         } catch (...) {
             api->destroy(renderer);
             throw;
@@ -119,12 +150,37 @@ struct Viewport::State {
             label.kind=NORTHSTAR_UI_TEXT;
             UiPropertyValue text;
             text.kind=NORTHSTAR_UI_VALUE_STRING;
-            text.text="NORTHSTAR UI NATIVE";
+            text.text="NORTHSTAR ENGINE UI";
             label.properties={{"text",std::move(text)}};
-            demo.nodes={std::move(panel),std::move(label)};
+            UiDocumentNode button;
+            button.id="demoButton";
+            button.parent="demoPanel";
+            button.kind=NORTHSTAR_UI_BUTTON;
+            UiPropertyValue buttonText;
+            buttonText.kind=NORTHSTAR_UI_VALUE_STRING;
+            buttonText.text="UI READY";
+            button.properties={
+                {"x",{NORTHSTAR_UI_VALUE_NUMBER,168}},
+                {"y",{NORTHSTAR_UI_VALUE_NUMBER,16}},
+                {"width",{NORTHSTAR_UI_VALUE_NUMBER,140}},
+                {"height",{NORTHSTAR_UI_VALUE_NUMBER,34}},
+                {"text",std::move(buttonText)}
+            };
+            demo.nodes={std::move(panel),std::move(label),std::move(button)};
             document=&demo;
         }
+        // Host-owned Play In Editor badge is composited into the same GPU
+        // frame as the game. No cross-process child-window z-order race.
+        UiDocument pie_composited;
+        if(pie_badge_enabled) {
+            pie_composited=*document;
+            viewport_detail::append_pie_badge(pie_composited);
+            document=&pie_composited;
+        }
         if(document->nodes.empty()) {
+            if(ui_materials_api && ui_materials_api->set_materials)
+                ui_materials_api->set_materials(renderer,nullptr,0);
+            ui_materials_serialized.clear();
             ui_fx_target_id.clear();
             ui_fx_id.clear();
             ui_fx_hover=false;
@@ -136,9 +192,17 @@ struct Viewport::State {
                !ui_render_api->set_rgba(renderer,nullptr,0,0,0))
                 throw module->error("Cannot clear UI composition");
             ui_active=false;
-            if(ui_context&&ui_api) {
-                ui_api->destroy_context(ui_context);
-                ui_context=nullptr;
+            if(ui_context&&ui_api && !ui_handles.empty()) {
+                // Chromium cannot be initialized twice in one process. Keep
+                // the CEF context alive when the document becomes empty.
+                if(ui_module && ui_module->provider()=="cef") {
+                    if(const auto root=ui_handles.find("");root!=ui_handles.end() &&
+                       ui_api->destroy_element(ui_context,root->second)!=NORTHSTAR_UI_OK)
+                        throw ui_module->error("Cannot clear CEF UI elements");
+                } else {
+                    ui_api->destroy_context(ui_context);
+                    ui_context=nullptr;
+                }
                 ui_handles.clear();
                 ui_names_by_handle.clear();
                 ui_events.clear();
@@ -153,6 +217,9 @@ struct Viewport::State {
                 NORTHSTARCPP_RENDER_UI_EFFECTS_MODULE_ABI);
             ui_shaders_api=module->query_extension<NorthStarRenderUiShadersApi>(
                 NORTHSTARCPP_RENDER_UI_SHADERS_MODULE_ABI);
+            ui_materials_api=module->query_extension<NorthStarRenderUiMaterialsApi>(
+                NORTHSTARCPP_RENDER_UI_MATERIALS_MODULE_ABI);
+
         }
         if(!ui_render_api)
             throw std::runtime_error(
@@ -195,26 +262,86 @@ struct Viewport::State {
                     }
                 }
             }
-            if(ui_shaders_api->set_spirv) {
-                auto path=shaderPath("ui_shader_spirv");
-                auto bytes=path.empty()?std::vector<std::uint8_t>{}:loadShader(path.c_str());
-                if(!bytes.empty()) {
-                    if(bytes.size()>1048576 || bytes.size()%4!=0) {
-                        std::fprintf(stderr,
-                            "[NorthStarCpp] Warning: invalid project UI SPIR-V %s\n",path.c_str());
-                    } else {
+        }
+        // A project may switch the Vulkan UI fragment through engine.ui
+        // without rebuilding the CEF DOM, losing focus or restarting Player.
+        if(project_assets && ui_shaders_api && ui_shaders_api->set_spirv) {
+            std::string reference;
+            for(auto const& node:document->nodes)
+                for(auto const& [key,value]:node.properties)
+                    if(key=="ui_shader_spirv" &&
+                       value.kind==NORTHSTAR_UI_VALUE_STRING &&
+                       !value.text.empty()) {
+                        reference=value.text;
+                        break;
+                    }
+            if(reference!=ui_shader_spirv_reference) {
+                try {
+                    if(!reference.empty()) {
+                        if(reference.size()>256 ||
+                           reference.substr(0,3)!="ui/" ||
+                           reference.size()<5 ||
+                           reference.substr(reference.size()-4)!=".spv" ||
+                           reference.find("..")!=std::string::npos ||
+                           reference.find(':')!=std::string::npos ||
+                           reference.find('\\')!=std::string::npos)
+                            throw std::invalid_argument("Unsafe UI SPIR-V VFS reference");
+                        const auto bytes=project_assets->read(reference);
+                        if(bytes.size()<20 || bytes.size()>1048576 ||
+                           bytes.size()%4!=0)
+                            throw std::invalid_argument("Invalid UI shader SPIR-V size");
                         std::vector<std::uint32_t> words(bytes.size()/4);
                         std::memcpy(words.data(),bytes.data(),bytes.size());
-                        if(!ui_shaders_api->set_spirv(renderer,words.data(),
-                                static_cast<std::uint32_t>(words.size()))) {
-                            std::fprintf(stderr,
-                                "[NorthStarCpp] Warning: project UI SPIR-V rejected: %s\n",
-                                path.c_str());
-                        } else {
-                            std::fprintf(stderr,
-                                "[NorthStarCpp] Project UI shader loaded: %s\n",path.c_str());
-                        }
+                        if(words[0]!=0x07230203u ||
+                           !ui_shaders_api->set_spirv(renderer,words.data(),
+                                static_cast<std::uint32_t>(words.size())))
+                            throw std::runtime_error("Vulkan UI SPIR-V rejected");
+                    } else if(!ui_shaders_api->set_spirv(renderer,nullptr,0)) {
+                        throw std::runtime_error("Vulkan UI shader reset rejected");
                     }
+                    std::fprintf(stderr,
+                        "[NorthStarCpp] Project Vulkan UI shader %s: %s\n",
+                        reference.empty()?"reset":"loaded",
+                        reference.empty()?"default":reference.c_str());
+                } catch(std::exception const& error) {
+                    std::fprintf(stderr,
+                        "[NorthStarCpp] Warning: Vulkan UI shader %s: %s\n",
+                        reference.c_str(),error.what());
+                    ui_shaders_api->set_spirv(renderer,nullptr,0);
+                }
+                ui_shader_spirv_reference=reference;
+            }
+        }
+        // GPU-only parameter updates are independent of the CEF DOM and
+        // SPIR-V pipeline selection. The optional render extension copies a
+        // bounded uniform array; a changed slider does not rebuild PSOs.
+        if(ui_materials_api && ui_materials_api->set_materials) {
+            std::string serialized;
+            for(auto const& node:document->nodes)
+                for(auto const& [key,value]:node.properties)
+                    if(key=="ui_shader_materials" &&
+                       value.kind==NORTHSTAR_UI_VALUE_STRING)
+                        serialized=value.text;
+            if(serialized!=ui_materials_serialized) {
+                try {
+                    const auto materials=ui_shader_materials::parse(serialized);
+                    if(!ui_materials_api->set_materials(renderer,
+                            materials.empty()?nullptr:materials.data(),
+                            static_cast<std::uint32_t>(materials.size())))
+                        throw std::runtime_error("GPU UI material provider rejected uniforms");
+                    if(materials.size()!=ui_materials_reported_count) {
+                        ui_materials_reported_count=static_cast<std::uint32_t>(materials.size());
+                        std::fprintf(stderr,
+                            "[NorthStarCpp] GPU UI material regions=%zu (uniform update, no PSO)\n",
+                            materials.size());
+                    }
+                    ui_materials_serialized=serialized;
+                } catch(std::exception const& error) {
+                    std::fprintf(stderr,
+                        "[NorthStarCpp] Warning: UI shader materials rejected: %s\n",
+                        error.what());
+                    ui_materials_api->set_materials(renderer,nullptr,0);
+                    ui_materials_serialized=serialized;
                 }
             }
         }
@@ -227,6 +354,8 @@ struct Viewport::State {
                 NORTHSTARCPP_UI_RASTER_LAYERS_MODULE_ABI);
             ui_input_api=ui_module->query_extension<NorthStarUIInputApi>(
                 NORTHSTARCPP_UI_INPUT_ABI);
+            ui_frame_api=ui_module->query_extension<NorthStarUIFrameApi>(
+                NORTHSTARCPP_UI_FRAME_ABI);
             if(!ui_raster)
                 throw std::runtime_error("Active engine.ui cannot rasterize");
         }
@@ -269,15 +398,24 @@ struct Viewport::State {
         }
         if(!same_structure) {
             if(ui_context) {
-                ui_api->destroy_context(ui_context);
-                ui_context=nullptr;
+                if(ui_module && ui_module->provider()=="cef") {
+                    // Preserve the browser process during structural hot reload.
+                    if(const auto root=ui_handles.find("");root!=ui_handles.end() &&
+                       ui_api->destroy_element(ui_context,root->second)!=NORTHSTAR_UI_OK)
+                        throw ui_module->error("Cannot replace CEF UI elements");
+                } else {
+                    ui_api->destroy_context(ui_context);
+                    ui_context=nullptr;
+                }
                 ui_handles.clear();
                 ui_names_by_handle.clear();
                 ui_events.clear();
             }
-            NorthStarUIConfig cfg{sizeof(NorthStarUIConfig),0,nullptr};
-            if(ui_api->create_context(&cfg,&ui_context)!=NORTHSTAR_UI_OK)
-                throw ui_module->error("Cannot create UI context");
+            if(!ui_context) {
+                NorthStarUIConfig cfg{sizeof(NorthStarUIConfig),0,nullptr};
+                if(ui_api->create_context(&cfg,&ui_context)!=NORTHSTAR_UI_OK)
+                    throw ui_module->error("Cannot create UI context");
+            }
             // Provider callbacks are synchronous during pump_events().
             // Buffer the event; script callbacks run later, never reentrantly
             // inside the C ABI UI provider.
@@ -360,6 +498,14 @@ struct Viewport::State {
             layerHandle!=ui_handles.end() &&
             static_cast<std::uint64_t>(width)*height*8<=64ull*1024*1024 &&
             height<=4096;
+        const bool startupOverlay=startup_logo_reveal_enabled &&
+            ui_effects_api && height<=4096 &&
+            static_cast<std::uint64_t>(width)*height*8<=64ull*1024*1024 &&
+            std::any_of(document->nodes.begin(),document->nodes.end(),
+                [](auto const& node) {
+                    return node.id=="__intro.image" &&
+                           node.kind==NORTHSTAR_UI_IMAGE;
+                });
         // GPU hover animation advances without rerasterizing the UI texture.
         if(ui_effects_api && ui_effects_api->set_hover_fx) {
             const auto elapsed=std::chrono::duration<float>(
@@ -397,15 +543,43 @@ struct Viewport::State {
                 fx.reserved=elapsed;
             }
             if(!layered)fx.strength=0.f;
+            if(startupOverlay) {
+                // Fixed compositor ABI (12 root/push floats) repurposed only
+                // during the startup logo. No provider-specific C++ branch.
+                // fx.primary=8 -> explicit GPU intro effect sentinel.
+                fx.x=.13f;fx.y=.19f;fx.width=.74f;fx.height=.62f;
+                fx.strength=startup_logo_reveal_progress;
+                // fx.pressed = smoothed amplitude from original logo.mp3.
+                // The three rise times occupy the available 12-float ABI
+                // without any provider-specific ABI changes.
+                fx.pressed=startup_logo_loudness;fx.primary=8.f;
+                fx.origin_slot=startup_logo_onsets[0];
+                fx.seed=startup_logo_onsets[1];
+                fx.layered=1.f;fx.reserved=startup_logo_onsets[2];
+            }
             if(!ui_effects_api->set_hover_fx(renderer,&fx))
                 throw module->error("Cannot update UI hover shader parameters");
         }
+        const bool asyncCef=ui_module && ui_module->provider()=="cef";
+        if(asyncCef && ui_api->pump_events(ui_context)!=NORTHSTAR_UI_OK)
+            throw ui_module->error("Cannot pump CEF UI events");
+        // CEF must always pump, but an identical OSR frame must NOT allocate,
+        // copy megabytes of RGBA pixels or upload them to the GPU each tick.
+        // CSS transitions and IME caret blinking still repaint through the
+        // provider-owned serial, so this never throttles real UI updates.
+        std::uint64_t frameSerial=0;
+        if(asyncCef && ui_frame_api &&
+           ui_frame_api->get_serial(ui_context,&frameSerial)!=NORTHSTAR_UI_OK)
+            throw ui_module->error("Cannot query CEF raster frame serial");
         if(ui_active && ui_last_width==width && ui_last_height==height &&
-           !ui_dirty)return;
-        if(ui_api->resize(ui_context,width,height,1.f)!=NORTHSTAR_UI_OK)
+           !ui_dirty &&
+           (!asyncCef || (ui_frame_api &&
+                          frameSerial==ui_last_uploaded_serial)))return;
+        if((!ui_active || ui_last_width!=width || ui_last_height!=height) &&
+           ui_api->resize(ui_context,width,height,1.f)!=NORTHSTAR_UI_OK)
             throw ui_module->error("Cannot resize UI context");
         const auto screenBytes=static_cast<std::size_t>(width)*height*4;
-        ui_pixels.resize(screenBytes*(layered?2u:1u));
+        ui_pixels.resize(screenBytes*((layered||startupOverlay)?2u:1u));
         if(layered) {
             // Base layer omits ONLY the target; the second layer contains the
             // button surface, bevels, glyphs and alpha with transparent space.
@@ -420,6 +594,9 @@ struct Viewport::State {
         } else if(ui_raster->draw_rgba(ui_context,ui_pixels.data(),
                      width*4,width,height)!=NORTHSTAR_UI_OK)
             throw ui_module->error("Cannot rasterize UI document");
+        if(startupOverlay && !layered)
+            std::fill(ui_pixels.begin()+static_cast<std::ptrdiff_t>(screenBytes),
+                      ui_pixels.end(),std::uint8_t{0});
         // Project-authored UI images are separate asset-backed layers.
         // Backgrounds composite UNDER the existing premultiplied UI;
         // logos/foreground images composite OVER it with their own alpha.
@@ -451,7 +628,8 @@ struct Viewport::State {
                         [&](auto const& texture){
                             return texture.name==source.substr(at+1);
                         });
-                    if(chosen==textures.end() || chosen->format_id!=1 ||
+                    if(chosen==textures.end() ||
+                       (chosen->format_id!=1 && chosen->format_id!=2) ||
                        chosen->mips.empty())
                         throw std::runtime_error("YTD RGBA8 UI entry missing");
                     auto const& mip=chosen->mips.front();
@@ -506,7 +684,15 @@ struct Viewport::State {
                     offX=(srcW-cropW)/2;
                 }
             }
-            const bool underlay=getString("layer")!="foreground";
+            const bool logoLayer=startupOverlay && node.id=="__intro.image";
+            const bool underlay=!logoLayer && getString("layer")!="foreground";
+            auto* imageDst=ui_pixels.data()+(logoLayer?screenBytes:0);
+            float opacity=1.f;
+            for(auto const& [key,value]:node.properties) {
+                if(key=="opacity" && value.kind==NORTHSTAR_UI_VALUE_NUMBER &&
+                   std::isfinite(value.number))
+                    opacity=std::clamp(static_cast<float>(value.number),0.f,1.f);
+            }
             for(int y=std::max(0,by);
                 y<std::min(static_cast<int>(height),by+bh);++y) {
                 auto sy=std::clamp(offY+(y-by)*cropH/bh,0,srcH-1);
@@ -515,19 +701,20 @@ struct Viewport::State {
                     auto sx=std::clamp(offX+(x-bx)*cropW/bw,0,srcW-1);
                     auto src=(static_cast<std::size_t>(sy)*srcW+sx)*4;
                     auto dst=(static_cast<std::size_t>(y)*width+x)*4;
-                    unsigned alpha=asset.rgba[src+3];
+                    unsigned alpha=static_cast<unsigned>(std::lround(
+                        static_cast<float>(asset.rgba[src+3])*opacity));
                     if(!alpha)continue;
-                    unsigned dstAlpha=ui_pixels[dst+3];
+                    unsigned dstAlpha=imageDst[dst+3];
                     unsigned factor=underlay?((255u-dstAlpha)*alpha+127)/255:
                                                alpha;
                     for(unsigned c=0;c<3;++c) {
                         unsigned contribution=(unsigned(asset.rgba[src+c])*factor+127)/255;
-                        unsigned existing=underlay?ui_pixels[dst+c]:
-                            (unsigned(ui_pixels[dst+c])*(255u-alpha)+127)/255;
-                        ui_pixels[dst+c]=static_cast<std::uint8_t>(
+                        unsigned existing=underlay?imageDst[dst+c]:
+                            (unsigned(imageDst[dst+c])*(255u-alpha)+127)/255;
+                        imageDst[dst+c]=static_cast<std::uint8_t>(
                             std::min(255u,existing+contribution));
                     }
-                    ui_pixels[dst+3]=underlay?
+                    imageDst[dst+3]=underlay?
                         static_cast<std::uint8_t>(std::min(255u,dstAlpha+factor)):
                         static_cast<std::uint8_t>(std::min(255u,
                             alpha+(dstAlpha*(255u-alpha)+127)/255));
@@ -535,10 +722,11 @@ struct Viewport::State {
             }
         }
         if(!ui_render_api->set_rgba(renderer,ui_pixels.data(),
-                width,layered?height*2:height,width*4))
+                width,(layered||startupOverlay)?height*2:height,width*4))
             throw module->error("Cannot upload GPU UI document");
         ui_last_width=width;
         ui_last_height=height;
+        ui_last_uploaded_serial=frameSerial;
         ui_active=true;
         ui_dirty=false;
     }
@@ -564,6 +752,8 @@ struct Viewport::State {
         ui_render_api=nullptr;
         ui_effects_api=nullptr;
         ui_shaders_api=nullptr;
+        ui_materials_api=nullptr;
+        ui_materials_serialized.clear();
         ui_project_shaders_loaded=false;
         triangle_api=module->query_extension<NorthStarRenderTrianglesApi>(
             NORTHSTARCPP_RENDER_TRIANGLES_MODULE_ABI);
@@ -580,6 +770,7 @@ struct Viewport::State {
         material_api_v2=module->query_extension<NorthStarRenderMaterialsApiV2>(
             NORTHSTARCPP_RENDER_MATERIALS_V2_MODULE_ABI);
         rigid_api=nullptr;
+        rigid_layers_api=nullptr;
         rigid_residency_api=nullptr;
         uploaded_rigid_meshes.clear();
         rigid_inactive_frames.clear();
@@ -595,6 +786,8 @@ struct Viewport::State {
             NORTHSTARCPP_RENDER_POSTFX_MODULE_ABI);
         timing_api=module->query_extension<NorthStarRenderTimingApi>(
             NORTHSTARCPP_RENDER_TIMING_MODULE_ABI);
+        material_timing_api=module->query_extension<NorthStarRenderMaterialTimingApi>(
+            NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI);
         skinned_material_api=module->query_extension<NorthStarRenderSkinnedMaterialsApi>(
             NORTHSTARCPP_RENDER_SKINNED_MATERIALS_MODULE_ABI);
         lights_api=module->query_extension<NorthStarRenderLightsApi>(
@@ -611,6 +804,10 @@ struct Viewport::State {
             NORTHSTARCPP_RENDER_CAPTURE_MODULE_ABI);
         sky_gpu_api=module->query_extension<NorthStarRenderSkyApi>(
             NORTHSTARCPP_RENDER_SKY_MODULE_ABI);
+        sky_frame_api=module->query_extension<NorthStarRenderSkyFrameApi>(
+            NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI);
+        sky_layers_api=module->query_extension<NorthStarRenderSkyLayersApi>(
+            NORTHSTARCPP_RENDER_SKY_LAYERS_MODULE_ABI);
     }
     HWND window_handle=nullptr;
     bool software_renderer=false;
@@ -619,12 +816,21 @@ struct Viewport::State {
     NorthStarRenderUiApi const* ui_render_api = nullptr;
     NorthStarRenderUiEffectsApi const* ui_effects_api = nullptr;
     NorthStarRenderUiShadersApi const* ui_shaders_api = nullptr;
+    NorthStarRenderUiMaterialsApi const* ui_materials_api = nullptr;
+    std::string ui_materials_serialized;
+    std::uint32_t ui_materials_reported_count=0;
     bool ui_project_shaders_loaded=false;
+    bool startup_logo_reveal_enabled=false;
+    float startup_logo_reveal_progress=0.f;
+    float startup_logo_loudness=0.f;
+    std::array<float,3> startup_logo_onsets{.14f,.385f,.63f};
+    std::string ui_shader_spirv_reference;
     std::unique_ptr<Module> ui_module;
     NorthStarUIApi const* ui_api = nullptr;
     NorthStarUIRasterApi const* ui_raster = nullptr;
     NorthStarUIRasterLayersApi const* ui_raster_layers = nullptr;
     NorthStarUIInputApi const* ui_input_api = nullptr;
+    NorthStarUIFrameApi const* ui_frame_api = nullptr;
     void* ui_context = nullptr;
     std::vector<std::uint8_t> ui_pixels;
     struct UiCachedImage {
@@ -633,12 +839,14 @@ struct Viewport::State {
     };
     std::unordered_map<std::string,UiCachedImage> ui_image_cache;
     UiDocument ui_document{};
+    bool pie_badge_enabled=false;
     UiDocument ui_applied_document{};
     std::unordered_map<std::string,WorldUiLayer> world_ui;
     std::unordered_map<std::string,NorthStarUIHandle> ui_handles;
     std::unordered_map<NorthStarUIHandle,std::string> ui_names_by_handle;
     std::vector<UiInteractionEvent> ui_events;
     std::uint32_t ui_last_width=0,ui_last_height=0;
+    std::uint64_t ui_last_uploaded_serial=0;
     bool ui_dirty=true,ui_active=false,ui_was_hovering=false;
     std::string ui_fx_id;
     std::string ui_fx_target_id;
@@ -667,12 +875,25 @@ struct Viewport::State {
     NorthStarRenderShaderReloadApi const* shader_reload_api=nullptr;
     NorthStarRenderShaderReloadApiV2 const* shader_reload_v2=nullptr;
     NorthStarRenderPostFxApi const* postfx_api=nullptr;
+    NorthStarRenderPreviewApi const* preview_api=nullptr;
+    ViewportPreviewSettings preview_settings{};
     NorthStarRenderTimingApi const* timing_api=nullptr;
+    NorthStarRenderMaterialTimingApi const* material_timing_api=nullptr;
     std::unordered_map<std::string,std::uint64_t> reload_pending;
     NorthStarRenderMaterialsApi const* material_api = nullptr;
     NorthStarRenderMaterialsApiV2 const* material_api_v2=nullptr;
     NorthStarRenderRigidInstancesApi const* rigid_api=nullptr;
+    NorthStarRenderRigidLayersApi const* rigid_layers_api=nullptr;
+    NorthStarRenderLayerPrewarmApi const* layer_prewarm_api=nullptr;
+    std::unordered_map<std::string,NativeModelResource> predictive_models;
+    std::vector<std::string> predictive_material_refs;
+    std::vector<NorthStarLayerPrewarmTexture> predictive_upload_sources;
+    std::uint64_t predictive_uploaded_staging_bytes=0;
+    bool rigid_layer_backend_failed=false;
     NorthStarRenderRigidResidencyApi const* rigid_residency_api=nullptr;
+    bool try_stage_rigid_section(std::string const& resource_path,MeshAsset const& mesh,
+        std::string const& material,std::size_t begin,std::size_t count,
+        std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size);
     std::unordered_set<std::string> uploaded_rigid_meshes;
     std::unordered_map<std::string,std::uint32_t> rigid_inactive_frames;
     std::unordered_set<std::string> rejected_rigid_meshes;
@@ -685,10 +906,26 @@ struct Viewport::State {
         std::vector<NorthStarMaterialVertex> vertices;
     };
     bool preview_static_cache_enabled=false;
-    std::unordered_map<std::string,PreviewMaterialCacheEntry> preview_material_cache;
+    // Key: (scene object index << 32) | mesh section first index.
+    // Both are 32-bit indices; source pointer + transform validate reuse.
+    std::unordered_map<std::uint64_t,PreviewMaterialCacheEntry> preview_material_cache;
     std::size_t preview_cache_vertices=0;
     std::size_t preview_frame_hits=0,preview_frame_vertices=0;
     std::vector<NorthStarRigidInstance> rigid_draw_scratch;
+    std::vector<MaterialDefinition const*> rigid_material_sources;
+    std::vector<NorthStarRigidLayerInstance> rigid_layer_scratch;
+    std::vector<NorthStarMaterialLayerStack> rigid_layer_stack_scratch;
+    // Round-robin predictive CPU bundle prefetch. The SceneWorld already
+    // selects resident cells from camera velocity/lookahead; unlike visible
+    // mesh submissions these entries are not yet in the critical GPU path.
+    std::size_t native_predictive_prefetch_cursor=0;
+    std::uint64_t native_predictive_prefetch_started=0;
+    std::uint64_t native_predictive_prefetch_deferred=0;
+    std::vector<std::vector<NorthStarMaterialLayerParams>>
+        rigid_layer_override_scratch;
+    std::unordered_map<std::uint64_t,
+        std::unordered_map<std::string,NorthStarMaterialLayerParams>>
+        rigid_layer_overrides;
     std::vector<NorthStarMaterialVertex> rigid_upload_vertices;
     NorthStarRenderSkinnedMaterialsApi const* skinned_material_api=nullptr;
     NorthStarRenderLightsApi const* lights_api=nullptr;
@@ -698,12 +935,20 @@ struct Viewport::State {
     NorthStarRenderPickAsyncApi const* pick_async_api=nullptr;
     NorthStarRenderCaptureApi const* capture_api=nullptr;
     NorthStarRenderSkyApi const* sky_gpu_api=nullptr;
+    NorthStarRenderSkyFrameApi const* sky_frame_api=nullptr;
+    NorthStarRenderSkyLayersApi const* sky_layers_api=nullptr;
     std::uint64_t pick_generation=0, next_pick_request=1;
     std::unordered_map<std::uint64_t,int> pick_entity_actor;
     bool pick_scene_complete=false;
     std::vector<int> cube_actor_map;
     bool warned_missing_light_provider=false;
+    struct PreparedSceneMaterials {
+        std::size_t vertex_count;
+        bool requires_v2;
+    };
+    PreparedSceneMaterials prepare_scene_materials(bool& pick_complete);
     std::unordered_map<std::string,MaterialDefinition> cached_materials;
+    render::SceneLightDecodeCache light_decode_cache;
     // Failed resources are quarantined for this VFS mount, not retried in
     // every frame. Changing mounted asset sources clears the quarantine.
     std::unordered_set<std::string> invalid_materials;
@@ -716,6 +961,7 @@ struct Viewport::State {
     }
     std::optional<shared_assets::DrawableResources> retained_sky;
     SkyEnvironment sky_environment;
+    SkyWindFrame world_wind;
     bool sky_gpu_uploaded=false;
     std::optional<SkyTextureLayers> sky_source_layers;
     std::string sky_source_preset;
@@ -727,8 +973,16 @@ struct Viewport::State {
     std::unique_ptr<Character> character;
     bool character_arm_mode=false;
     std::unique_ptr<AssetStore> project_assets;
+    std::shared_ptr<CharacterAppearanceRegistry> appearance_registry=
+        std::make_shared<CharacterAppearanceRegistry>();
+    viewport_detail::ViewportAppearance authored_appearance;
     std::unique_ptr<viewport_detail::NativeModelPreloader> native_model_preloader;
     bool vehicle_models_prewarm_queued=false;
+    std::size_t hlod_preload_starts=8;
+    // HLOD is speculative: scan original cluster members on sector
+    // transitions and periodically, not 21k source references every frame.
+    std::size_t hlod_preload_proxy_cursor=0;
+    SceneWorld const* hlod_preload_last_world=nullptr;
     std::filesystem::path source_project_root;
     std::unordered_map<std::string,MeshAsset> cached_meshes;
     std::unordered_map<std::string,MeshAsset> cached_hlod_meshes;
@@ -742,6 +996,13 @@ struct Viewport::State {
         math::float4x4 mesh_to_skeleton{};
         math::float4x4 presentation_basis{}; // YDD -> canonical rig forward.
         std::optional<viewport_detail::WeaponGripLibrary> weapon_grips;
+        // Optional original source-backed YCD for upper-body pistol stance.
+        // Empty on rigs without a matching original animation asset.
+        std::string original_pistol_aim_ref;
+        // Source-authored finger curls complement the two-hand aim clip.
+        std::string original_pistol_fingers_ref;
+        // Original two-handed character reload, independent of weapon-only p-reload.
+        std::string original_pistol_reload_ref;
         // Bounded one-time mask for optional arm-only native viewmodels.
         std::vector<std::uint8_t> first_person_arm_vertices;
         // True first-person shows the existing body, excluding only the
@@ -782,10 +1043,50 @@ struct Viewport::State {
         bool npc_pose_reported=false;
         std::string npc_last_native_clip;
         float transition_seconds=0.f;
+        // Previous movement state is kept until the incoming YCD becomes
+        // resident; phase matching happens exactly once, at clip change.
+        std::string phase_match_source;
+        float phase_match_source_seconds=0.f;
+        bool phase_match_pending=false;
         bool pose_ready=false; // last good GPU/CPU skin; never draw bind fallback
         std::vector<JointTransform> base_pose; // previous pre-IK sample
         std::vector<JointTransform> transition_pose; // outgoing keyed joints
+        // Independent locomotion clock: weapon actions never move the Pawn root.
+        std::string reload_locomotion_reference;
+        float reload_locomotion_seconds=0.f;
+        // Pose immediately before the reload, when no locomotion clip is
+        // available (first action/streaming failure). Never use action locals
+        // as the base for torso offsets.
+        std::vector<JointTransform> reload_locomotion_snapshot;
+        std::unique_ptr<SkeletonPose> reload_locomotion_pose;
+        std::vector<JointTransform> reload_composed_locals;
+        std::vector<std::uint8_t> reload_composed_keys;
+        std::unique_ptr<SkeletonPose> original_pistol_pose;
+        std::unique_ptr<SkeletonPose> original_pistol_fingers_pose;
+        std::unique_ptr<SkeletonPose> original_pistol_reload_pose;
+        bool original_pistol_reload_active=false;
+        float original_pistol_reload_seconds=0.f;
+        std::vector<JointTransform> original_pistol_fingered_locals;
+        std::vector<JointTransform> original_pistol_locals;
+        std::vector<std::uint8_t> original_pistol_keyed;
         std::unique_ptr<SkeletonPose> pose;
+        endorphin::RagdollPoseBridge ragdoll;
+        endorphin::RecoveryController ragdoll_recovery;
+        bool ragdoll_missing_getup_reported=false;
+        std::uint32_t ragdoll_skinned_frames=0;
+        // Native YCD recovery clip, anchored at a Jolt-validated floor pose.
+        std::string getup_reference;
+        std::vector<JointTransform> getup_from_pose;
+        Vector3 getup_target_feet{},getup_pawn_origin{};
+        float getup_seconds=0.f;
+        bool getup_active=false,getup_from_aligned=false;
+        math::float4 ragdoll_previous_chest{};
+        bool ragdoll_chest_valid=false;
+        // Per-ECS-entity native cloth/hair dynamics; remains independent of
+        // YCD pose, world transforms, project-specific game scripts and VFS.
+        CharacterSecondaryMotion secondary_motion;
+        Vector3 secondary_previous_world{};
+        bool secondary_world_valid=false;
         MeshAsset cpu_mesh; // Persistent, per-actor scratch with cached topology.
         // Reusable basis-correct skin palette for both CPU and GPU renderers.
         std::vector<math::float4x4> mesh_space_palette;
@@ -796,6 +1097,9 @@ struct Viewport::State {
         float playback_rate = 1.f;
     };
     std::unordered_map<std::uint64_t,ScriptAnimationOverride> script_animation_overrides;
+    std::unordered_map<std::uint64_t,std::string> script_graph_overrides;
+    std::unordered_map<std::uint64_t,
+        std::unordered_map<std::string,float>> script_graph_parameters;
     std::unordered_set<std::uint64_t> reported_socket_attachments;
     std::unordered_set<std::uint64_t> reported_grip_attachments;
     std::chrono::steady_clock::time_point last_native_frame{};
@@ -804,9 +1108,6 @@ struct Viewport::State {
     std::vector<NorthStarRenderTriangleVertex> mesh_vertices;
     viewport_detail::SkinFrameBatches skin_batches;
     viewport_detail::SkeletalSceneFrame skeletal_frame;
-    // Per-scene scratch indexed once; no ABI/layout changes to frame
-    // service used by independently compiled character tests.
-    std::unordered_map<std::uint64_t,std::string_view> grip_presets;
     std::filesystem::path skin_cache_dir=viewport_detail::skin_cache_directory();
     NorthStarRenderTrianglesApi const* triangle_api = nullptr;
     void* renderer = nullptr;

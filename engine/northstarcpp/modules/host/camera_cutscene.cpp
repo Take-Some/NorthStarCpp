@@ -1,5 +1,6 @@
 // NorthStar camera cutscene playback / shot authoring, original code.
 #include <northstarcpp/camera_cutscene.hpp>
+#include <northstarcpp/core/spatial_math.hpp>
 #include <northstarcpp/assets.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -20,7 +21,7 @@ float angle(float a,float b,float t) noexcept {
     return std::remainder(a+
         std::remainder(b-a,2.f*pi)*t,2.f*pi);
 }
-float lerp(float a,float b,float t) noexcept {return a+(b-a)*t;}
+using math::lerp; // Canonical interpolation implementation.
 CameraPose blend(CameraPose const& a,CameraPose const& b,float t) noexcept {
     CameraPose result=b;
     result.position={

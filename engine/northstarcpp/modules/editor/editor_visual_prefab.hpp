@@ -97,9 +97,8 @@ inline std::filesystem::path locate(std::filesystem::path root,std::string const
     }
     throw std::runtime_error("Visual prefab not found in project/sharedAssets: "+ref);
 }
-inline void apply(Scene& result,std::uint64_t mesh_id,Scene const& prefab) {
-    validate_scene(prefab);
-    if(result.version!=3 || prefab.version!=3 || prefab.objects.empty())
+inline SceneObject const& model_root(Scene const& prefab) {
+    if(prefab.version!=3 || prefab.objects.empty())
         throw std::invalid_argument("Visual prefab requires Scene V3");
     SceneObject const* root=nullptr;
     for(auto const& object:prefab.objects)if(!object.node.parent) {
@@ -108,6 +107,13 @@ inline void apply(Scene& result,std::uint64_t mesh_id,Scene const& prefab) {
     }
     if(!root || root->node.asset.empty())
         throw std::invalid_argument("Visual prefab root has no model");
+    return *root;
+}
+inline void apply(Scene& result,std::uint64_t mesh_id,Scene const& prefab) {
+    validate_scene(prefab);
+    if(result.version!=3)
+        throw std::invalid_argument("Visual prefab requires a Scene V3 target");
+    auto const* root=&model_root(prefab);
     auto target=std::find_if(result.objects.begin(),result.objects.end(),
         [&](SceneObject const& o){return o.node.id==mesh_id;});
     if(target==result.objects.end())

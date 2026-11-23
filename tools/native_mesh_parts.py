@@ -8,12 +8,13 @@ from pathlib import Path
 import argparse, hashlib, json, sys
 from native_pak import NaughtyDogPak
 from native_mesh_preview import read_meshes, build_nvrm, pack_nef8_v2, BASE
+from shared_asset_locations import ELLIE_SOURCE
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source",type=Path,default=BASE/"source/actor97")
+    parser.add_argument("--source",type=Path,default=ELLIE_SOURCE/"actor97")
     parser.add_argument("--output",type=Path,default=BASE/"models/parts")
-    parser.add_argument("--report",type=Path,default=BASE/"source/native-ellie-mesh-parts-report.json")
+    parser.add_argument("--report",type=Path,default=ELLIE_SOURCE/"native-ellie-mesh-parts-report.json")
     parser.add_argument("--overwrite",action="store_true")
     a=parser.parse_args()
     report={"status":"original_geometry_static_preview_not_skinned","files":[],"no_geometry":[]}

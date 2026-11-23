@@ -37,11 +37,35 @@ int main()
                 interval.p95 > 19.48 && interval.p95 < 19.52 &&
                 interval.p99 > 19.87 && interval.p99 < 19.92,
             "Frame interval percentile mismatch");
+        auto const [averageFps,lowFps]=profiler.fps_statistics();
+        require(averageFps>66.6 && averageFps<66.8 &&
+                lowFps>50.1 && lowFps<50.2,
+            "1% low FPS must average the slowest 1% frame intervals");
         require(profiler.statistics_wall().p95 == 6.0,
             "CPU wall time should be distinct from callback interval");
         require(profiler.statistics_stage(FrameStage::physics).p95 == 2.0,
             "Physics stage stats incorrect");
 
+        // QA warmup excludes initial device creation and first-frame stutter.
+#ifdef _WIN32
+        _putenv_s("NORTHSTARCPP_PROFILE_WARMUP_FRAMES","2");
+#else
+        setenv("NORTHSTARCPP_PROFILE_WARMUP_FRAMES","2",1);
+#endif
+        FrameProfiler warmed(3);
+        for(int i=0;i<4;++i) {
+            FrameSample sample;
+            sample.interval_ms=i<2?4000.:16.;
+            warmed.record(sample);
+        }
+        require(warmed.collected()==2 &&
+                warmed.fps_statistics().first>62.4,
+                "Warmup frames contaminated FPS metrics");
+#ifdef _WIN32
+        _putenv_s("NORTHSTARCPP_PROFILE_WARMUP_FRAMES","");
+#else
+        unsetenv("NORTHSTARCPP_PROFILE_WARMUP_FRAMES");
+#endif
         FrameProfiler scoped(1000);
         {
             FrameProfileScope frame(&scoped, 0.016);

@@ -1,0 +1,278 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="neck" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hands" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="skin_body" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@body_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="face" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="face_details" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_urban_01/textures/hd_appearance.ytd@face_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt_punk_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_2" blend="mix" mask="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_layer_2_mask" mask_channel="r" opacity="1" scale_u="7.5" scale_v="7.5" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="1,1,1,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_layer_2_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_layer_2_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_torn_layer_2_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="shirt_punk_1" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shirt_punk_1_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shirt_punk_1_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="shirt_punk_2" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shirt_punk_2_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shirt_punk_2_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="shirt_punk_3" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shirt_punk_3_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shirt_punk_3_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="jacket_punk_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_roughness" />
+      <Texture slot="metallic" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_metallic" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_5" blend="mix" mask="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_layer_5_mask" mask_channel="r" opacity="1" scale_u="48.560001" scale_v="48.560001" offset_u="0" offset_v="0" roughness="1" metallic="1" base_color="0.0071629998,0.1035,0.36359999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_layer_5_base_color" />
+          <Texture slot="metallic" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_layer_5_metallic" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_layer_5_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_bomber_layer_5_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="jacket_punk_1" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@jacket_punk_1_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@jacket_punk_1_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="pants_punk_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_7" blend="mix" mask="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_mask" mask_channel="r" opacity="1" scale_u="80.800003" scale_v="80.800003" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.15199999,0.060079999,0.028659999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="pants_punk_1" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_7" blend="mix" mask="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_mask" mask_channel="r" opacity="1" scale_u="80.800003" scale_v="80.800003" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.15199999,0.060079999,0.028659999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@punk_pants_layer_7_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="shoes_boots_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.69" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+    <Layers>
+      <Layer id="original_undercoat" blend="mix" opacity="1" base_color="1,1,1,1" roughness="1" metallic="0" scale_u="1" scale_v="1" />
+      <Layer id="red4_original_mask_1" blend="mix" mask="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_layer_1_mask" mask_channel="r" opacity="1" scale_u="16" scale_v="16" offset_u="0" offset_v="0" roughness="1" metallic="0" base_color="0.035969999,0.032869998,0.033629999,1">
+        <Textures>
+          <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_layer_1_base_color" />
+          <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_layer_1_normal" />
+          <Texture slot="roughness" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@street_boots_layer_1_roughness" />
+        </Textures>
+      </Layer>
+    </Layers>
+  </Material>
+  <Material name="shoes_boots_1" shader="pbr.default">
+    <Surface blend="masked" two_sided="false" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shoes_boots_1_decal_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@shoes_boots_1_decal_normal" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.50" />
+      <Param name="metallic" type="float" value="0.32" />
+    </Params>
+  </Material>
+  <Material name="hair_pixie_0" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@hair_albedo" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hair_pixie_1" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@hair_albedo" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="hair_pixie_2" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff="0.20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/female_punk_01/textures/distinct_appearance.ytd@hair_albedo" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

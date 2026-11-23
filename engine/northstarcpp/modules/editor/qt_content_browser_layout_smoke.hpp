@@ -3,6 +3,7 @@
 // The fixture is authored in this smoke, not copied from Unreal Engine.
 #include "qt_content_browser.hpp"
 #include "asset_browser_collections.hpp"
+#include <QAction>
 #include <QComboBox>
 #include <QApplication>
 #include <QClipboard>
@@ -19,8 +20,11 @@
 #include <QLabel>
 #include <QListView>
 #include <QMainWindow>
+#include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSlider>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 #include <QThread>
 #include <iostream>
@@ -80,6 +84,25 @@ inline bool verify(QMainWindow& window,QtContentBrowser& browser,
         return false;
     };
     if(!choose("alpha.unknown"))return false;
+    auto* zoom=browser.findChild<QSlider*>();
+    if(!zoom)return false;
+    auto const originalZoom=zoom->value();
+    zoom->setValue(zoom->minimum());
+    QImage compact(grid->gridSize(),QImage::Format_ARGB32_Premultiplied);
+    if(compact.isNull())return false;
+    compact.fill(Qt::transparent);
+    QStyleOptionViewItem option;
+    option.initFrom(grid);
+    option.rect=compact.rect();
+    {
+        QPainter painter(&compact);
+        grid->itemDelegate()->paint(&painter,option,grid->currentIndex());
+    }
+    zoom->setValue(originalZoom);
+    if(compact.height()>150 || compact.pixelColor(compact.rect().center()).alpha()==0) {
+        std::cerr<<"Compact asset card did not paint at minimum thumbnail size\n";
+        return false;
+    }
     auto const h=dock.height();
     auto const browserHeight=browser.height();
     if(h<160 || browserHeight<130)return false;
@@ -149,9 +172,12 @@ inline bool verify(QMainWindow& window,QtContentBrowser& browser,
         okay=browser.visibleCount()==1 &&
              grid->model()->index(0,0).data(Qt::DisplayRole)
                 .toString()=="alpha.unknown";
-        browser.setActiveCollection({});
+        browser.revealAsset(
+            "very_long_material_function_name_for_selection.material-function.json");
         QCoreApplication::processEvents();
-        okay=okay && browser.visibleCount()==3;
+        okay=okay && browser.visibleCount()==3 &&
+            browser.currentSelection().startsWith("very_long_material") &&
+            browser.findChild<QAction*>("assetGoToFolder");
     }
     if(okay) {
         auto* selection=grid->selectionModel();

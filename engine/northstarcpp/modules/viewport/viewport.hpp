@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 #include <memory>
+#include <array>
 #include <northstarcpp/world_foundation.hpp>
 #include <map>
 #include <utility>
@@ -22,8 +23,11 @@
 
 #include <northstarcpp/scene.hpp>
 #include <northstarcpp/render_postfx_api.h>
+#include <northstarcpp/render_preview_api.h>
+#include "viewport_preview_settings.hpp"
 #include <northstarcpp/render_timing_api.h>
-#include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_material_timing_api.h>
+#include <northstarcpp/render_material_layers_api.h>
 #include "ui_document.hpp"
 
 namespace northstarcpp {
@@ -35,7 +39,9 @@ class FpsWeaponEffects;
 struct CameraPose;
 namespace shared_assets { struct DrawableResources; }
 class AssetStore;
+class CharacterAppearanceRegistry;
 class SkyEnvironment;
+struct SkyWindFrame;
 
 // Player-independent skeletal resource description supplied by project scripts.
 // Model, rig, materials, textures and animation names are virtual VFS paths.
@@ -89,6 +95,9 @@ public:
     // batches that still use the forward material renderer. Never enabled
     // for Player/ECS simulation, animated rigs or mutable game entities.
     void set_preview_static_cache(bool enabled);
+    // Background HLOD source decoding only. Never throttles gameplay render,
+    // collision/physics, first-person arms or active mesh residency.
+    void set_hlod_preload_budget(std::size_t starts) noexcept;
     std::pair<std::size_t,std::size_t> preview_cache_frame_stats() const noexcept;
     // GPU-backed cube ID selection when supported by the active provider.
     // nullopt = unsupported/incomplete scene; -1 = valid GPU background hit.
@@ -130,13 +139,42 @@ public:
     // An empty reference clears the override and restores authored components.
     void set_scene_animation_override(std::uint64_t entity_id,
         std::string const& clip_reference, float playback_rate = 1.f);
+    void share_character_appearance_registry(std::shared_ptr<CharacterAppearanceRegistry> registry);
+    // Native appearance assembly keeps scene entity and animation timeline.
+    std::string set_scene_appearance_slot(std::uint64_t entity_id,
+        std::string const& baseline, std::string_view slot,
+        std::string const& model, std::string const& section={});
+    std::string clear_scene_appearance_slot(std::uint64_t entity_id,
+        std::string_view slot);
+    std::string scene_appearance_slot(std::uint64_t entity_id,
+        std::string_view slot) const;
+    void release_scene_appearance(std::uint64_t entity_id);
+    // Optional 2D/1D graph overlay and per-frame velocity parameters.
+    // Disabled by default; project YCD playback keeps its existing path.
+    void set_scene_animation_graph(std::uint64_t entity_id,
+        std::string const& graph_reference);
+    void set_scene_animation_graph_parameter(std::uint64_t entity_id,
+        std::string const& parameter,float value);
     void set_ui_document(UiDocument document);
+    // GPU-only startup wordmark reveal; normalized timeline 0..1.
+    // The compositor isolates the logo in a second texture slice so that
+    // blur/ripple never distorts the separately drawn background.
+    void set_startup_logo_reveal(
+        bool enabled,float progress=0.f,float loudness=0.f,
+        std::array<float,3> audio_onsets={.14f,.385f,.63f});
+    // Restore provider-default GPU UI shaders/material regions after
+    // a transient host overlay (e.g. startup credits). The next
+    // project UI document may select its own shader through VFS.
+    void reset_ui_shader_overrides();
+    // Host-only (Play In Editor): persistent badge in final GPU UI pass.
+    void set_play_in_editor_indicator(bool enabled);
     // Controls how far authored mesh detail remains resident/visible.
     // No simplification, decimation or substitution of original triangles.
     void set_detail_level(std::string_view level);
     std::string detail_level() const;
     // UI input is dispatched only on the Player's UI/window thread.
     // Returning true means an interactive node consumed the pointer.
+    bool ui_captures_gameplay_input() const noexcept;
     bool ui_hit_test(float x,float y) const;
     bool ui_pointer(float x,float y,std::uint32_t phase);
     bool ui_key(std::uint32_t key,bool down,std::string_view utf8 = {});
@@ -152,6 +190,10 @@ public:
     // Provider-neutral environment state; existing authored YDD remains the
     // geometry source. If none is mounted, a standard UV sphere is used.
     void set_sky_environment(SkyEnvironment const& environment);
+    void set_world_wind(SkyWindFrame wind) noexcept;
+    // Editor-only interactive timeline scrub. Does not advance game simulation,
+    // write project assets or create an independent world clock.
+    void preview_sky_time(double hour);
     bool supports_gpu_sky() const noexcept;
     // Mount source or archived project assets for authored OBJ scene meshes.
     // Geometry is loaded through AssetStore, never by render-provider filesystem I/O.
@@ -167,13 +209,22 @@ public:
     ShaderReloadProgress poll_shader_reload();
     // Runtime GPU-grade control via the active render provider. No engine
     // globals, no hardcoded HUD treatment, and no provider fallback.
+    void set_preview_settings(ViewportPreviewSettings const& settings);
+    ViewportPreviewSettings preview_settings() const noexcept;
+    std::uint32_t preview_gpu_capabilities() const noexcept;
     bool supports_postfx() const noexcept;
     void set_postfx_settings(NorthStarRenderPostFxSettings const& settings);
     std::optional<NorthStarRenderPostFxSettings> postfx_settings() const;
     // Synchronous diagnostic GPU timestamps; read() may wait for the GPU
     // and must not be used in the production hot path.
     std::optional<NorthStarRenderTimingStats> gpu_frame_timing() const;
+    std::optional<NorthStarMaterialTimingReport> gpu_material_timing() const;
     std::optional<NorthStarRigidInstanceStats> rigid_gpu_stats() const;
+    // Native per-entity multilayer parameter overrides. The original YMAT
+    // texture-array stack and immutable geometry remain shared across actors.
+    void set_material_layer_override(std::uint64_t entity_id,
+        std::string const& layer_id,NorthStarMaterialLayerParams const& params);
+    void clear_material_layer_overrides(std::uint64_t entity_id);
     void set_asset_sources(std::filesystem::path const& project_root,
                            std::filesystem::path const& archive = {},
                            std::filesystem::path const& archive_data = {},
@@ -191,6 +242,16 @@ public:
         std::array<std::string,4> const& terrain_material_layers = {});
 
 private:
+    void prepare_animation_frame(Scene const& scene,bool first_person_visual);
+    struct FrameContext;
+    void submit_scene_gpu_streams(FrameContext& input);
+    bool submit_gpu_frame(FrameContext& frame_context);
+    struct HlodPreloadReport {
+        std::uint32_t started=0;
+        std::uint32_t deferred=0;
+    };
+    HlodPreloadReport preload_hlod_sources(Scene const& scene,
+        SceneWorld const* scene_world, bool streaming);
     struct State;
     std::unique_ptr<State> state;
 };

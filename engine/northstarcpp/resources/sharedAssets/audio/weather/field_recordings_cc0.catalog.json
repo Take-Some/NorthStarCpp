@@ -1,0 +1,90 @@
+{
+  "schema": "northstar.audio.provenance.v1",
+  "bank": "audio/weather/field_recordings_cc0.nac",
+  "source_library": "BigSoundBank / LaSonotheque",
+  "source_license": "CC0 1.0 / public-domain equivalent (per individual source pages)",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "captured_nature": true,
+  "generated_audio": false,
+  "note": "Recordings are genuine field soundscapes; the original WAV files are stored outside runtime VFS under NorthStar/Tools/tmp/weather_field_recordings_20261123. This catalog does not wire automatic playback. Playback must be driven by verified sky, entity and surface events.",
+  "tracks": [
+    {
+      "id": "rain_concrete",
+      "source_id": 1289,
+      "source_page": "https://bigsoundbank.com/rain-on-concrete-s1289.html",
+      "download_url": "https://bigsoundbank.com/UPLOAD/bwf-en/1289.wav",
+      "author": "Joseph SARDIN",
+      "duration_s": 80.776,
+      "sample_rate": 48000,
+      "bits": 24,
+      "channels": 1,
+      "sha256_original_wav": "e4876e37514c40728637c6caaed6068209c00f77b80557752f237bb02c7bdbef",
+      "emitter_condition": "Rain impacts on verified concrete material with valid collision"
+    },
+    {
+      "id": "rain_puddle",
+      "source_id": 1290,
+      "source_page": "https://bigsoundbank.com/rain-on-puddle-s1290.html",
+      "download_url": "https://bigsoundbank.com/UPLOAD/bwf-en/1290.wav",
+      "author": "Joseph SARDIN",
+      "duration_s": 77.964,
+      "sample_rate": 48000,
+      "bits": 24,
+      "channels": 1,
+      "sha256_original_wav": "412c59465f8b2c1e0d6f5d44b5a38d3b916347d2de2f38f4c2c360cf6788c06c",
+      "emitter_condition": "Rain impacts on verified water or puddle surface"
+    },
+    {
+      "id": "rain_terrace",
+      "source_id": 1019,
+      "source_page": "https://bigsoundbank.com/summer-rain-on-terrace-s1019.html",
+      "download_url": "https://bigsoundbank.com/UPLOAD/bwf-en/1019.wav",
+      "author": "Joseph SARDIN",
+      "duration_s": 156.725,
+      "sample_rate": 48000,
+      "bits": 16,
+      "channels": 2,
+      "sha256_original_wav": "66ed2534bdde6c399426e568ce8f82c680d7644d19a7fcd4b73cd3fb3a4a07c8",
+      "emitter_condition": "Rain impacts on exposed hard outdoor terrace materials; spatial zone"
+    },
+    {
+      "id": "storm_rain_thunder",
+      "source_id": 740,
+      "source_page": "https://bigsoundbank.com/rain-and-storm-2-s0740.html",
+      "download_url": "https://bigsoundbank.com/UPLOAD/bwf-en/0740.wav",
+      "author": "Joseph SARDIN",
+      "duration_s": 157.949,
+      "sample_rate": 48000,
+      "bits": 16,
+      "channels": 2,
+      "sha256_original_wav": "36847b8eaf2107ea3a811e44081f3d988064400e18b6cc942230947371152933",
+      "emitter_condition": "Rain/thunderstorm active in listener weather volume; already contains thunder (do not layer synthetic thunder)"
+    },
+    {
+      "id": "thunder_clap",
+      "source_id": 3113,
+      "source_page": "https://bigsoundbank.com/thunder-2-s3113.html",
+      "download_url": "https://bigsoundbank.com/UPLOAD/bwf-en/3113.wav",
+      "author": "Joseph SARDIN & Axeline T.",
+      "duration_s": 5.03,
+      "sample_rate": 48000,
+      "bits": 24,
+      "channels": 1,
+      "sha256_original_wav": "88b9cc1944d63662da3989114683ac616b0e93480d8b5fe4547fca7f52de17c2",
+      "emitter_condition": "Confirmed lightning event with flash-to-thunder propagation delay"
+    },
+    {
+      "id": "wind_tall_grass",
+      "source_id": 908,
+      "source_page": "https://bigsoundbank.com/wind-in-tall-grass-s0908.html",
+      "download_url": "https://bigsoundbank.com/UPLOAD/bwf-en/0908.wav",
+      "author": "Joseph SARDIN",
+      "duration_s": 85.107,
+      "sample_rate": 48000,
+      "bits": 16,
+      "channels": 2,
+      "sha256_original_wav": "e45986e15436ea41af289fb929524df889c1f3204e263fd6b1231d4140b11da1",
+      "emitter_condition": "Grass geometry and material are present, wind moves leaves/stems, spatial audio emitter attached to grass entity"
+    }
+  ]
+}

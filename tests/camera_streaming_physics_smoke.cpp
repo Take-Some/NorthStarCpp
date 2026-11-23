@@ -147,6 +147,36 @@ int main() {
             pose=newpose;
         }
         require(greatest_step<25., "Camera crossed impossible distance after fast travel");
+        auto support_scene=authored;
+        SceneObject support;
+        support.name="West support";
+        support.position={8.f,1.f,0.f};
+        support.size=2.f;
+        support.node.id=104;
+        support.node.cell="Highway West";
+        support_scene.objects.push_back(support);
+        validate_scene(support_scene);
+        SceneWorld support_world(support_scene);
+        PhysicsScene guarded(support_scene);
+        support_world.update({0.f,1.f,0.f});
+        require(guarded.controlled_entity()==101,
+                "Pawn was not possessed for collision streaming test");
+        support_world.update({800.f,1.f,0.f});
+        require(!support_world.object_resident(3),"Camera test must evict the west sector");
+        auto support_hit=[&] {
+            auto const hit=guarded.sweep_sphere({8.f,5.f,0.f},{8.f,2.f,0.f},.2f);
+            return hit && hit->object_index==3;
+        };
+        (void)guarded.sync_scene_residency(support_world,{800.f,1.f,0.f});
+        require(support_hit(),"Detached camera evicted the active Pawn's support");
+        if(guarded.supports_scene_residency()) {
+            guarded.unpossess();
+            (void)guarded.sync_scene_residency(support_world,{800.f,1.f,0.f});
+            require(!support_hit(),"Unprotected distant collider stayed resident");
+            guarded.possess(101);
+            (void)guarded.sync_scene_residency(support_world,{800.f,1.f,0.f});
+            require(support_hit(),"Pawn protection failed to restore its support");
+        }
         std::cout<<"PASS "<<physics.provider_name()<<" "
                  <<physics.provider_version()
                  <<" high-speed chase + prefetch + fast travel + 600 frames\n";

@@ -1,0 +1,35 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "necklace_gold",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/necklace_gold/models/necklace_gold.ydd",
+  "sourceMeshes": [
+    "i1_090_wa_full__jewlery_necklace_02"
+  ],
+  "materialLibrary": "characters/accessories/necklace_gold/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/necklace_gold/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "necklace_valentino"
+  ],
+  "vertices": 315,
+  "triangles": 288,
+  "sections": 1,
+  "source_materials": {
+    "necklace_valentino": {
+      "setup": "ml_i1_090_wa_full__jewlery",
+      "original_template": "base\\surfaces\\materials\\metal\\gold\\gold_bare_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_valentino\\item\\i1_090_full__jewlery\\textures\\i1_090_wa_full__jewlery_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/necklace_gold/models/necklace_gold.ydd": "df4ddc98696c0cd6d1c6a5d85d492414317fdfe23a7cc8e7e538ffd022e0f366",
+    "characters/accessories/necklace_gold/materials/appearance.ymat.xml": "43de7b4eebf7392c6bc1409c9c94da05ae268e46caec99b1ba877f45e7fb0058",
+    "characters/accessories/necklace_gold/materials/appearance.ymat": "acd98376b41a6899225067f90c4586a5cd5a636d797644a63d4e7d0691b3ece7",
+    "characters/accessories/necklace_gold/textures/appearance.ytd": "0a0324f81fa43166215b7b8a189171a21c5efadf24b49aac5d9204d202f13da4",
+    "characters/accessories/necklace_gold/models/necklace_gold.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

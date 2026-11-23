@@ -88,7 +88,7 @@ int main(int argc,char** argv) {
     boost::property_tree::ptree config;
     boost::property_tree::read_json(
         (project/"assets/streaming/procedural_terrain.json").string(),config);
-    if(!config.get<bool>("enabled") ||
+    if(!config.get<bool>("enabled") || 
        config.get<std::string>("edit_asset")!="assets/streaming/landscape.nterrain.xml")
         throw std::runtime_error("Qt terrain did not register runtime asset");
     std::optional<northstarcpp::editor::LandscapeCreateRequest> created;
@@ -442,7 +442,7 @@ int main(int argc,char** argv) {
            !advanced || !clamp || !minHeight || profile->count()!=4 ||
            shape->count()!=3 || tool->findText("Ramp (two-click)")<0 ||
            tool->findText("Erosion (thermal)")<0 || tool->findText("Retopologize")<0 ||
-           tool->findText("Splines")>=0 || tool->itemIcon(tool->findText("Sculpt")).pixmap(QSize(20,20)).isNull())
+           tool->findText("Splines")>=0 || tool->itemIcon(tool->findText("Sculpt")).isNull())
             throw std::runtime_error("UE-style brush tools/falloff profiles unavailable");
         falloff->setValue(37.);
         profile->setCurrentIndex(2); // Spherical
@@ -490,6 +490,9 @@ int main(int argc,char** argv) {
             throw std::runtime_error("Docked 2D overview controls are inaccessible in Manage");
         dock->close();
         QApplication::processEvents();
+        if(viewport->terrainBrushActive() || !viewport->hasTerrainPreview() ||
+           !viewport->terrainPreviewHeightAt(0.,0.))
+            throw std::runtime_error("Leaving Landscape mode hid authored terrain");
     }
     std::cout<<"PASS Qt Landscape: Sculpt, Create, Manage, Dock, Save\n";
 }

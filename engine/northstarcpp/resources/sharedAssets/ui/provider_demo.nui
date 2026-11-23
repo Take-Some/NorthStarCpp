@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backend-independent NUI v3 sample. Native and CEF use the same engine.ui ABI. -->
+<NorthStarUI version="3" target="screen" layer="providerdemo">
+  <Elements>
+    <Panel id="background">
+      <Property name="x" type="number" value="0"/>
+      <Property name="y" type="number" value="0"/>
+      <Property name="width" type="number" value="900"/>
+      <Property name="height" type="number" value="520"/>
+      <Property name="background" type="color" value="#0b1222ff"/>
+    </Panel>
+    <Panel id="card" parent="background">
+      <Property name="x" type="number" value="16"/>
+      <Property name="y" type="number" value="18"/>
+      <Property name="width" type="number" value="868"/>
+      <Property name="height" type="number" value="484"/>
+      <Property name="background" type="color" value="#172439ff"/>
+    </Panel>
+    <Text id="heading" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="20"/>
+      <Property name="width" type="number" value="760"/>
+      <Property name="height" type="number" value="48"/>
+      <Property name="text" type="string" value="NORTHSTAR / UI PROVIDER"/>
+      <Property name="font_size" type="number" value="32"/>
+      <Property name="color" type="color" value="#def2ffff"/>
+    </Text>
+    <Text id="subtitle" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="80"/>
+      <Property name="width" type="number" value="820"/>
+      <Property name="height" type="number" value="30"/>
+      <Property name="text" type="string" value="Native or CEF | engine.ui public ABI"/>
+      <Property name="font_size" type="number" value="16"/>
+      <Property name="color" type="color" value="#7db3dfff"/>
+    </Text>
+    <Panel id="divider" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="122"/>
+      <Property name="width" type="number" value="812"/>
+      <Property name="height" type="number" value="2"/>
+      <Property name="background" type="color" value="#2e84cfff"/>
+    </Panel>
+    <Text id="info" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="145"/>
+      <Property name="width" type="number" value="800"/>
+      <Property name="height" type="number" value="30"/>
+      <Property name="text" type="string" value="This document uses the same NUI XML on both providers."/>
+      <Property name="color" type="color" value="#d3e4f5ff"/>
+      <Property name="font_size" type="number" value="16"/>
+    </Text>
+    <Button id="testButton" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="205"/>
+      <Property name="width" type="number" value="275"/>
+      <Property name="height" type="number" value="52"/>
+      <Property name="background" type="color" value="#1672bbff"/>
+      <Property name="color" type="color" value="#ffffffff"/>
+      <Property name="text" type="string" value="SEND UI EVENT"/>
+      <Property name="font_size" type="number" value="17"/>
+    </Button>
+    <Button id="resetButton" parent="card">
+      <Property name="x" type="number" value="322"/>
+      <Property name="y" type="number" value="205"/>
+      <Property name="width" type="number" value="206"/>
+      <Property name="height" type="number" value="52"/>
+      <Property name="background" type="color" value="#34516bff"/>
+      <Property name="color" type="color" value="#ffffffff"/>
+      <Property name="text" type="string" value="RESET"/>
+      <Property name="font_size" type="number" value="17"/>
+    </Button>
+    <Input id="demoInput" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="287"/>
+      <Property name="width" type="number" value="505"/>
+      <Property name="height" type="number" value="46"/>
+      <Property name="font_size" type="number" value="16"/>
+      <Property name="value" type="string" value="Type in Chromium..."/>
+    </Input>
+    <Text id="status" parent="card">
+      <Property name="x" type="number" value="24"/>
+      <Property name="y" type="number" value="358"/>
+      <Property name="width" type="number" value="810"/>
+      <Property name="height" type="number" value="38"/>
+      <Property name="text" type="string" value="Waiting for engine.ui events"/>
+      <Property name="color" type="color" value="#75dfa6ff"/>
+      <Property name="font_size" type="number" value="18"/>
+    </Text>
+  </Elements>
+</NorthStarUI>

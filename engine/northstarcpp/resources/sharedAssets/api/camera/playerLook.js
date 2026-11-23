@@ -45,9 +45,20 @@ class PlayerLookScript extends PlayerScript {
         const precision=ads?this.#adsSensitivityMultiplier:1;
         this.#yaw += precision*(pointer.x * this.#sensitivity +
             (pad ? pad.rightX * this.#gamepadYawSpeed * dt : 0));
-        this.#pitch = Math.max(-this.#maxPitch, Math.min(this.#maxPitch,
-            this.#pitch - precision*(pointer.y * this.#sensitivity +
-            (pad ? pad.rightY * this.#gamepadPitchSpeed * dt : 0))));
+        const nextPitch = this.#pitch - precision*(pointer.y * this.#sensitivity +
+            (pad ? pad.rightY * this.#gamepadPitchSpeed * dt : 0));
+        // Free third-person inspection can orbit over both poles. ADS may
+        // not invert the camera through the Pawn, however: that moves the
+        // camera to the opposite side of Abby's back while still aiming.
+        // Clamp *input* and the native director (defence in depth), so
+        // releasing ADS cannot jump to a stale, inverted camera angle.
+        const thirdPerson = Camera.mode() === "third_person";
+        const aiming = this.#aimOnRightMouse && Input.mouseDown(1);
+        const aimPitch = Math.min(this.#maxPitch, 1.10);
+        this.#pitch = thirdPerson && !aiming
+            ? Math.atan2(Math.sin(nextPitch), Math.cos(nextPitch))
+            : Math.max(-(thirdPerson ? aimPitch : this.#maxPitch),
+                Math.min(thirdPerson ? aimPitch : this.#maxPitch, nextPitch));
         if (Math.abs(this.#yaw) > Math.PI)
             this.#yaw %= 2 * Math.PI;
         Camera.setAngles(this.#yaw, this.#pitch);

@@ -1,10 +1,20 @@
 #include "qt_editor_window.hpp"
-#include "qt_editor_workflow_ux.hpp"
-#include "editor_visual_prefab.hpp"
+#include <northstarcpp/character_appearance.hpp>
+#include "qt_scene_loading_dialog.hpp"
+#include <QEventLoop>
+#include <QProgressBar>
+#include <QStatusBar>
+#include <QStackedWidget>
+#include "../shared/console_diagnostics.hpp"
+#include "qt_editor_scene_api.hpp"
+#include "qt_editor_asset_transactions.hpp"
+#include "qt_editor_script_console.hpp"
+#include "qt_character_model_picker.hpp"
 #include "qt_place_actors_panel.hpp"
-#include "../render/shared/render_light_components.hpp"
+#include "../render/shared/lighting/render_light_components.hpp"
 #include <northstarcpp/scene_camera_actor.hpp>
 #include <northstarcpp/scene_pawn.hpp>
+#include <northstarcpp/player_controller.hpp>
 #include "qt_actor_tree_widget.hpp"
 #include "qt_editor_window_paths.hpp"
 #include "qt_native_ui_preview.hpp"
@@ -18,14 +28,18 @@
 #endif
 #include "qt_editor_viewport.hpp"
 #include "qt_content_browser.hpp"
+#include "qt_content_drawer.hpp"
 #include <northstarcpp/sky_project_config.hpp>
+#include <northstarcpp/landscape_entity.hpp>
+#include <northstarcpp/terrain_authoring.hpp>
+#include <boost/property_tree/json_parser.hpp>
 #include "qt_camera_studio.hpp"
 #include "qt_asset_preview_dialog.hpp"
 #include "qt_material_asset_dialog.hpp"
 #include "qt_prefab_preview.hpp"
 #include "editor_prefab.hpp"
 #include "qt_material_authoring.hpp"
-#include "qt_asset_warnings.hpp"
+#include "diagnostics/qt_asset_warnings.hpp"
 #include "qt_material_instances.hpp"
 #include "qt_material_graph_editor.hpp"
 #include "qt_material_gpu_preview.hpp"
@@ -76,6 +90,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QItemSelectionModel>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -117,6 +132,7 @@
 #include <iterator>
 #include <iostream>
 #include <array>
+#include <tuple>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -249,7 +265,7 @@ QtEditorWindow::QtEditorWindow(QWidget* parent):QMainWindow(parent) {
     setObjectName("northstarQtEditor");
     setWindowTitle("NorthStar Editor — Qt");
     resize(1600,940);
-    setMinimumSize(960,610);
+    setMinimumSize(900,460);
     setDockNestingEnabled(true);
     setDockOptions(QMainWindow::AllowNestedDocks |
                    QMainWindow::AllowTabbedDocks |
@@ -274,11 +290,263 @@ QtEditorWindow::QtEditorWindow(QWidget* parent):QMainWindow(parent) {
             return (v>=1 && v<=4) && d && n>0 && n<=512 &&
                 collision_authoring::deserialize(std::string(static_cast<char const*>(d),n),v).has_value();
         },nullptr});
+    reflection_api_lease_=engine_api_registry_->publishOwned<IComponentReflection>(
+        {"engine.editor.reflection.components","northstar.editor",1,0,
+         api::ApiContext::editor},
+        std::make_shared<NativeComponentReflection>());
+    scene_api_lease_=engine_api_registry_->publishOwned<IEditorSceneApi>(
+        {"engine.editor.scene","northstar.editor",1,0,api::ApiContext::editor},
+        make_qt_editor_scene_api(this,scene_api_alive_,
+            [this] {
+                std::vector<EditorSceneObject> records;
+                records.reserve(scene_.objects.size());
+                for(auto const& object:scene_.objects)
+                    records.push_back({object.node.id,object.name,
+                                       object.node.visible});
+                return records;
+            },
+            [this](std::uint64_t id,std::string const& name) {
+                return renameObjectViaApi(id,name);
+            }));
+    scene_query_api_lease_=engine_api_registry_->publishOwned<IEditorSceneQueryApi>(
+        {"engine.editor.scene.query","northstar.editor",1,0,
+         api::ApiContext::editor},
+        make_qt_editor_scene_query_api(this,scene_api_alive_,
+            [this] {
+                EditorSceneSummary result;
+                result.name=scene_.name;
+                result.version=scene_.version;
+                result.object_count=scene_.objects.size();
+                result.component_count=scene_.components.size();
+                result.layer_count=scene_.layers.size();
+                result.cell_count=scene_.cells.size();
+                result.volume_count=scene_.volumes.size();
+                result.portal_count=scene_.portals.size();
+                if(selection_>=0 &&
+                   std::size_t(selection_)<scene_.objects.size())
+                    result.selected_id=scene_.objects[std::size_t(selection_)].node.id;
+                result.dirty=dirty_;
+                return result;
+            },
+            [this](std::uint64_t id)->std::optional<EditorSceneObjectDetails> {
+                if(!id)return std::nullopt;
+                auto const found=std::find_if(
+                    scene_.objects.begin(),scene_.objects.end(),
+                    [id](SceneObject const& value){return value.node.id==id;});
+                if(found==scene_.objects.end())return std::nullopt;
+                auto const& item=*found;
+                EditorSceneObjectDetails out;
+                out.id=item.node.id;
+                out.parent_id=item.node.parent;
+                out.name=item.name;
+                out.layer=item.node.layer;
+                out.cell=item.node.cell;
+                out.room=item.node.room;
+                out.asset=item.node.asset;
+                out.script=item.node.script;
+                out.visible=item.node.visible;
+                out.collision=item.node.collision;
+                out.position={item.position.x,item.position.y,item.position.z};
+                out.rotation={item.node.rotation.x,item.node.rotation.y,item.node.rotation.z};
+                out.scale={item.node.scale.x,item.node.scale.y,item.node.scale.z};
+                out.size=item.size;
+                out.mass=item.mass;
+                out.color=item.color;
+                return out;
+            },
+            [this](std::uint64_t id) {
+                if(id && std::none_of(scene_.objects.begin(),scene_.objects.end(),
+                    [id](SceneObject const& item){return item.node.id==id;}))
+                    throw std::out_of_range("Scene entity does not exist");
+                std::vector<EditorSceneComponentDetails> out;
+                for(auto const& component:scene_.components) {
+                    if(component.entity_id!=id)continue;
+                    out.push_back({component.entity_id,component.type,
+                                   component.version,component.payload.size()});
+                }
+                return out;
+            }));
+    scene_data_api_lease_=engine_api_registry_->publishOwned<IEditorSceneDataApi>(
+        {"engine.editor.scene.data","northstar.editor",1,0,
+         api::ApiContext::editor},
+        make_qt_editor_scene_data_api(this,scene_api_alive_,
+            [this](std::uint32_t page,std::uint64_t revision) {
+                if(!revision || revision!=scene_api_revision_)
+                    throw std::runtime_error("Scene revision changed; refresh page query");
+                EditorSceneObjectPage result;
+                result.revision=scene_api_revision_;
+                result.total=scene_.objects.size();
+                result.page_index=page;
+                constexpr std::size_t pageSize=128;
+                // Avoid overflow on 32-bit systems, and return an empty page
+                // when a mod requests beyond the end of the scene.
+                if(static_cast<std::uint64_t>(page) >=
+                   (result.total+pageSize-1)/pageSize)return result;
+                auto const begin=std::size_t(page)*pageSize;
+                auto const end=std::min(scene_.objects.size(),begin+pageSize);
+                result.objects.reserve(end-begin);
+                for(auto i=begin;i<end;++i) {
+                    auto const& object=scene_.objects[i];
+                    result.objects.push_back(
+                        {object.node.id,object.name,object.node.visible});
+                }
+                return result;
+            },
+            [this](std::uint64_t id,std::string const& type,
+                   std::uint64_t revision)->std::optional<EditorComponentFields> {
+                if(!revision || revision!=scene_api_revision_)
+                    throw std::runtime_error("Scene revision changed; refresh component query");
+                if(id && std::none_of(scene_.objects.begin(),scene_.objects.end(),
+                    [id](SceneObject const& obj){return obj.node.id==id;}))
+                    throw std::out_of_range("Component actor ID does not exist");
+                SceneComponentBlob const* selected=nullptr;
+                for(auto const& component:scene_.components) {
+                    if(component.entity_id!=id || component.type!=type)continue;
+                    if(selected)throw std::runtime_error(
+                        "Component query ambiguous: duplicate type on entity");
+                    selected=&component;
+                }
+                if(!selected)return std::nullopt;
+                auto const schema=scene_component_schema(type);
+                if(!schema || selected->version<schema->min_version ||
+                   selected->version>schema->max_version ||
+                   schema->editor_fields.size()>128 ||
+                   !validate_scene_component_blob(*selected))
+                    return std::nullopt; // opaque/invalid component is not reflected
+                EditorComponentFields result;
+                result.entity_id=id;
+                result.type=type;
+                result.version=selected->version;
+                result.fields.reserve(schema->editor_fields.size());
+                for(auto const& field:schema->editor_fields) {
+                    if(field.label.empty() || field.label.size()>128 ||
+                       std::count_if(schema->editor_fields.begin(),
+                           schema->editor_fields.end(),
+                           [&](SceneComponentField const& other){
+                               return other.label==field.label;
+                           })!=1)
+                        throw std::runtime_error("Ambiguous component Reflection field");
+                    auto scalar=read_scene_component_field(*selected,field);
+                    if(!scalar)throw std::runtime_error(
+                        "Malformed component Reflection offset or scalar");
+                    result.fields.push_back({
+                        field.label,field.kind==SceneComponentFieldKind::UInt32?
+                                    "uint32":"float32",*scalar});
+                }
+                return result;
+            }));
+    commands_api_lease_=engine_api_registry_->publishOwned<IEditorCommandsApi>(
+        {"engine.editor.commands","northstar.editor",1,0,api::ApiContext::editor},
+        make_qt_editor_commands_api(this,scene_api_alive_,
+            [this]{return scene_api_revision_;},
+            [this](EditorCommandBatch const& batch){
+                return applyCommandsViaApi(batch);
+            }));
+    materials_api_lease_=engine_api_registry_->publishOwned<IEditorMaterialsApi>(
+        {"engine.editor.materials","northstar.editor",1,0,api::ApiContext::editor},
+        make_qt_editor_materials_api(this,scene_api_alive_,
+            [this](std::uint64_t id) {
+                auto found=std::find_if(scene_.objects.begin(),scene_.objects.end(),
+                    [id](SceneObject const& o){return o.node.id==id;});
+                if(!id || found==scene_.objects.end())
+                    throw std::out_of_range("Material target object not found");
+                return editor_tools::actor_material(
+                    scene_,std::size_t(found-scene_.objects.begin()));
+            }));
+    assets_api_lease_=engine_api_registry_->publishOwned<IEditorAssetTransactionsApi>(
+        {"engine.editor.assets","northstar.editor",1,0,api::ApiContext::editor},
+        make_qt_editor_asset_transactions_api(this,scene_api_alive_,[this] {
+            if(file_.empty())
+                throw std::runtime_error("Open a project scene before editing assets");
+            auto const root=file_.parent_path();
+            if(!asset_transactions_ || asset_transactions_root_!=root) {
+                asset_transactions_=std::make_shared<EditorAssetTransactions>(root);
+                asset_transactions_root_=root;
+            }
+            return asset_transactions_;
+        },[this](std::string const& ref) {
+            recordAuthoringChange(ref);
+        }));
+    runtime_data_api_lease_=engine_api_registry_->publishOwned<IEditorRuntimeDataApi>(
+        {"engine.editor.runtime","northstar.editor",1,0,api::ApiContext::editor},
+        make_qt_editor_runtime_data_api(this,scene_api_alive_,
+            [] {return inspect_engine_providers();}));
+    vehicles_api_lease_=engine_api_registry_->publishOwned<IEditorVehiclesApi>(
+        {"engine.editor.vehicles","northstar.editor",1,0,api::ApiContext::editor},
+        make_qt_editor_vehicles_api(this,scene_api_alive_,
+            [this](std::uint64_t id) {
+                auto found=std::find_if(scene_.objects.begin(),scene_.objects.end(),
+                    [id](SceneObject const& o){return id && o.node.id==id;});
+                if(found==scene_.objects.end())
+                    throw std::out_of_range("Vehicle actor ID not found");
+                EditorVehicleAuthoringState result;
+                result.entity_id=id;
+                result.name=found->name;
+                result.asset_reference=found->node.asset;
+                result.mass_kg=found->mass;
+                result.collision=found->node.collision;
+                for(auto const& component:scene_.components)
+                    if(component.entity_id==id &&
+                       (component.type.rfind("engine.vehicle.",0)==0 ||
+                        component.type.rfind("northstarcpp.vehicle.",0)==0))
+                        result.component_types.push_back(component.type);
+                return result;
+            },
+            [this](std::uint64_t id,float mass,bool collision,std::uint64_t rev) {
+                auto commands=engine_api_registry_->resolve<IEditorCommandsApi>(
+                    "engine.editor.commands",api::ApiContext::editor);
+                if(!commands)
+                    throw std::runtime_error("Editor Commands API unavailable");
+                EditorCommand weight;
+                weight.kind=EditorCommandKind::set_mass;
+                weight.entity_id=id;
+                weight.value[0]=mass;
+                EditorCommand contact;
+                contact.kind=EditorCommandKind::set_collision;
+                contact.entity_id=id;
+                contact.flag=collision;
+                return commands->execute({{weight,contact},rev});
+            }));
+    QElapsedTimer startupTimer;
+    startupTimer.start();
     setupUi();
+    startup_phase_ms_[0]=double(startupTimer.nsecsElapsed())/1e6;
+    startupTimer.restart();
     restoreWorkspace();
-    // Single-window, Unreal-style workflows built on original NorthStar actions.
-    workflow::install(this,contentDock_,outlinerDock_,detailsDock_,viewport_);
+    startup_phase_ms_[1]=double(startupTimer.nsecsElapsed())/1e6;
+    startupTimer.restart();
     updateAll();
+    startup_phase_ms_[2]=double(startupTimer.nsecsElapsed())/1e6;
+}
+QtEditorWindow::~QtEditorWindow() {
+    resetLandscapeMode();
+    scene_api_alive_->store(false,std::memory_order_release);
+    // Stop the independent V8 worker while scene/history/registry members are
+    // still valid. Deleting only the base QWidget children later is too late.
+    if(scriptConsoleDock_) {
+        delete scriptConsoleDock_;
+        scriptConsoleDock_=nullptr;
+        scriptConsole_=nullptr;
+    }
+    vehicles_api_lease_.reset();
+    runtime_data_api_lease_.reset();
+    materials_api_lease_.reset();
+    assets_api_lease_.reset();
+    asset_transactions_.reset();
+    commands_api_lease_.reset();
+    scene_data_api_lease_.reset();
+    scene_query_api_lease_.reset();
+    scene_api_lease_.reset();
+}
+
+EditorSceneReceipt QtEditorWindow::renameObjectViaApi(
+    std::uint64_t id,std::string const& name) {
+    EditorCommand command;
+    command.kind=EditorCommandKind::rename;
+    command.entity_id=id;
+    command.text=name;
+    auto result=applyCommandsViaApi({{std::move(command)},0});
+    return {result.changed,id,result.revision,"renameObject"};
 }
 QString QtEditorWindow::sceneTitle() const {
     return QString("NorthStar Editor — %1%2")
@@ -324,8 +592,9 @@ void QtEditorWindow::updateOutliner() {
     auto const filterBytes=outlinerSearch_->text().trimmed().toUtf8();
     mix(filterBytes.size());
     for(unsigned char ch:filterBytes)mix(ch);
-    if(auto* sort=outlinerDock_->findChild<QToolButton*>("outlinerSort"))
-        mix(sort->isChecked()?1:0);
+    auto* sort=outlinerDock_->findChild<QAction*>("outlinerSort");
+    bool const sortByName=sort && sort->isChecked();
+    mix(sortByName);
     if(outlinerContentValid_ && outlinerContentHash_==signature) {
         QSignalBlocker selectionBlock(outliner_);
         uiSync_=true;
@@ -337,8 +606,10 @@ void QtEditorWindow::updateOutliner() {
         }
         if(selection_>=0 && std::size_t(selection_)<scene_.objects.size())
             active=outlinerItemsById_.value(quint64(scene_.objects[selection_].node.id),nullptr);
-        outliner_->setCurrentItem(active);
+        outliner_->setCurrentItem(active,0,QItemSelectionModel::NoUpdate);
         uiSync_=false;
+        updateOutlinerSelectionControls();
+        updateCefOutliner();
         return;
     }
     QSignalBlocker block(outliner_);
@@ -423,9 +694,15 @@ void QtEditorWindow::updateOutliner() {
         }
     }
 
-    // Search by name, layer, asset, entity ID, actor type and state.
-    // simplified() normalizes whitespace without constructing a regex per refresh.
-    auto terms=filter.simplified().split(' ',Qt::SkipEmptyParts);
+    struct SearchTerm { QString text; bool excluded; bool quoted; };
+    std::vector<SearchTerm> terms;
+    static QRegularExpression const token(R"ns((-?)(?:"([^"]+)"|(\S+)))ns");
+    for(auto tokens=token.globalMatch(filter);tokens.hasNext();) {
+        auto const part=tokens.next();
+        bool const quoted=part.capturedLength(2)>0;
+        terms.push_back({part.captured(quoted?2:3),
+                         part.capturedLength(1)>0,quoted});
+    }
     auto matches=[&](SceneObject const& actor) {
         auto const procedural=geometryIds.count(actor.node.id)!=0;
         QString const kind=pawnIds.count(actor.node.id)?"pawn":
@@ -437,17 +714,18 @@ void QtEditorWindow::updateOutliner() {
             procedural?"geometry":actor.node.asset.empty()?"primitive":"mesh";
         QString nameText,layerText,assetText,idText;
         bool textDecoded=false;
-        for(auto const& term:terms) {
-            if(term.startsWith("type:",Qt::CaseInsensitive)) {
+        for(auto const& [term,excluded,quoted]:terms) {
+            bool matched=false;
+            if(!quoted && term.startsWith("type:",Qt::CaseInsensitive)) {
                 auto type=term.mid(5);
                 if(type.compare("player",Qt::CaseInsensitive)==0)type="pawn";
-                if(!kind.contains(type,Qt::CaseInsensitive))return false;
-            } else if(term.compare("is:startup",Qt::CaseInsensitive)==0) {
-                if(!pawnIds.count(actor.node.id) || actor.node.id!=startupPawn)return false;
-            } else if(term.compare("is:hidden",Qt::CaseInsensitive)==0) {
-                if(actor.node.visible)return false;
-            } else if(term.compare("is:visible",Qt::CaseInsensitive)==0) {
-                if(!actor.node.visible)return false;
+                matched=kind.contains(type,Qt::CaseInsensitive);
+            } else if(!quoted && term.compare("is:startup",Qt::CaseInsensitive)==0) {
+                matched=pawnIds.count(actor.node.id) && actor.node.id==startupPawn;
+            } else if(!quoted && term.compare("is:hidden",Qt::CaseInsensitive)==0) {
+                matched=!actor.node.visible;
+            } else if(!quoted && term.compare("is:visible",Qt::CaseInsensitive)==0) {
+                matched=actor.node.visible;
             } else {
                 // Decode UTF-8 fields once per actor, not once per search term.
                 if(!textDecoded) {
@@ -457,20 +735,23 @@ void QtEditorWindow::updateOutliner() {
                     idText=QString::number(actor.node.id);
                     textDecoded=true;
                 }
-                if(!nameText.contains(term,Qt::CaseInsensitive) &&
-                   !layerText.contains(term,Qt::CaseInsensitive) &&
-                   !assetText.contains(term,Qt::CaseInsensitive) &&
-                   !idText.contains(term) &&
-                   !kind.contains(term,Qt::CaseInsensitive))return false;
+                matched=nameText.contains(term,Qt::CaseInsensitive) ||
+                        layerText.contains(term,Qt::CaseInsensitive) ||
+                        assetText.contains(term,Qt::CaseInsensitive) ||
+                        idText.contains(term) ||
+                        kind.contains(term,Qt::CaseInsensitive);
             }
+            if(matched==excluded)return false;
         }
         return true;
     };
     std::vector<bool> visible(scene_.objects.size(),filter.isEmpty());
+    std::size_t matchCount=0;
     if(!filter.isEmpty()) {
         for(std::size_t i=0;i<scene_.objects.size();++i) {
             auto const& object=scene_.objects[i];
             if(!matches(object))continue;
+            ++matchCount;
             visible[i]=true;
             // A match in a child must also show its ancestor chain.
             auto parent=object.node.parent;
@@ -521,8 +802,8 @@ void QtEditorWindow::updateOutliner() {
             procedural?2:object.node.asset.empty()?4:3));
         item->setIcon(1,outlinerEyeGlyph(object.node.visible));
         item->setTextAlignment(1,Qt::AlignCenter);
-        if(!object.node.visible)
-            item->setForeground(0,QBrush(QColor("#8393a6")));
+        item->setForeground(0,object.node.visible?QBrush{}:
+            QBrush(QColor("#8393a6")));
         entries[i]=item;
         if(int(i)==selection_)active=item;
     }
@@ -556,8 +837,7 @@ void QtEditorWindow::updateOutliner() {
             it->second->addChild(entries[i]);
         }
     }
-    if(auto* sorter=outlinerDock_->findChild<QToolButton*>("outlinerSort");
-       sorter && sorter->isChecked())
+    if(sortByName)
         outliner_->sortItems(0,Qt::AscendingOrder);
     if(!filter.isEmpty())
         outliner_->expandAll();
@@ -576,15 +856,14 @@ void QtEditorWindow::updateOutliner() {
         }
     }
     if(auto* count=outlinerDock_->findChild<QLabel*>("outlinerCount")) {
-        auto const shown=std::count(visible.begin(),visible.end(),true);
-        count->setText(filter.isEmpty()
+        count->setProperty("sceneSummary",filter.isEmpty()
             ?QString("%1 actors  |  %2 layers")
                 .arg(scene_.objects.size()).arg(layers.size())
-            :QString("%1 of %2 actors")
-                .arg(shown).arg(scene_.objects.size()));
+            :QString("%1 of %2 actors match")
+                .arg(matchCount).arg(scene_.objects.size()));
     }
     if(active)
-        outliner_->setCurrentItem(active);
+        outliner_->setCurrentItem(active,0,QItemSelectionModel::NoUpdate);
     for(std::size_t i=0;i<entries.size();++i)
         if(entries[i] && selectedActorIds_.count(scene_.objects[i].node.id))
             entries[i]->setSelected(true);
@@ -595,12 +874,17 @@ void QtEditorWindow::updateOutliner() {
     outlinerContentHash_=signature;
     outlinerContentValid_=true;
     uiSync_=false;
+    updateOutlinerSelectionControls();
+    updateCefOutliner();
 }
 void QtEditorWindow::refreshProviderInspector() {
     if(!providers_)return;
     providers_->clear();
     int available=0;
-    for(auto const& status: northstarcpp::inspect_engine_providers()) {
+    auto runtime=engine_api_registry_->resolve<IEditorRuntimeDataApi>(
+        "engine.editor.runtime",api::ApiContext::editor);
+    for(auto const& status:runtime?runtime->listProviders():
+                           std::vector<ProviderResolution>{}) {
         QString capability=QString::fromStdString(status.capability);
         if(!status.requested_provider.empty())
             capability+=" ["+QString::fromStdString(status.requested_provider)+"]";
@@ -620,15 +904,58 @@ void QtEditorWindow::refreshProviderInspector() {
         }
         if(status.external)row->setForeground(3,QBrush(QColor("#8dd3ae")));
     }
+    if(publicApis_) {
+        publicApis_->clear();
+        for(auto const& service:
+            engine_api_registry_->describe(api::ApiContext::editor)) {
+            new QTreeWidgetItem(publicApis_,{
+                QString::fromStdString(service.name),
+                QString::fromStdString(service.provider),
+                QString("%1.%2").arg(service.major).arg(service.minor),
+                service.context==api::ApiContext::editor?"Editor":"Runtime"});
+        }
+    }
     statusBar()->showMessage(QString("Engine provider resolution: %1/%2 compatible")
         .arg(available).arg(providers_->topLevelItemCount()),4000);
 }
 
 void QtEditorWindow::updateInspector() {
+    viewport_->setSelected(selection_,selectedActorIds_);
+    updateOutlinerSelectionControls();
     inspectorDirtyScalars_.clear();
     inspectorDirtyChecks_.clear();
     updateComponentInspector();
     bool valid=selection_>=0 && std::size_t(selection_)<scene_.objects.size();
+    // Synchronize model parts from persisted Scene V3 component, never from
+    // a transient cached virtual YDD key or an unrelated actor's selection.
+    if(appearanceApply_)appearanceApply_->setEnabled(
+        valid && selectedActorIds_.size()<=1 &&
+        scene_.objects[std::size_t(selection_)].node.asset.size()>4 &&
+        scene_.objects[std::size_t(selection_)].node.asset.substr(
+            scene_.objects[std::size_t(selection_)].node.asset.size()-4)==".ydd");
+    AppearanceSnapshot appearance;
+    if(valid) {
+        auto const& actor=scene_.objects[std::size_t(selection_)];
+        for(std::size_t i=0;i<appearance_slot_count-1;++i)
+            appearance.parts[i].model=actor.node.asset;
+        for(auto const& blob:scene_.components)
+            if(blob.entity_id==actor.node.id &&
+               blob.type==character_appearance_component_type &&
+               blob.version==1) {
+                try {appearance=parse_appearance_snapshot(blob.payload);}
+                catch(std::exception const&) {}
+                break;
+            }
+    }
+    for(std::size_t i=0;i<appearanceSlots_.size();++i) {
+        if(!appearanceSlots_[i])continue;
+        QSignalBlocker blocked(appearanceSlots_[i]);
+        appearanceSlots_[i]->setEnabled(
+            valid && selectedActorIds_.size()<=1 &&appearanceApply_ &&
+            appearanceApply_->isEnabled());
+        appearanceSlots_[i]->setText(valid?
+            from8(appearance.parts[i].model):QString{});
+    }
     for(QWidget* w:std::initializer_list<QWidget*>{objectName_,assetPath_,
                      visualPrefabPath_,visualPrefabApply_,
                      px_,py_,pz_,rx_,ry_,rz_,sx_,sy_,sz_,size_,mass_,
@@ -692,8 +1019,10 @@ void QtEditorWindow::updateInspector() {
             }
         lightSettings_->setVisible(isLight);
     }
-    auto const material=from8(editor_tools::actor_material(
-        scene_,static_cast<std::size_t>(selection_)));
+    auto materialService=engine_api_registry_->resolve<IEditorMaterialsApi>(
+        "engine.editor.materials",api::ApiContext::editor);
+    auto const material=materialService?from8(materialService->getAssigned(
+        scene_.objects[std::size_t(selection_)].node.id)):QString{};
     int materialIndex=materialPicker_->findData(material);
     if(materialIndex<0 && !material.isEmpty()) {
         materialPicker_->addItem("Missing: "+material,material);
@@ -847,10 +1176,13 @@ void QtEditorWindow::updateComponentInspector() {
     if(selection_>=0 && std::size_t(selection_)<scene_.objects.size())
         entity=scene_.objects[std::size_t(selection_)].node.id;
     QTreeWidgetItem* restore=nullptr;
+    auto reflection=engine_api_registry_->resolve<IComponentReflection>(
+        "engine.editor.reflection.components",api::ApiContext::editor);
     for(std::size_t i=0;i<scene_.components.size();++i) {
         auto const& entry=scene_.components[i];
         if(entry.entity_id!=entity)continue;
-        auto schema=scene_component_schema(entry.type);
+        auto schema=reflection?reflection->schema(entry.type):
+            std::optional<SceneComponentSchemaInfo>{};
         QString provider="Opaque / Unavailable";
         if(schema) {
             provider=entry.version>=schema->min_version &&
@@ -861,8 +1193,24 @@ void QtEditorWindow::updateComponentInspector() {
             from8(entry.type),QString::number(entry.version),
             QString::number(entry.payload.size()),provider});
         row->setData(0,Qt::UserRole,static_cast<int>(i));
-        row->setToolTip(0,QString("Entity %1; %2 (binary retained verbatim)")
-                            .arg(entry.entity_id).arg(provider));
+        row->setToolTip(0,QString("%1\nEntity %2 · %3")
+                            .arg(from8(entry.type)).arg(entry.entity_id).arg(provider));
+        // Public schema metadata drives read-only component details.
+        if(schema && provider=="Registered" && reflection) {
+            for(auto const& field:schema->editor_fields) {
+                auto value=reflection->read(entry,field);
+                if(!value)continue;
+                bool const isFloat=std::holds_alternative<float>(*value);
+                QString const text=isFloat?
+                    QString::number(std::get<float>(*value),'g',7):
+                    QString::number(std::get<std::uint32_t>(*value));
+                auto* fieldRow=new QTreeWidgetItem(row,{
+                    from8(field.label),QString::number(field.offset),
+                    text,isFloat?"Float32":"UInt32"});
+                fieldRow->setData(0,Qt::UserRole,static_cast<int>(i));
+                fieldRow->setToolTip(0,"Public component reflection (read-only)");
+            }
+        }
         if(provider!="Registered")
             row->setForeground(3,QColor("#e4bd7d"));
         if(static_cast<int>(i)==previous)restore=row;
@@ -879,13 +1227,16 @@ void QtEditorWindow::editComponent(bool create) {
         if(index<0 || std::size_t(index)>=scene_.components.size())return;
     }
     if(!create && index<0)return;
+    auto reflection=engine_api_registry_->resolve<IComponentReflection>(
+        "engine.editor.reflection.components",api::ApiContext::editor);
+    auto schemas=reflection?reflection->schemas():
+        std::vector<SceneComponentSchemaInfo>{};
     SceneComponentBlob existing;
     const bool batchEdit=!create && selectedActorIds_.size()>1;
     if(index>=0)existing=scene_.components[std::size_t(index)];
     else {
         if(selection_>=0 && std::size_t(selection_)<scene_.objects.size())
             existing.entity_id=scene_.objects[std::size_t(selection_)].node.id;
-        auto schemas=list_scene_component_schemas();
         if(!schemas.empty()) {
             existing.type=schemas.front().type;
             existing.version=schemas.front().min_version;
@@ -908,7 +1259,7 @@ void QtEditorWindow::editComponent(bool create) {
     type->setObjectName("componentSchemaType");
     type->setEditable(true);
     type->setInsertPolicy(QComboBox::NoInsert);
-    for(auto const& schema:list_scene_component_schemas())
+    for(auto const& schema:schemas)
         type->addItem(from8(schema.type));
     type->setCurrentText(from8(existing.type));
     fields->addRow("Stable Type ID",type);
@@ -929,11 +1280,32 @@ void QtEditorWindow::editComponent(bool create) {
     auto* typedForm=new QFormLayout(typedGroup);
     auto touchedFields=std::make_shared<std::unordered_set<std::string>>();
     std::vector<std::pair<SceneComponentField,QDoubleSpinBox*>> typedControls;
-    auto const currentSchema=scene_component_schema(existing.type);
+    auto const currentSchema=reflection?reflection->schema(existing.type):
+        std::optional<SceneComponentSchemaInfo>{};
+    // Details is a consumer of the same value-only Engine API as V8 mods.
+    // Detached, schema-validated scalar values come from scene.data;
+    // only a not-yet-added component uses its local draft payload.
+    auto sceneData=engine_api_registry_->resolve<IEditorSceneDataApi>(
+        "engine.editor.scene.data",api::ApiContext::editor);
+    auto sceneValues=(!create && sceneData)?
+        sceneData->getComponentFields(
+            existing.entity_id,existing.type,scene_api_revision_):
+        std::optional<EditorComponentFields>{};
     if(currentSchema && existing.version>=currentSchema->min_version &&
        existing.version<=currentSchema->max_version) {
         for(auto const& field:currentSchema->editor_fields) {
-            auto const scalar=read_scene_component_field(existing,field);
+            std::optional<SceneComponentFieldValue> scalar;
+            if(sceneValues) {
+                auto value=std::find_if(sceneValues->fields.begin(),
+                    sceneValues->fields.end(),
+                    [&](EditorReflectedScalar const& v) {
+                        return v.field==field.label;
+                    });
+                if(value!=sceneValues->fields.end())
+                    scalar=value->value;
+            }else if(create && reflection) {
+                scalar=reflection->read(existing,field);
+            }
             if(!scalar)continue; // missing/unknown payload remains opaque
             auto* control=new QDoubleSpinBox(typedGroup);
             control->setObjectName(
@@ -1088,13 +1460,29 @@ void QtEditorWindow::editComponent(bool create) {
     });
     if(dialog.exec()!=QDialog::Accepted)return;
     if(create) {
-        editScene([&](Scene& scene) {
-            // Entity ID may change on a v1/v2 scene promotion.
-            editor_tools::promote_to_v3(scene);
-            if(selection_>=0 && std::size_t(selection_)<scene.objects.size())
-                edited.entity_id=scene.objects[std::size_t(selection_)].node.id;
-            scene.components.push_back(edited);
-        });
+        // Scene v1/v2 promotion still needs its legacy identity remap.
+        // All v3 component creates use the shared atomic command executor.
+        if(scene_.version!=3) {
+            editScene([&](Scene& scene) {
+                editor_tools::promote_to_v3(scene);
+                if(selection_>=0 && std::size_t(selection_)<scene.objects.size())
+                    edited.entity_id=scene.objects[std::size_t(selection_)].node.id;
+                scene.components.push_back(edited);
+            });
+        }else {
+            EditorCommand command;
+            command.kind=EditorCommandKind::create_component;
+            command.entity_id=edited.entity_id;
+            command.component_blob=std::move(edited);
+            try {
+                auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                    "engine.editor.commands",api::ApiContext::editor);
+                if(!service)throw std::runtime_error("Editor Commands unavailable");
+                service->execute({{std::move(command)},scene_api_revision_});
+            }catch(std::exception const& e) {
+                log("Component create rejected: "+from8(e.what()));
+            }
+        }
     } else if(batchEdit) {
         // Compute/validate the entire batch before issuing the single undoable
         // editScene transaction. Never memcpy the primary actor's raw payload
@@ -1136,19 +1524,115 @@ void QtEditorWindow::editComponent(bool create) {
             }
             patches.emplace(id,std::move(candidate));
         }
-        editScene([patches=std::move(patches),componentType=edited.type,
-                   componentVersion=edited.version](Scene& scene) {
-            for(auto& component:scene.components) {
-                if(component.type!=componentType ||
-                   component.version!=componentVersion)continue;
-                auto const found=patches.find(component.entity_id);
-                if(found!=patches.end())component=found->second;
+        // The old editor prepared entire replacement opaque blobs here.
+        // Dispatch only the touched schema fields through the authoritative
+        // versioned Editor Commands service: other bytes remain untouched.
+        try {
+            EditorCommandBatch batch;
+            batch.expected_revision=scene_api_revision_;
+            for(auto const id:selectedActorIds_) {
+                auto const patch=patches.find(id);
+                if(patch==patches.end())
+                    throw std::runtime_error("Incomplete batch field selection");
+                for(auto const& field:currentSchema->editor_fields) {
+                    if(!touchedFields->count(field.label))continue;
+                    auto scalar=read_scene_component_field(edited,field);
+                    if(!scalar)throw std::runtime_error("Typed component value unavailable");
+                    EditorCommand command;
+                    command.kind=EditorCommandKind::set_component_field;
+                    command.entity_id=id;
+                    command.component_type=edited.type;
+                    command.component_version=edited.version;
+                    command.field_label=field.label;
+                    command.field_value=*scalar;
+                    batch.operations.push_back(std::move(command));
+                }
             }
-        });
+            auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                "engine.editor.commands",api::ApiContext::editor);
+            if(!service)throw std::runtime_error("Editor Commands provider unavailable");
+            service->execute(batch);
+        }catch(std::exception const& e) {
+            log("Component batch rejected: "+from8(e.what()));
+        }
     } else {
-        editScene([&](Scene& scene) {
-            scene.components[std::size_t(index)]=edited;
-        });
+        // When only registered scalar fields were edited, use the same
+        // transactional API as multi-selection and scripts. Raw-hex/type/
+        // version changes remain explicitly legacy opaque editing.
+        bool typedOnly=existing.entity_id!=0 && currentSchema.has_value() &&
+            edited.type==existing.type && edited.version==existing.version &&
+            !touchedFields->empty();
+        std::vector<EditorCommand> operations;
+        if(typedOnly) {
+            auto probe=existing;
+            for(auto const& field:currentSchema->editor_fields) {
+                if(!touchedFields->count(field.label))continue;
+                auto value=read_scene_component_field(edited,field);
+                if(!value || !write_scene_component_field(probe,field,*value)) {
+                    typedOnly=false;break;
+                }
+                EditorCommand command;
+                command.kind=EditorCommandKind::set_component_field;
+                command.entity_id=existing.entity_id;
+                command.component_type=edited.type;
+                command.component_version=edited.version;
+                command.field_label=field.label;
+                command.field_value=*value;
+                operations.push_back(std::move(command));
+            }
+            // Any byte not explained by a typed field is raw authoring.
+            typedOnly=typedOnly && operations.size()==touchedFields->size() &&
+                probe.payload==edited.payload;
+        }
+        if(typedOnly) {
+            try {
+                auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                    "engine.editor.commands",api::ApiContext::editor);
+                if(!service)throw std::runtime_error("Editor Commands provider unavailable");
+                service->execute({std::move(operations),scene_api_revision_});
+            }catch(std::exception const& e) {
+                log("Component field rejected: "+from8(e.what()));
+            }
+        }else {
+            if(scene_.version!=3) {
+                editScene([&](Scene& scene) {
+                    scene.components[std::size_t(index)]=edited;
+                });
+            }else {
+                // Native-only opaque edits still require a revisioned command.
+                EditorCommandBatch batch;
+                batch.expected_revision=scene_api_revision_;
+                if(edited.type!=existing.type || edited.version!=existing.version) {
+                    // An opaque type/version migration is a distinct explicit
+                    // remove+create transaction, never a blind replace.
+                    EditorCommand remove;
+                    remove.kind=EditorCommandKind::remove_component;
+                    remove.entity_id=existing.entity_id;
+                    remove.component_type=existing.type;
+                    remove.component_version=existing.version;
+                    batch.operations.push_back(std::move(remove));
+                    EditorCommand create;
+                    create.kind=EditorCommandKind::create_component;
+                    create.entity_id=edited.entity_id;
+                    create.component_blob=std::move(edited);
+                    batch.operations.push_back(std::move(create));
+                }else {
+                    EditorCommand replace;
+                    replace.kind=EditorCommandKind::replace_component;
+                    replace.entity_id=edited.entity_id;
+                    replace.component_blob=std::move(edited);
+                    batch.operations.push_back(std::move(replace));
+                }
+                try {
+                    auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+                        "engine.editor.commands",api::ApiContext::editor);
+                    if(!service)throw std::runtime_error("Editor Commands unavailable");
+                    service->execute(batch);
+                }catch(std::exception const& e) {
+                    log("Component replacement rejected: "+from8(e.what()));
+                }
+            }
+        }
     }
 }
 void QtEditorWindow::deleteComponent() {
@@ -1160,9 +1644,20 @@ void QtEditorWindow::deleteComponent() {
         "Remove "+name+" from this entity? The operation is undoable.",
         QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)
         return;
-    editScene([index](Scene& scene) {
-        scene.components.erase(scene.components.begin()+index);
-    });
+    auto const& removed=scene_.components[std::size_t(index)];
+    EditorCommand command;
+    command.kind=EditorCommandKind::remove_component;
+    command.entity_id=removed.entity_id;
+    command.component_type=removed.type;
+    command.component_version=removed.version;
+    try {
+        auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
+            "engine.editor.commands",api::ApiContext::editor);
+        if(!service)throw std::runtime_error("Editor Commands unavailable");
+        service->execute({{std::move(command)},scene_api_revision_});
+    }catch(std::exception const& e) {
+        log("Component remove rejected: "+from8(e.what()));
+    }
 }
 void QtEditorWindow::updateDependencies() {
     dependencies_->clear();
@@ -1194,469 +1689,187 @@ void QtEditorWindow::updateDependencies() {
 }
 void QtEditorWindow::updateAll() {
     viewport_->setScene(&scene_);
-    viewport_->setSelected(selection_);
+    syncLandscapeViewport();
     updateOutliner();
     updateInspector();
     updateDependencies();
-    undoAction_->setEnabled(history_.can_undo());
-    redoAction_->setEnabled(history_.can_redo());
+    undoAction_->setEnabled(authoring_cursor_>0);
+    redoAction_->setEnabled(authoring_cursor_<authoring_history_.size());
     setWindowTitle(sceneTitle());
-    statusBar()->showMessage(QString("%1 actors  ·  Scene V%2")
-       .arg(scene_.objects.size()).arg(scene_.version),4000);
+    // Builtin Qt Status Bar consumes the same public query service as V8.
+    // No second copy of the editor's metadata is maintained in the UI.
+    auto queries=engine_api_registry_->resolve<IEditorSceneQueryApi>(
+        "engine.editor.scene.query",api::ApiContext::editor);
+    if(queries) {
+        auto const summary=queries->summary();
+        statusBar()->showMessage(QString("%1 actors  ·  Scene V%2")
+            .arg(summary.object_count).arg(summary.version),4000);
+    }else {
+        statusBar()->showMessage("Scene Query API unavailable",4000);
+    }
 }
-void QtEditorWindow::chooseObject(int index,bool preserveMulti) {
+void QtEditorWindow::chooseObject(int index,bool preserveMulti,bool scrollToActor) {
     if(index<0 || std::size_t(index)>=scene_.objects.size())index=-1;
     selection_=index;
     if(!preserveMulti) {
         selectedActorIds_.clear();
         if(index>=0)selectedActorIds_.insert(scene_.objects[std::size_t(index)].node.id);
     }
-    viewport_->setSelected(index);
-    // Never destroy the tree as a result of a selection signal: this used to
-    // invalidate rows during mouse events and reset scrolling unnecessarily.
-    auto locate=[this,index]() -> QTreeWidgetItem* {
-        QTreeWidgetItemIterator it(outliner_);
-        while(*it) {
-            if((*it)->data(0,Qt::UserRole).toInt()==index && index>=0)
-                return *it;
-            ++it;
-        }
-        return nullptr;
-    };
-    auto* selected=locate();
-    if(!selected && index>=0 && !outlinerSearch_->text().isEmpty()) {
-        outlinerSearch_->clear(); // Expose a viewport-selected filtered-out actor.
-        selected=locate();
+    // Keep the search and its rows stable while selecting in the viewport.
+    auto* selected=index>=0?outlinerItemsById_.value(
+        quint64(scene_.objects[std::size_t(index)].node.id),nullptr):nullptr;
+    if(index>=0 && scene_.version<3 &&
+       (!selected || selected->data(0,Qt::UserRole).toInt()!=index)) {
+        selected=nullptr;
+        for(QTreeWidgetItemIterator row(outliner_);*row;++row)
+            if((*row)->data(0,Qt::UserRole).toInt()==index) {
+                selected=*row;
+                break;
+            }
     }
     {
         QSignalBlocker block(outliner_);
         if(!preserveMulti)outliner_->clearSelection();
         if(selected) {
-            for(auto* parent=selected->parent();parent;parent=parent->parent())
-                parent->setExpanded(true);
-            outliner_->setCurrentItem(selected);
             if(!preserveMulti)selected->setSelected(true);
-            outliner_->scrollToItem(selected,QAbstractItemView::EnsureVisible);
-        } else
-            outliner_->setCurrentItem(nullptr);
-    }
-    updateInspector();
-}
-void QtEditorWindow::renameSelected() {
-    if(selection_<0 || std::size_t(selection_)>=scene_.objects.size())return;
-    QTreeWidgetItemIterator it(outliner_);
-    while(*it) {
-        auto* item=*it;
-        if(item->data(0,Qt::UserRole).toInt()==selection_) {
-            for(auto* parent=item->parent();parent;parent=parent->parent())
-                parent->setExpanded(true);
-            outliner_->setCurrentItem(item);
-            outliner_->scrollToItem(item,QAbstractItemView::EnsureVisible);
-            outliner_->editItem(item,0); // F2 = immediate in-place edit as in UE.
-            return;
-        }
-        ++it;
-    }
-    if(!outlinerSearch_->text().isEmpty()) {
-        outlinerSearch_->clear();
-        renameSelected();
-    }
-}
-void QtEditorWindow::duplicateSelected() {
-    bool const hasPrimary=selection_>=0 &&
-        std::size_t(selection_)<scene_.objects.size();
-    if(!hasPrimary && selectedActorIds_.empty())return;
-    if(selectedActorIds_.size()<=1) {
-        int next=-1;
-        editScene([this,&next](Scene& scene) {
-            next=int(editor_tools::duplicate(scene,std::size_t(selection_)));
-        });
-        if(next>=0)chooseObject(next);
-        return;
-    }
-    // One transaction: Ctrl+D on N actors must be undone in ONE Ctrl+Z.
-    // Actor identity is stable even as append reallocates scene.objects.
-    std::vector<std::uint64_t> sourceIds;
-    for(auto const& object:scene_.objects)
-        if(selectedActorIds_.count(object.node.id))
-            sourceIds.push_back(object.node.id);
-    std::unordered_set<std::uint64_t> created;
-    editScene([&](Scene& scene) {
-        for(auto const id:sourceIds) {
-            auto it=std::find_if(scene.objects.begin(),scene.objects.end(),
-                [id](SceneObject const& o){return o.node.id==id;});
-            if(it==scene.objects.end())continue;
-            auto const index=std::size_t(it-scene.objects.begin());
-            auto const duplicated=editor_tools::duplicate(scene,index);
-            created.insert(scene.objects[duplicated].node.id);
-        }
-    });
-    if(created.empty())return;
-    bool found=false;
-    for(auto const& object:scene_.objects)
-        if(created.count(object.node.id)){found=true;break;}
-    if(!found)return; // Edit failed validation; preserve original selection.
-    selectedActorIds_=std::move(created);
-    for(std::size_t i=0;i<scene_.objects.size();++i)
-        if(selectedActorIds_.count(scene_.objects[i].node.id)) {
-            selection_=int(i);break;
-        }
-    updateOutliner();
-    chooseObject(selection_,true);
-}
-void QtEditorWindow::deleteSelected() {
-    bool const hasPrimary=selection_>=0 &&
-        std::size_t(selection_)<scene_.objects.size();
-    if(!hasPrimary && selectedActorIds_.empty())return;
-    auto targets=selectedActorIds_;
-    if(targets.empty())
-        targets.insert(scene_.objects[std::size_t(selection_)].node.id);
-    editScene([targets](Scene& scene) {
-        // Delete subtrees only once. If parent and child are both selected,
-        // the first deletion removes both; later lookups skip missing IDs.
-        for(auto const id:targets) {
-            auto it=std::find_if(scene.objects.begin(),scene.objects.end(),
-                [id](SceneObject const& o){return o.node.id==id;});
-            if(it!=scene.objects.end())
-                editor_tools::delete_subtree(scene,
-                    std::size_t(it-scene.objects.begin()));
-        }
-    },-1);
-    // updateOutliner prunes dangling selection IDs.
-}
-void QtEditorWindow::setSelectedVisibility(bool visible) {
-    auto targets=selectedActorIds_;
-    if(targets.empty() && selection_>=0 &&
-       std::size_t(selection_)<scene_.objects.size())
-        targets.insert(scene_.objects[std::size_t(selection_)].node.id);
-    if(targets.empty())return;
-    bool changed=false;
-    for(auto const& o:scene_.objects)
-        if(targets.count(o.node.id) && o.node.visible!=visible)
-            changed=true;
-    if(!changed)return;
-    editScene([targets,visible](Scene& scene) {
-        for(auto& o:scene.objects)
-            if(targets.count(o.node.id))o.node.visible=visible;
-    });
-}
-void QtEditorWindow::moveSelectedToLayer(QString const& layer) {
-    auto targets=selectedActorIds_;
-    if(targets.empty() && selection_>=0 &&
-       std::size_t(selection_)<scene_.objects.size())
-        targets.insert(scene_.objects[std::size_t(selection_)].node.id);
-    if(targets.empty())return;
-    std::string const target=layer.toUtf8().toStdString();
-    bool const known=target=="Default" ||
-        std::any_of(scene_.layers.begin(),scene_.layers.end(),
-            [&](SceneLayer const& item){return item.name==target;});
-    if(!known)return;
-    bool changed=false;
-    for(auto const& o:scene_.objects)
-        if(targets.count(o.node.id) && o.node.layer!=target)changed=true;
-    if(!changed)return;
-    editScene([targets,target](Scene& scene) {
-        for(auto& o:scene.objects)
-            if(targets.count(o.node.id))o.node.layer=target;
-    });
-}
-void QtEditorWindow::selectChildren() {
-    if(selectedActorIds_.empty())return;
-    auto withChildren=selectedActorIds_;
-    bool grown=true;
-    while(grown) {
-        grown=false;
-        for(auto const& o:scene_.objects)
-            if(o.node.parent && withChildren.count(o.node.parent))
-                grown|=withChildren.insert(o.node.id).second;
-    }
-    selectedActorIds_=std::move(withChildren);
-    updateOutliner();
-    updateInspector();
-    statusBar()->showMessage(
-        QString("%1 actors selected, including descendants")
-            .arg(selectedActorIds_.size()),3500);
-}
-void QtEditorWindow::editScene(std::function<void(Scene&)> change,int selectedAfter) {
-    try {
-        Scene next=scene_;
-        change(next);
-        validate_scene(next);
-        history_.record(scene_,selection_<0?0:std::size_t(selection_));
-        scene_=std::move(next);
-        if(selectedAfter>=-1)selection_=selectedAfter;
-        if(std::size_t(std::max(selection_,0))>=scene_.objects.size())selection_=-1;
-        dirty_=true;updateAll();
-    } catch(std::exception const& e) {
-        log("Edit rejected: "+from8(e.what()));
-    }
-}
-void QtEditorWindow::instantiatePrefab(
-    QString const& reference,QVector3D position) {
-    if(file_.empty()) {
-        log("Open or save a project scene before inserting a prefab.");
-        return;
-    }
-    try {
-        // Decode and validate Scene V3 before the authoring transaction.
-        // Instantiation preserves all descendants, layers, components and
-        // relative transforms instead of placing a placeholder model.
-        auto const prefab=prefab_preview::load(
-            native(folderRoot(file_)),utf8(reference));
-        int created=-1;
-        editScene([&](Scene& target) {
-            editor_tools::promote_to_v3(target);
-            created=static_cast<int>(editor_tools::instantiate_prefab(
-                target,prefab,{position.x(),position.y(),position.z()}));
-        });
-        if(created>=0 && static_cast<std::size_t>(created)<scene_.objects.size()) {
-            chooseObject(created);
-            log(QString("Instantiated prefab %1 (%2 actors)")
-                .arg(reference).arg(prefab.objects.size()));
-        }
-    } catch(std::exception const& error) {
-        log("Prefab insertion rejected: "+from8(error.what()));
-    }
-}
-
-// One authoritative scene placement path for the palette, toolbar and drops.
-void QtEditorWindow::placeActorById(QString const& id,QVector3D position) {
-    if(!std::isfinite(position.x()) || !std::isfinite(position.y()) ||
-       !std::isfinite(position.z())) {
-        log("Place Actors: rejected non-finite drop position");
-        return;
-    }
-    auto const countBefore=scene_.objects.size();
-    if(id.startsWith("geometry.")) {
-        const auto type=id.mid(9);
-        NorthStarGeometryRequest request{sizeof(NorthStarGeometryRequest),
-                                         NORTHSTAR_GEOMETRY_SOLID,0,0,
-                                         0.f,0.f,0,0};
-        QString label;
-        if(type=="cube")label="Cube";
-        else if(type=="cylinder") {label="Cylinder";request.shape=3;}
-        else if(type=="ellipsoid") {label="Ellipsoid";request.shape=4;}
-        else if(type=="ring") {
-            label="Ring";request.kind=NORTHSTAR_GEOMETRY_RING;
-            request.a=.65f;request.b=.24f;request.u=24;
-        } else if(type=="torus") {
-            label="Torus";request.kind=NORTHSTAR_GEOMETRY_TORUS;
-            request.a=.65f;request.b=.24f;
-            request.u=24;request.v=12;
-        }
-        if(label.isEmpty()){log("Unknown geometry actor: "+id);return;}
-        createProceduralActor(label,request,position);
-    } else if(id=="gameplay.player_blueprint") {
-        int created=-1;
-        editScene([&](Scene& scene) {
-            editor_tools::promote_to_v3(scene);
-            bool local=true;
-            for(auto const& actor:scene.objects)
-                if(scene_pawn::is_local(scene,actor)) {local=false;break;}
-            auto result=player_blueprint::create(scene,
-                local?"PlayerCharacter":"CharacterBlueprint",
-                {position.x(),position.y(),position.z()},local);
-            for(std::size_t i=0;i<scene.objects.size();++i)
-                if(scene.objects[i].node.id==result.pawn)
-                    created=static_cast<int>(i);
-        });
-        if(created>=0 && scene_.objects.size()>countBefore)chooseObject(created);
-    } else if(id=="gameplay.character") {
-        int created=-1;
-        editScene([&](Scene& scene) {
-            editor_tools::promote_to_v3(scene);
-            if(scene.objects.size()>=max_scene_objects)
-                throw std::runtime_error("Scene actor limit reached");
-            std::uint64_t maxId=0;
-            bool hasPlayer=false;
-            for(auto const& actor:scene.objects) {
-                maxId=std::max(maxId,actor.node.id);
-                hasPlayer|=scene_pawn::is_local(scene,actor);
+            if(scrollToActor) {
+                for(auto* parent=selected->parent();parent;parent=parent->parent())
+                    parent->setExpanded(true);
+                outliner_->setCurrentItem(selected,0,QItemSelectionModel::NoUpdate);
+                outliner_->scrollToItem(selected,QAbstractItemView::EnsureVisible);
             }
-            if(maxId==std::numeric_limits<std::uint64_t>::max())
-                throw std::runtime_error("Scene entity IDs exhausted");
-            SceneObject actor;
-            actor.name=hasPlayer?"Character":"PlayerCharacter";
-            actor.position={position.x(),position.y(),position.z()};
-            actor.size=1.8f;actor.color=0x48b8e4u;actor.mass=80.f;
-            actor.node.id=maxId+1;
-            scene.objects.push_back(std::move(actor));
-            player_character::add_character_components(scene,maxId+1,!hasPlayer);
-            created=int(scene.objects.size()-1);
-        });
-        if(created>=0 && scene_.objects.size()>countBefore)chooseObject(created);
-    } else {
-        SceneComponentBlob component;
-        QString label;
-        float verticalOffset=0.f;
-        if(id=="camera.free") {
-            label="CameraActor";verticalOffset=1.6f;
-            component.type=scene_camera::type;
-            component.version=scene_camera::version;
-            component.payload=scene_camera::encode({});
-        } else if(id=="light.point" || id=="light.spot" ||
-                  id=="light.directional" || id=="light.sky") {
-            const auto kind=id=="light.point"?render::LightKind::Point:
-                            id=="light.spot"?render::LightKind::Spot:
-                            id=="light.directional"?render::LightKind::Directional:
-                            render::LightKind::Sky;
-            label=id=="light.point"?"PointLight":
-                  id=="light.spot"?"SpotLight":
-                  id=="light.directional"?"DirectionalLight":"SkyLight";
-            verticalOffset=kind==render::LightKind::Sky?0.f:2.5f;
-            component.type="engine.render.light";
-            component.version=2;
-            component.payload=render::encode_scene_light(
-                render::default_scene_light(kind));
-        } else if(id.startsWith("component.")) {
-            const auto type=id.mid(10).toStdString();
-            auto const schema=scene_component_schema(type);
-            if(!schema) {log("Component provider unavailable: "+id);return;}
-            std::size_t bytes=0;
-            for(auto const& field:schema->editor_fields)
-                bytes=std::max(bytes,std::size_t(field.offset)+4);
-            if(bytes>4096) {
-                log("Component default payload exceeds editor limit: "+id);
-                return;
-            }
-            component.type=type;
-            component.version=schema->min_version;
-            component.payload.assign(bytes,'\0');
-            label=id.mid(10).section('.',-1);
         } else {
-            log("Unknown placeable actor: "+id);
-            return;
-        }
-        if(!validate_scene_component_blob(component)) {
-            log("Provider rejected default component: "+id);
-            return;
-        }
-        int created=-1;
-        editScene([&](Scene& scene) {
-            editor_tools::promote_to_v3(scene);
-            if(scene.objects.size()>=max_scene_objects)
-                throw std::runtime_error("Scene actor limit reached");
-            std::uint64_t highest=0;
-            for(auto const& actor:scene.objects)
-                highest=std::max(highest,actor.node.id);
-            if(highest==std::numeric_limits<std::uint64_t>::max())
-                throw std::runtime_error("Scene entity IDs exhausted");
-            SceneObject actor;
-            actor.name=label.toStdString();
-            actor.position={position.x(),position.y()+verticalOffset,position.z()};
-            actor.size=.32f;
-            actor.mass=0.f;
-            actor.node.id=highest+1;
-            actor.node.collision=false;
-            component.entity_id=highest+1;
-            scene.objects.push_back(std::move(actor));
-            scene.components.push_back(component);
-            created=int(scene.objects.size()-1);
-        });
-        if(created>=0 && scene_.objects.size()>countBefore)chooseObject(created);
-    }
-    if(scene_.objects.size()>countBefore) {
-        if(placeActors_)placeActors_->recordPlaced(id);
-        log("Place Actors: "+id);
-    }
-}
-
-void QtEditorWindow::createActor(QString const& asset,QVector3D point) {
-    if(!asset.isEmpty()) {
-        if(!safe_virtual_path(utf8(asset))) {
-            log("Rejected unsafe asset reference: "+asset);return;
-        }
-        if(!isMesh(asset)) {
-            log("Only native YDD/YDR or optional OBJ geometry may be placed.");
-            return;
-        }
-        if(file_.empty()) {
-            log("Save or open a project scene before placing file-based assets.");
-            return;
-        }
-        // Engine VFS resolves project-local models before sharedAssets.
-        // A pistol YDD may be shared; its real file need not be copied into
-        // every project's Content folder.
-        auto const fileRef=asset.section('@',0,0);
-        auto const local=QDir(folderRoot(file_)).filePath(fileRef);
-        auto const shared=QDir(qpath(sharedMaterialRoot())).filePath(fileRef);
-        if(!QFileInfo::exists(local) && !QFileInfo::exists(shared)) {
-            log("Model absent from project assets and sharedAssets: "+asset);
-            return;
+            outliner_->setCurrentItem(nullptr,0,QItemSelectionModel::NoUpdate);
         }
     }
-    int after=-1;
-    editScene([&](Scene& scene) {
-        editor_tools::promote_to_v3(scene);
-        if(scene.objects.size()>=max_scene_objects)
-            throw std::runtime_error("Scene actor limit reached");
-        SceneObject o;
-        o.name=asset.isEmpty()?"Cube":utf8(QFileInfo(asset).completeBaseName().left(80));
-        if(o.name.empty())o.name="Mesh";
-        o.position={point.x(),point.y(),point.z()};
-        o.mass=0.f;
-        o.node.asset=utf8(asset);
-        std::uint64_t id=0;
-        for(auto const& existing:scene.objects)id=std::max(id,existing.node.id);
-        if(id==std::numeric_limits<std::uint64_t>::max())
-            throw std::runtime_error("Entity ID range exhausted");
-        o.node.id=id+1;
-        scene.objects.push_back(std::move(o));
-        after=int(scene.objects.size()-1);
-    });
-    if(after>=0)chooseObject(after);
+    updateInspector();
 }
-void QtEditorWindow::createProceduralActor(
-    QString const& title,NorthStarGeometryRequest request,QVector3D point) {
-    int created=-1;
-    editScene([&](Scene& scene) {
-        editor_tools::promote_to_v3(scene);
-        if(scene.objects.size()>=max_scene_objects)
-            throw std::runtime_error("Scene actor limit reached");
-        SceneObject actor;
-        actor.name=utf8(title);
-        actor.position={point.x(),point.y(),point.z()};
-        actor.mass=0.f;
-        actor.node.asset.clear();
-        for(auto const& previous:scene.objects)
-            actor.node.id=std::max(actor.node.id,previous.node.id);
-        if(actor.node.id==std::numeric_limits<std::uint64_t>::max())
-            throw std::runtime_error("Entity ID range exhausted");
-        ++actor.node.id;
-        auto const entity=actor.node.id;
-        scene.objects.push_back(std::move(actor));
-        scene.components.push_back(
-            make_geometry_primitive_component(entity,request));
-        created=int(scene.objects.size()-1);
-    });
-    if(created>=0)chooseObject(created);
-}
-bool QtEditorWindow::openScene(QString const& file) {
+bool QtEditorWindow::openScene(QString const& file,
+                               QtSceneLoadingDialog* startupLoader) {
+    // A project launch reuses the already-visible process startup window.
+    // Opening another scene from the editor creates its own local dialog.
+    std::unique_ptr<QtSceneLoadingDialog> localLoading;
+    QtSceneLoadingDialog* loading=startupLoader;
+    if(!loading) {
+        localLoading=std::make_unique<QtSceneLoadingDialog>(
+            QFileInfo(file).fileName(),this);
+        loading=localLoading.get();
+        if(!loading->startIsolated()) {
+            loading->show();
+            loading->raise();
+        }
+    }
+    auto phase=[&](int completed,QString const& title,QString const& detail) {
+        auto const previous=loading->currentPhase().toUtf8();
+        auto const elapsed=loading->advanceScene(completed,title,detail);
+        auto const current=title.toUtf8();
+        northstarcpp::diagnostics::console::logf(
+            "[INFO] [qt.editor.scene.load] previous=%s duration_ms=%lld "
+            "completed=%d/8 next=%s elapsed_ms=%lld\n",
+            previous.constData(),static_cast<long long>(elapsed),completed,
+            current.constData(),static_cast<long long>(loading->elapsedMs()));
+    };
+    phase(0,"Preparing level","Resolving the selected scene and project.");
     try {
         auto path=native(file);
-        auto next=load_scene(path);
+        phase(1,"Reading and decoding map",
+              "Parsing NSCN/NEF scene data on a worker thread.");
+        // Keep the Qt event loop responsive while the scene is parsed.
+        // Only transfer the completed Scene to editor-owned state on this thread.
+        using LoadResult=std::pair<std::shared_ptr<Scene>,std::string>;
+        QFutureWatcher<LoadResult> watcher;
+        QEventLoop events;
+        QObject::connect(&watcher,&QFutureWatcher<LoadResult>::finished,
+                         &events,&QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::run([path]() -> LoadResult {
+            try {
+                return {std::make_shared<Scene>(load_scene(path)),{}};
+            } catch(std::exception const& error) {
+                return {nullptr,error.what()};
+            } catch(...) {
+                return {nullptr,"Unknown scene loader exception"};
+            }
+        }));
+        if(!watcher.isFinished())events.exec();
+        auto parsed=watcher.result();
+        if(!parsed.first)
+            throw std::runtime_error(parsed.second);
+        auto next=std::move(*parsed.first);
+        phase(2,"Validating entities and components",
+              QString("%1 actors, %2 ECS components")
+                .arg(next.objects.size()).arg(next.components.size()));
         validate_scene(next);
+        phase(3,"Activating map and scene state",
+              "Switching the editor to the validated level.");
         if(!file_.empty()) {
-            QSettings settings("KaylasSystems","NorthStarQtEditor");
+            auto settings=editorSettings();
             settings.setValue(sceneCameraKey(file_)+"/LastCamera",
                               cameraValues(viewport_->camera()));
         }
         resetLandscapeMode();
         scene_=std::move(next);
         file_=fs::absolute(path);
-        history_.clear();dirty_=false;selection_=-1;
-        // Recover the engine mount if its previous directory was moved
-        // without disturbing an already valid shared-content navigation.
+        if(scriptConsole_)
+            scriptConsole_->setProjectRoot(qpath(file_.parent_path()));
+        history_.clear();authoring_history_.clear();authoring_cursor_=0;
+        dirty_=false;selection_=-1;
+        ++scene_api_revision_;
+        phase(4,"Resolving project and indexing assets",
+              "Binding the project VFS and Content Browser.");
+        // Recover the engine mount if its previous directory was moved.
         if(browser_->sharedContentRoot().isEmpty() ||
            !QFileInfo(browser_->sharedContentRoot()).isDir()) {
             auto const shared=asset_paths::locate_shared_root(file_.parent_path());
             if(!shared.empty())
                 browser_->setSharedContentRoot(qpath(shared));
         }
+        // A content-index scan can finish well after the binary map opens.
+        // Keep a visible non-blocking status until the actual indexReport arrives.
+        if(auto* previous=statusBar()->findChild<QWidget*>(
+               "northstarSceneAssetIndexIndicator")) {
+            QObject::disconnect(browser_,nullptr,previous,nullptr);
+            statusBar()->removeWidget(previous);
+            previous->deleteLater();
+        }
         browser_->setProjectScene(qpath(file_));
+        if(!browser_->catalogReady() && !browser_->contentRoot().isEmpty()) {
+            auto* indicator=new QWidget(statusBar());
+            indicator->setObjectName("northstarSceneAssetIndexIndicator");
+            auto* layout=new QHBoxLayout(indicator);
+            layout->setContentsMargins(3,0,3,0);
+            layout->setSpacing(8);
+            auto* label=new QLabel("Indexing map assets...",indicator);
+            auto* busy=new QProgressBar(indicator);
+            busy->setRange(0,0);
+            busy->setTextVisible(false);
+            busy->setFixedSize(88,11);
+            layout->addWidget(label);
+            layout->addWidget(busy);
+            statusBar()->addPermanentWidget(indicator);
+            QObject::connect(browser_,&QtContentBrowser::indexReport,
+                             indicator,
+                [this,indicator](quint64,int project,int shared,
+                                 qint64 elapsed,QString const& state) {
+                    if(state=="STALE")return;
+                    if(state=="PASS") {
+                        statusBar()->showMessage(
+                            QString("Asset catalog ready: %1 project / %2 shared (%3 ms)")
+                                .arg(project).arg(shared).arg(elapsed),7000);
+                    } else if(state=="FAIL") {
+                        statusBar()->showMessage(
+                            "Map assets: indexing failed; inspect Content Browser and engine logs.",
+                            15000);
+                    } else if(state=="EMPTY") {
+                        statusBar()->showMessage("Map has no indexed asset roots.",7000);
+                    } else return;
+                    statusBar()->removeWidget(indicator);
+                    indicator->deleteLater();
+                });
+        }
+        phase(5,"Preparing viewport and graphics resources",
+              "Binding scene geometry, materials and environment to the viewport.");
         viewport_->setAssetSources(project_sky::find_root(file_),file_);
-        // Project manifests own the default runtime mode; editor authoring
-        // should not silently launch an FPS scene as an ordinary static view.
+        // Project manifests own the runtime mode.
         QFile projectManifest(QDir(qpath(file_.parent_path())).filePath(
             "northstarcpp.project.json"));
         if(projectManifest.open(QIODevice::ReadOnly)) {
@@ -1671,14 +1884,41 @@ bool QtEditorWindow::openScene(QString const& file) {
                 }
             }
         }
-        QSettings settings("KaylasSystems","NorthStarQtEditor");
+        phase(6,"Restoring map camera and editor state",
+              "Applying scene-specific camera settings.");
+        auto settings=editorSettings();
         applyCameraValues(viewport_,settings.value(
             sceneCameraKey(file_)+"/LastCamera"));
+        phase(7,"Building scene panels",
+              "Updating Outliner, Details, dependencies and viewport scene.");
         updateAll();
-        log("Opened "+file);
+        if(scriptConsole_) {
+            QJsonObject data;
+            data.insert("scene",from8(scene_.name));
+            data.insert("revision",QString::number(scene_api_revision_));
+            scriptConsole_->emitExtensionEvent(
+                "northstar.editor.scene.opened",
+                QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
+        }
+        phase(8,"Level metadata ready",
+              "Map opened. GPU residency and streamed content may continue asynchronously.");
+        log(QString("Opened %1 (%2 actors, %3 components) in %4 ms")
+            .arg(file).arg(scene_.objects.size()).arg(scene_.components.size())
+            .arg(loading->elapsedMs()));
+        if(localLoading)loading->close();
         return true;
     } catch(std::exception const& e) {
-        log("Open scene failed: "+from8(e.what()));
+        auto const failedPhase=loading->currentPhase();
+        auto const elapsed=loading->elapsedMs();
+        log(QString("Open scene failed during '%1' after %2 ms: %3")
+            .arg(failedPhase).arg(elapsed).arg(from8(e.what())));
+        statusBar()->showMessage(QString("Map load failed [%1]: %2")
+            .arg(failedPhase,from8(e.what())),15000);
+        northstarcpp::diagnostics::console::logf(
+            "[ERROR] [qt.editor.scene.load] phase=%s elapsed_ms=%lld error=%s\n",
+            failedPhase.toUtf8().constData(),
+            static_cast<long long>(elapsed),e.what());
+        if(localLoading)loading->close();
         return false;
     }
 }
@@ -1702,6 +1942,8 @@ bool QtEditorWindow::saveScene(QString path) {
         bool changed=file_!=target;
         if(file_.parent_path()!=target.parent_path())resetLandscapeMode();
         file_=target;
+        if(scriptConsole_)
+            scriptConsole_->setProjectRoot(qpath(file_.parent_path()));
         dirty_=false;
         if(changed) {
             browser_->setProjectScene(qpath(file_));
@@ -1709,29 +1951,95 @@ bool QtEditorWindow::saveScene(QString path) {
         }
         updateAll();
         log("Saved NSCN binary scene: "+qpath(file_));
+        if(scriptConsole_) {
+            QJsonObject data;
+            data.insert("scene",from8(scene_.name));
+            data.insert("revision",QString::number(scene_api_revision_));
+            scriptConsole_->emitExtensionEvent(
+                "northstar.editor.scene.saved",
+                QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
+        }
         return true;
     } catch(std::exception const& e) {
         log("Save failed: "+from8(e.what()));
-        std::fprintf(stderr,"[ERROR] [qt.editor.save] %s code=%d\n",e.what(),dynamic_cast<std::system_error const*>(&e)?dynamic_cast<std::system_error const*>(&e)->code().value():-1);
+        northstarcpp::diagnostics::console::logf("[ERROR] [qt.editor.save] %s code=%d\n",e.what(),dynamic_cast<std::system_error const*>(&e)?dynamic_cast<std::system_error const*>(&e)->code().value():-1);
         return false;
     }
 }
+void QtEditorWindow::recordAuthoringChange(std::string assetReference) {
+    if(authoring_cursor_<authoring_history_.size())
+        authoring_history_.resize(authoring_cursor_);
+    authoring_history_.push_back({
+        assetReference.empty(),std::move(assetReference)});
+    // Scene History has a 32-checkpoint budget; keep shared operations bounded
+    // below that, including large binary asset document snapshots.
+    constexpr std::size_t limit=16;
+    if(authoring_history_.size()>limit)
+        authoring_history_.erase(authoring_history_.begin());
+    authoring_cursor_=authoring_history_.size();
+    if(undoAction_)undoAction_->setEnabled(true);
+    if(redoAction_)redoAction_->setEnabled(false);
+}
 void QtEditorWindow::undo() {
-    Scene result;
-    std::size_t index=0;
-    if(history_.undo(scene_,selection_<0?0:std::size_t(selection_),result,index)) {
-        scene_=std::move(result);
-        selection_=index<scene_.objects.size()?int(index):-1;
-        dirty_=true;updateAll();
+    if(!authoring_cursor_)return;
+    auto const entry=authoring_history_[authoring_cursor_-1];
+    try {
+        if(entry.scene) {
+            Scene result;
+            std::size_t index=0;
+            if(!history_.undo(scene_,selection_<0?0:std::size_t(selection_),
+                              result,index))
+                throw std::runtime_error("Scene Undo history exhausted");
+            scene_=std::move(result);
+            selection_=index<scene_.objects.size()?int(index):-1;
+            dirty_=true;++scene_api_revision_;
+        }else {
+            auto service=engine_api_registry_->resolve<IEditorAssetTransactionsApi>(
+                "engine.editor.assets",api::ApiContext::editor);
+            if(!service)
+                throw std::runtime_error("Asset Transactions API unavailable");
+            auto const snapshot=service->read(entry.asset_reference);
+            service->undo(entry.asset_reference,snapshot.revision);
+            if(browser_)browser_->refresh();
+            if(viewport_ && !file_.empty())
+                viewport_->setAssetSources(project_sky::find_root(file_),file_);
+            refreshMaterialChoices(true);
+        }
+        --authoring_cursor_;
+        updateAll();
+    }catch(std::exception const& error) {
+        log("Undo rejected: "+from8(error.what()));
     }
 }
 void QtEditorWindow::redo() {
-    Scene result;
-    std::size_t index=0;
-    if(history_.redo(scene_,selection_<0?0:std::size_t(selection_),result,index)) {
-        scene_=std::move(result);
-        selection_=index<scene_.objects.size()?int(index):-1;
-        dirty_=true;updateAll();
+    if(authoring_cursor_>=authoring_history_.size())return;
+    auto const entry=authoring_history_[authoring_cursor_];
+    try {
+        if(entry.scene) {
+            Scene result;
+            std::size_t index=0;
+            if(!history_.redo(scene_,selection_<0?0:std::size_t(selection_),
+                              result,index))
+                throw std::runtime_error("Scene Redo history exhausted");
+            scene_=std::move(result);
+            selection_=index<scene_.objects.size()?int(index):-1;
+            dirty_=true;++scene_api_revision_;
+        }else {
+            auto service=engine_api_registry_->resolve<IEditorAssetTransactionsApi>(
+                "engine.editor.assets",api::ApiContext::editor);
+            if(!service)
+                throw std::runtime_error("Asset Transactions API unavailable");
+            auto const snapshot=service->read(entry.asset_reference);
+            service->redo(entry.asset_reference,snapshot.revision);
+            if(browser_)browser_->refresh();
+            if(viewport_ && !file_.empty())
+                viewport_->setAssetSources(project_sky::find_root(file_),file_);
+            refreshMaterialChoices(true);
+        }
+        ++authoring_cursor_;
+        updateAll();
+    }catch(std::exception const& error) {
+        log("Redo rejected: "+from8(error.what()));
     }
 }
 bool QtEditorWindow::confirmDiscard() {
@@ -1744,7 +2052,13 @@ bool QtEditorWindow::confirmDiscard() {
 }
 void QtEditorWindow::wireAssetMutation(QtContentBrowser* content) {
     if(!content)return;
+    connect(content,&QtContentBrowser::selectActorsUsingAssetRequested,
+            this,&QtEditorWindow::selectActorsUsingAsset);
     content->setSkySceneProvider([this] {return qpath(file_);});
+    connect(content,&QtContentBrowser::sceneSkyPreviewTime,this,[this](double hour) {
+        if(viewport_->previewSceneSkyTime(hour))
+            log(QString("GPU TimeCycle preview: %1 h").arg(hour,0,'f',2));
+    });
     connect(content,&QtContentBrowser::sceneSkyChanged,this,[this] {
         viewport_->reloadSceneSky();
         log("Updated sky for "+qpath(file_));
@@ -1777,6 +2091,80 @@ void QtEditorWindow::wireAssetMutation(QtContentBrowser* content) {
         }
     });
 }
+
+void QtEditorWindow::selectActorsUsingAsset(
+    QString const& reference,bool sharedAsset,bool wholeContainer) {
+    if(embeddedPlay_ || !browser_ || reference.isEmpty())return;
+    auto const asset=reference.toUtf8().toStdString();
+    auto const separator=asset.rfind('@');
+    auto const container=asset.substr(0,separator);
+    auto const projectCatalog=browser_->assetCatalogApi(false);
+    auto const* local=projectCatalog?projectCatalog->find(container):nullptr;
+    // A project container takes precedence over the shared container, even
+    // when only the shared copy contains a particular entry.
+    if(sharedAsset && local && (!local->directory || local->is_list_file())) {
+        statusBar()->showMessage("Project assets override this shared path in the scene",5000);
+        return;
+    }
+    auto const catalog=sharedAsset?browser_->assetCatalogApi(true):projectCatalog;
+    auto const* library=catalog?catalog->find(container):nullptr;
+    bool const soleEntry=separator!=std::string::npos &&
+        library && library->virtual_child_count==1;
+    auto const prefix=container+"@";
+    auto matches=[&](std::string const& candidate) {
+        return candidate==asset ||
+            (soleEntry && candidate==container) ||
+            (wholeContainer && candidate.compare(0,prefix.size(),prefix)==0);
+    };
+    std::unordered_set<std::uint64_t> boundActors;
+    auto const kind=kind_from_extension(fs::u8path(container));
+    if(kind==AssetKind::material) {
+        for(auto const& component:scene_.components)
+            if(component.type==editor_tools::actor_material_component_type &&
+               component.version==1 && matches(component.payload))
+                boundActors.insert(component.entity_id);
+    }
+    if(kind==AssetKind::prefab) {
+        for(auto const& [id,prefab]:visual_prefab::links(scene_))
+            if(matches(prefab))boundActors.insert(id);
+    }
+    std::unordered_set<std::uint64_t> matchingActors;
+    int primary=-1;
+    for(std::size_t index=0;index<scene_.objects.size();++index) {
+        auto const& node=scene_.objects[index].node;
+        if(!matches(node.asset) && !matches(node.script) &&
+           !boundActors.count(node.id))continue;
+        matchingActors.insert(node.id);
+        if(primary<0 || int(index)==selection_)primary=int(index);
+    }
+    if(primary<0) {
+        statusBar()->showMessage("No actors in this scene directly reference "+reference,5000);
+        return;
+    }
+    if(immersiveViewport_)toggleImmersiveViewport();
+    if(contentDrawer_)contentDrawer_->hide();
+    outlinerDock_->show();
+    outlinerDock_->raise();
+    selectedActorIds_=std::move(matchingActors);
+    selection_=primary;
+    if(!outlinerSearch_->text().isEmpty() &&
+       std::any_of(selectedActorIds_.begin(),selectedActorIds_.end(),
+           [this](auto id){return !outlinerItemsById_.contains(quint64(id));}))
+        outlinerSearch_->clear();
+    else
+        updateOutliner();
+    for(auto id:selectedActorIds_) {
+        auto* row=outlinerItemsById_.value(quint64(id),nullptr);
+        for(auto* parent=row?row->parent():nullptr;parent;parent=parent->parent())
+            parent->setExpanded(true);
+    }
+    chooseObject(primary,true);
+    outlinerStack_->currentWidget()->setFocus(Qt::OtherFocusReason);
+    statusBar()->showMessage(
+        QString("Selected %1 actor(s) using %2").arg(selectedActorIds_.size()).arg(reference),
+        5000);
+}
+
 void QtEditorWindow::showContentBrowser(QString const& virtualReference) {
     if(!contentDock_ || !browser_)return;
     if(dockWidgetArea(contentDock_)==Qt::NoDockWidgetArea)
@@ -1788,194 +2176,139 @@ void QtEditorWindow::showContentBrowser(QString const& virtualReference) {
     contentDock_->show();
     contentDock_->raise();
     if(!virtualReference.isEmpty())
-        browser_->revealAsset(virtualReference);
+        browser_->revealAsset(virtualReference,true);
     else browser_->focusSearch();
 }
 
-QtEditorWindow::~QtEditorWindow() {
-    resetLandscapeMode();
+void QtEditorWindow::syncLegacyTerrainViewport() {
+    auto const settingsPath=file_.parent_path()/
+        "assets/streaming/procedural_terrain.json";
+    if(!fs::is_regular_file(settingsPath)) {
+        if(viewport_->hasTerrainPreview())viewport_->clearTerrainPreview();
+        landscapeViewportSignature_.clear();
+        return;
+    }
+    boost::property_tree::ptree settings;
+    boost::property_tree::read_json(settingsPath.string(),settings);
+    auto const reference=settings.get<std::string>(
+        "edit_asset","assets/streaming/landscape.nterrain.xml");
+    if(reference.size()>300 || reference.rfind("assets/streaming/",0)!=0 ||
+       reference.find("..")!=std::string::npos ||
+       reference.find('\\')!=std::string::npos ||
+       reference.find(':')!=std::string::npos)
+        throw std::invalid_argument("Unsafe legacy terrain edit asset reference");
+    if(!settings.get<bool>("enabled",false) &&
+       !fs::is_regular_file(file_.parent_path()/reference)) {
+        if(viewport_->hasTerrainPreview())viewport_->clearTerrainPreview();
+        landscapeViewportSignature_.clear();
+        return;
+    }
+    world::TerrainConfig config;
+    config.seed=settings.get<std::uint32_t>("seed",config.seed);
+    config.width_m=settings.get<double>("chunk_width_m",config.width_m);
+    config.quads_per_axis=settings.get<std::uint32_t>(
+        "render_quads",config.quads_per_axis);
+    config.sections_per_axis=settings.get<std::uint32_t>("sections_per_axis",1u);
+    config.collision_quads=settings.get<std::uint32_t>(
+        "collision_quads",config.collision_quads);
+    config.radius=settings.get<std::uint32_t>("radius_chunks",config.radius);
+    config.max_lod=settings.get<std::uint32_t>("max_lod",config.max_lod);
+    config.vertical_scale_m=settings.get<double>(
+        "vertical_scale_m",config.vertical_scale_m);
+    config.base_height_m=settings.get<double>(
+        "base_height_m",config.base_height_m);
+    config.finite=settings.get<bool>("finite",false);
+    config.components_x=settings.get<std::uint32_t>("components_x",0);
+    config.components_z=settings.get<std::uint32_t>("components_z",0);
+    config.origin_x=settings.get<double>("origin_x",0.);
+    config.origin_y=settings.get<double>("origin_y",0.);
+    config.origin_z=settings.get<double>("origin_z",0.);
+    config.yaw_degrees=settings.get<double>("yaw_degrees",0.);
+    std::error_code ec;
+    auto const modified=fs::last_write_time(settingsPath,ec);
+    syncAuthoredTerrain(config,reference,
+        settings.get<std::string>("material",""),
+        file_.lexically_normal().string()+"|legacy|"+
+        (ec?"missing":std::to_string(modified.time_since_epoch().count())));
+}
+void QtEditorWindow::syncAuthoredTerrain(
+    world::TerrainConfig const& config,std::string const& reference,
+    std::string const& defaultMaterial,std::string signature) {
+    // All viewport modes use the persisted Landscape definition and edit data,
+    // never a separate editor-specific plane or temporary material.
+    if(reference.size()>300 || reference.rfind("assets/streaming/",0)!=0 ||
+       reference.find("..")!=std::string::npos ||
+       reference.find('\\')!=std::string::npos ||
+       reference.find(':')!=std::string::npos)
+        throw std::invalid_argument("Unsafe Landscape edit asset reference");
+    config.validate();
+    auto const asset=file_.parent_path()/reference;
+    std::error_code ec;
+    auto const modified=fs::last_write_time(asset,ec);
+    signature+="|"+reference+"|"+defaultMaterial+"|"+
+        (ec?"missing":std::to_string(modified.time_since_epoch().count()));
+    if(signature==landscapeViewportSignature_)return;
+    auto edits=fs::is_regular_file(asset)?
+        world::TerrainEditDocument::load(asset):
+        world::TerrainEditDocument(config);
+    edits.reconcile_layout(config);
+    auto material=edits.materials()[0];
+    if(material.empty())material=defaultMaterial;
+    viewport_->setTerrainPreview(config,
+        std::make_shared<world::TerrainEditDocument>(std::move(edits)),
+        std::move(material));
+    landscapeViewportSignature_=std::move(signature);
+}
+void QtEditorWindow::syncLandscapeViewport() {
+    // Landscape geometry is scene-owned; tool switching must only disable
+    // brush input and transient gizmos, never the renderable ground.
+    if(!viewport_)return;
+    if(auto* dock=findChild<QDockWidget*>("northstarLandscapeDock",
+                                         Qt::FindDirectChildrenOnly);
+       dock && !dock->isHidden())
+        return; // Preserve active sculpt/paint edits from Landscape Studio.
+    const auto clear=[this] {
+        if(viewport_->hasTerrainPreview())viewport_->clearTerrainPreview();
+        landscapeViewportSignature_.clear();
+    };
+    if(file_.empty()) {clear();return;}
+    try {
+        auto const entity=std::find_if(scene_.components.begin(),scene_.components.end(),
+            [](SceneComponentBlob const& component) {
+                return component.type==world::landscape_component_type;
+            });
+        if(entity==scene_.components.end()) {
+            syncLegacyTerrainViewport();
+            return;
+        }
+        auto const actor=std::find_if(scene_.objects.begin(),scene_.objects.end(),
+            [&](SceneObject const& object) {
+                return object.node.id==entity->entity_id;
+            });
+        if(actor==scene_.objects.end())
+            throw std::runtime_error("Landscape component has no scene actor");
+        auto const definition=world::decode_landscape_component(*entity);
+        auto config=definition.terrain;
+        config.finite=true;
+        config.components_x=definition.components_x;
+        config.components_z=definition.components_z;
+        config.origin_x=actor->position.x;
+        config.origin_y=actor->position.y;
+        config.origin_z=actor->position.z;
+        config.yaw_degrees=actor->node.rotation.y;
+        syncAuthoredTerrain(config,definition.asset,definition.material,
+            entity->payload+"|"+std::to_string(entity->entity_id)+
+            "|"+std::to_string(config.origin_x)+
+            "|"+std::to_string(config.origin_y)+
+            "|"+std::to_string(config.origin_z)+
+            "|"+std::to_string(config.yaw_degrees));
+    } catch(std::exception const& error) {
+        clear();
+        log("Landscape viewport: "+from8(error.what()));
+    }
 }
 void QtEditorWindow::resetLandscapeMode() {
     delete findChild<QDockWidget*>("northstarLandscapeDock",Qt::FindDirectChildrenOnly);
 }
-void QtEditorWindow::applyDefaultEditorLayout() {
-    if(immersiveViewport_)toggleImmersiveViewport();
-    auto dockTo=[this](QDockWidget* dock,Qt::DockWidgetArea area) {
-        if(!dock)return;
-        if(dock->isFloating())dock->setFloating(false);
-        addDockWidget(area,dock);
-        dock->show();
-    };
-    dockTo(outlinerDock_,Qt::LeftDockWidgetArea);
-    dockTo(detailsDock_,Qt::RightDockWidgetArea);
-    dockTo(contentDock_,Qt::BottomDockWidgetArea);
-    if(placeActorsDock_) {
-        dockTo(placeActorsDock_,Qt::LeftDockWidgetArea);
-        tabifyDockWidget(outlinerDock_,placeActorsDock_);
-        outlinerDock_->raise();
-    }
-    if(dependencyDock_)dependencyDock_->hide();
-    if(providerDock_)providerDock_->hide();
-    for(auto* dock:findChildren<QDockWidget*>()) {
-        if(dock!=outlinerDock_ && dock!=detailsDock_
-           && dock!=contentDock_ && dock!=placeActorsDock_)
-            dock->hide();
-    }
-    for(auto* bar:findChildren<QToolBar*>())bar->show();
-    statusBar()->showMessage("Level Editing layout restored",3500);
-    QTimer::singleShot(0,this,[this] {
-        if(outlinerDock_ && detailsDock_)
-            resizeDocks({outlinerDock_,detailsDock_},{280,350},
-                        Qt::Horizontal);
-        if(contentDock_)
-            resizeDocks({contentDock_},{245},Qt::Vertical);
-    });
-}
-void QtEditorWindow::applyAssetEditorLayout() {
-    if(immersiveViewport_)toggleImmersiveViewport();
-    if(auto* dock=findChild<QDockWidget*>("northstarLandscapeDock",Qt::FindDirectChildrenOnly))
-        dock->hide();
-    if(outlinerDock_)outlinerDock_->hide();
-    if(placeActorsDock_)placeActorsDock_->hide();
-    if(dependencyDock_)dependencyDock_->hide();
-    if(providerDock_)providerDock_->hide();
-    if(contentDock_) {
-        if(contentDock_->isFloating())contentDock_->setFloating(false);
-        addDockWidget(Qt::LeftDockWidgetArea,contentDock_);
-        contentDock_->show();
-        contentDock_->raise();
-    }
-    if(detailsDock_) {
-        if(detailsDock_->isFloating())detailsDock_->setFloating(false);
-        addDockWidget(Qt::RightDockWidgetArea,detailsDock_);
-        detailsDock_->show();
-        detailsDock_->raise();
-    }
-    for(auto* bar:findChildren<QToolBar*>())bar->show();
-    if(browser_)browser_->focusSearch();
-    statusBar()->showMessage("Asset Editing: Content / Viewport / Details",3500);
-    QTimer::singleShot(0,this,[this] {
-        if(contentDock_ && detailsDock_)
-            resizeDocks({contentDock_,detailsDock_},{360,340},
-                        Qt::Horizontal);
-    });
-}
-void QtEditorWindow::toggleImmersiveViewport() {
-    if(embeddedPlay_)return; // Play already owns fullscreen UI state.
-    if(!immersiveViewport_) {
-        immersiveWorkspaceBefore_=saveState(1);
-        immersiveViewport_=true;
-        for(auto* dock:findChildren<QDockWidget*>())dock->hide();
-        for(auto* bar:findChildren<QToolBar*>())bar->hide();
-        if(viewport_)viewport_->setFocus(Qt::OtherFocusReason);
-        statusBar()->showMessage("Immersive Viewport — F11 to restore panels",5000);
-    } else {
-        immersiveViewport_=false;
-        if(!immersiveWorkspaceBefore_.isEmpty())
-            restoreState(immersiveWorkspaceBefore_,1);
-        immersiveWorkspaceBefore_.clear();
-        statusBar()->showMessage("Editor panels restored",3000);
-    }
-    if(auto* action=findChild<QAction*>("immersiveViewportAction"))
-        action->setChecked(immersiveViewport_);
-}
 
-void QtEditorWindow::restoreWorkspace() {
-    QSettings settings("KaylasSystems","NorthStarQtEditor");
-    auto geometry=settings.value("Workspace/Geometry").toByteArray();
-    auto state=settings.value("Workspace/State").toByteArray();
-    // QMainWindow can only restore tabified dock positions for docks that
-    // already exist. Recreate stable IDs before restoring the saved layout.
-    auto const storedTabs=settings.value(
-        "Workspace/ContentBrowserTabs").toStringList();
-    for(int i=2;i<=9;++i) {
-        QString id=QString("contentDockInstance%1").arg(i);
-        if(storedTabs.contains(id))createContentBrowserTab(id,false);
-    }
-    if(!geometry.isEmpty())restoreGeometry(geometry);
-    if(!state.isEmpty())restoreState(state,1);
-    // Older workspaces may have a floating Content Browser. Re-dock it,
-    // preserving the user's explicit choice to hide the panel.
-    if(contentDock_ && contentDock_->isFloating()) {
-        addDockWidget(Qt::BottomDockWidgetArea,contentDock_);
-        contentDock_->setFloating(false);
-    }
-    // Older layouts may have floated the Inspector over the ContentBrowser.
-    // Keep it docked so only the inner form scrolls vertically.
-    if(detailsDock_ && detailsDock_->isFloating()) {
-        addDockWidget(Qt::RightDockWidgetArea,detailsDock_);
-        detailsDock_->setFloating(false);
-    }
-    configuredPlayerPath_=settings.value("Game/PlayerExecutable").toString();
-    if(exploreModeAction_)
-        exploreModeAction_->setChecked(settings.value("Game/Explore",false).toBool());
-    if(fpsModeAction_ && !exploreModeAction_->isChecked())
-        fpsModeAction_->setChecked(settings.value("Game/FPS",false).toBool());
-    if(viewport_) {
-        viewport_->setFlySpeed(settings.value("Viewport/FlySpeed",12.).toFloat());
-        viewport_->setShowGrid(settings.value("Viewport/Grid",true).toBool());
-        int const existing=std::clamp(
-            settings.value("Viewport/DrawMode",3).toInt(),0,3);
-#ifdef _WIN32
-        // One-time compatibility upgrade for earlier stored Shaded=0
-        // workspaces. Explicit wireframe modes (1/2) remain untouched.
-        // Shaded=0 was the implicit historical default, which rendered all
-        // prefabs and character assets as cubes even with a GPU available.
-        bool const upgraded=settings.value(
-            "Viewport/NativeAssetRenderingV2",false).toBool();
-        int const preferred=!upgraded && existing==0 ? 3 : existing;
-        settings.setValue("Viewport/NativeAssetRenderingV2",true);
-        QTimer::singleShot(0,viewport_,[this,preferred] {
-            if(!viewport_)return;
-            viewport_->setDrawMode(
-                static_cast<QtEditorViewport::DrawMode>(preferred));
-            if(auto* mode=findChild<QComboBox*>("viewportDrawMode"))
-                mode->setCurrentIndex(int(viewport_->drawMode()));
-        });
-#else
-        viewport_->setDrawMode(static_cast<QtEditorViewport::DrawMode>(
-            existing==3?0:existing));
-#endif
-        applyCameraValues(viewport_,settings.value("Viewport/Camera"));
-        if(auto* mode=findChild<QComboBox*>("viewportDrawMode"))
-            mode->setCurrentIndex(int(viewport_->drawMode()));
-        if(auto* grid=findChild<QCheckBox*>("viewportGridToggle"))
-            grid->setChecked(viewport_->showGrid());
-        if(auto* speed=findChild<QDoubleSpinBox*>("viewportFlySpeed"))
-            speed->setValue(viewport_->flySpeed());
-    }
-}
-void QtEditorWindow::persistWorkspace() const {
-    QSettings settings("KaylasSystems","NorthStarQtEditor");
-    settings.setValue("Workspace/Geometry",saveGeometry());
-    QStringList browserTabs;
-    for(int i=2;i<=9;++i) {
-        QString id=QString("contentDockInstance%1").arg(i);
-        if(findChild<QDockWidget*>(id))browserTabs.append(id);
-    }
-    settings.setValue("Workspace/ContentBrowserTabs",browserTabs);
-    settings.setValue("Workspace/State",immersiveViewport_ ?
-        immersiveWorkspaceBefore_ : saveState(1));
-    settings.setValue("Viewport/FlySpeed",viewport_->flySpeed());
-    settings.setValue("Viewport/Grid",viewport_->showGrid());
-    settings.setValue("Viewport/DrawMode",int(viewport_->drawMode()));
-    settings.setValue("Viewport/Camera",cameraValues(viewport_->camera()));
-    if(!file_.empty())
-        settings.setValue(sceneCameraKey(file_)+"/LastCamera",
-                          cameraValues(viewport_->camera()));
-    settings.setValue("Game/Explore",
-                       exploreModeAction_ && exploreModeAction_->isChecked());
-    settings.setValue("Game/FPS",
-                       fpsModeAction_ && fpsModeAction_->isChecked());
-    settings.setValue("Game/PlayerExecutable",configuredPlayerPath_);
-}
-void QtEditorWindow::closeEvent(QCloseEvent* e) {
-    if(!confirmDiscard()){e->ignore();return;}
-    if(playerProcess_ && playerProcess_->state()!=QProcess::NotRunning)
-        stopGame();
-    // Persist the original Editor layout, never an immersive layout in
-    // which all dock panes were temporarily hidden.
-    if(playSurface_)endPlayOverlay();
-    persistWorkspace();QMainWindow::closeEvent(e);
-}
 }

@@ -4,6 +4,8 @@
 // Updated: 2026
 
 #include "viewport.hpp"
+#include <northstarcpp/character_appearance.hpp>
+#include "window_ui_gpu_capture_bmp.hpp"
 #include "editor_tools.hpp"
 #include "qt_pie_protocol.hpp"
 #include "qt_pie_command_state.hpp"
@@ -13,11 +15,14 @@
 #include "content_browser.hpp"
 #include "window_scene_streaming.hpp"
 #include "window_runtime_options.hpp"
+#include "window_startup_logos.hpp"
+#include "window_startup_audio.hpp"
 #include "window_runtime_services.hpp"
 #include "window_runtime_message_pump.hpp"
 #include "window_runtime_app_state.hpp"
 #include "window_win32_controls.hpp"
 #include "window_runtime_frame_scheduler.hpp"
+#include "window_runtime_visual_components.hpp"
 #include "window_runtime_script_contracts.hpp"
 #include "window_script_lifetime.hpp"
 #include "window_fps_nui.hpp"
@@ -29,10 +34,11 @@
 #include "resource_ids.h"
 
 #include <northstarcpp/physics.hpp>
+#include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/world_foundation.hpp>
+#include "../host/terrain_physics_bridge.hpp"
 #include <northstarcpp/terrain_authoring.hpp>
 #include <northstarcpp/landscape_entity.hpp>
-#include "../host/terrain_physics_bridge.hpp"
 #include <northstarcpp/scene_pawn.hpp>
 #include <northstarcpp/player_controller.hpp>
 #include <northstarcpp/player_action_events.hpp>
@@ -49,6 +55,7 @@
 #include <northstarcpp/input_actions_xml.hpp>
 #include <northstarcpp/ai_controller.hpp>
 #include <northstarcpp/navigation_navmesh.hpp>
+#include <northstarcpp/navigation_work_budget.hpp>
 #include <northstarcpp/navigation_crowd.hpp>
 #include <northstarcpp/player_animation_controller.hpp>
 #include <northstarcpp/fps_game.hpp>
@@ -60,6 +67,8 @@
 #include <northstarcpp/fps_assets.hpp>
 #include <northstarcpp/ecs.hpp>
 #include <northstarcpp/scripting.hpp>
+#include <northstarcpp/player_mod_manifest.hpp>
+#include <northstarcpp/engine_api_registry.hpp>
 #include "../host/engine_script_bootstrap.hpp"
 #include <northstarcpp/save_game.hpp>
 #include <fstream>
@@ -68,8 +77,24 @@
 #include <northstarcpp/provider_inspector.hpp>
 #include <northstarcpp/perlin.hpp>
 #include <northstarcpp/sky_environment.hpp>
+#include <northstarcpp/sky_environment_feedback.hpp>
+#include <northstarcpp/sky_wind_events.hpp>
+#include <northstarcpp/sky_weather_probes.hpp>
+#include <northstarcpp/sky_ambient_queries.hpp>
+#include <northstarcpp/scene_foliage_audio.hpp>
+#include <northstarcpp/scene_rain_audio.hpp>
+#include <northstarcpp/vehicle_audio_emitter.hpp>
+#include "../host/foliage_canopy_runtime.hpp"
 #include <northstarcpp/vehicle_service.hpp>
 #include "../host/vehicle_rig_xml.hpp"
+#include "../host/vehicle_traffic_ai.hpp"
+#include "../host/vehicle_road_graph_xml.hpp"
+#include "../host/vehicle_junction_control.hpp"
+#include "../host/vehicle_signal_visual.hpp"
+#include "../host/vehicle_lane_safety.hpp"
+#include "../host/vehicle_ai_lod.hpp"
+#include "../host/vehicle_damage_runtime.hpp"
+#include "../host/vehicle_occupant_pose.hpp"
 #include <boost/property_tree/json_parser.hpp>
 
 #include <commdlg.h>
@@ -187,7 +212,16 @@ private:
         }
         if(sky_environment_.settings().enabled)
             graphics->set_sky_environment(sky_environment_);
+        if(preview)preview->set_world_wind(sky_environment_.wind_frame());
         sky_visual_dirty_=false;
+    }
+
+    static std::string wind_json_fields(SkyWindSample const& wind) {
+        return "\"xMps\":"+std::to_string(wind.x_mps)+
+            ",\"yMps\":"+std::to_string(wind.y_mps)+
+            ",\"zMps\":"+std::to_string(wind.z_mps)+
+            ",\"speedMps\":"+std::to_string(wind.speed_mps)+
+            ",\"gustMultiplier\":"+std::to_string(wind.gust_multiplier);
     }
 
     void load_scene_sky() {
@@ -210,7 +244,21 @@ private:
         sky_scene_disabled_=profile.explicitly_disabled;
         sky_mode_=std::move(profile.mode);
         sky_drawable_reference_=std::move(profile.drawable);
+        environment_weather_vfx_owned_=false;
         sky_environment_=SkyEnvironment(profile.settings);
+        if(!profile.weather_preset.empty())
+            sky_environment_.set_weather_preset(profile.weather_preset,
+                profile.weather_transition_seconds);
+        sky_environment_feedback_.reset();
+        weather_probes_.reset();
+        wind_events_.reset();
+        sky_feedback_weather_bin_=sky_feedback_interior_bin_=sky_feedback_underwater_bin_=-1;
+        if(!profile.timecycle.keys.empty())
+            sky_environment_.configure_timecycle(std::move(profile.timecycle.keys));
+        if(!profile.timecycle.volumes.empty())
+            sky_environment_.configure_volumes(std::move(profile.timecycle.volumes));
+        if(profile.cloud_profile.configured())
+            sky_environment_.configure_cloud_profile(std::move(profile.cloud_profile));
         if(startup_report_)
             startup_report_->info("sky.config",
                 "scene="+project_sky::scene_reference(
@@ -309,6 +357,10 @@ public:
             bootstrap_stage("window.layout", [&] {layout();});
             bootstrap_stage("renderer.provider", [&] {
                 graphics=std::make_unique<Viewport>(surface,config.warp);
+                graphics->share_character_appearance_registry(character_appearance_state);
+                // The PIE indicator belongs to the embedded Player and is
+                // drawn AFTER project UI, in the same present pass.
+                graphics->set_play_in_editor_indicator(config.embed_parent!=nullptr);
             graphics->set_detail_level(graphics_detail_level);
                 // The project script is started before the renderer provider.
                 // Replay validated queued YCD commands once on the actual
@@ -330,6 +382,12 @@ public:
                     "selected="+graphics->renderer_provider_name()+
                     " version="+graphics->renderer_provider_version()+
                     " warp="+(config.warp?"true":"false"));
+            if(std::getenv("NORTHSTARCPP_PROFILE_FRAMES"))
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.render.qa] selected=%s version=%s warp=%s\n",
+                    graphics->renderer_provider_name().c_str(),
+                    graphics->renderer_provider_version().c_str(),
+                    config.warp?"true":"false");
             if (!file_path.empty()) bootstrap_stage("renderer.asset_mounts", [&] {
                 graphics->set_asset_sources(
                     config.archive_path.empty()?project_sky::find_root(file_path):fs::path{},
@@ -338,6 +396,48 @@ public:
                         ? fs::path{} : project_sky::find_root(file_path)));
             });
             bootstrap_stage("renderer.sky", [&] {apply_scene_sky();});
+            if(!editor && !config.no_startup_logos &&
+               !config.embed_parent && !config.smoke &&
+               !config.check_scene && !config.character_smoke &&
+               !config.fps_ui_smoke && config.transition_scene.empty() &&
+               std::getenv("NORTHSTARCPP_DISABLE_STARTUP_LOGOS")==nullptr) {
+                // No second graphics device: render through Viewport's active
+                // D3D12/Vulkan engine.ui compositor, after VFS is mounted.
+                try {
+                    const auto project=file_path.empty()?fs::path{}:
+                        project_sky::find_root(file_path);
+                    const auto shared=discover_shared_assets(config,project);
+                    startup_intro_.configure(startup_logos::load(project,shared));
+                    if(startup_intro_.playing() &&
+                       !startup_intro_.config().audio_cues.empty()) {
+                        startup_intro_audio_=
+                            std::make_unique<startup_logos::AudioPlayback>(
+                                project,shared,config.archive_path,config.archive_data);
+                        if(!startup_intro_.config().audio_envelope.empty()) {
+                            try {
+                                startup_intro_audio_->load_reactivity(
+                                    startup_intro_.config().audio_envelope);
+                                if(startup_report_)
+                                    startup_report_->info("startup.logos.audio",
+                                        "loudness envelope and 3 recorded rises loaded");
+                            } catch(std::exception const& e) {
+                                // An optional visual analysis must not stop
+                                // the user's original soundtrack from playing.
+                                bootstrap_warning("startup.logos.envelope",e.what());
+                            }
+                        }
+                    }
+                    if(startup_report_)
+                        startup_report_->info("startup.logos",
+                            std::string("enabled=")+
+                            (startup_intro_.playing()?"true":"false")+
+                            " provider="+graphics->renderer_provider_name());
+                } catch(std::exception const& e) {
+                    startup_intro_audio_.reset();
+                    startup_intro_.finish();
+                    bootstrap_warning("startup.logos",e.what());
+                }
+            }
             bootstrap_stage("window.show", [&] {
                 refresh();
                 ShowWindow(window,config.embed_parent?SW_SHOW:SW_SHOWNORMAL);
@@ -345,7 +445,8 @@ public:
             });
             if (!script_window_title.empty())
                 SetWindowTextW(window,script_window_title.c_str());
-            if (!editor && (fps || scripted_first_person)) {
+            if (!editor && (fps || scripted_first_person) &&
+                !startup_intro_.playing()) {
                 SetFocus(window);
                 capture_fps_cursor();
                 update_fps_title();
@@ -359,7 +460,9 @@ public:
             if (!editor && !scripted_game && !config.smoke &&
                 !config.check_scene && !config.fps_ui_smoke)
                 bootstrap_stage("audio.start_sound", [&] {
-                    play_start_sound();
+                    // The authored NAC logo timeline owns startup audio.
+                    // Never play the legacy synthesized startup beep over it.
+                    if(!startup_intro_.playing())play_start_sound();
                     if(startup_report_)
                         startup_report_->info("audio.provider",
                             std::string("state=")+(audio?"active":"unavailable")+
@@ -385,7 +488,7 @@ public:
 private:
     void bootstrap_warning(char const* phase,std::string const& message) const noexcept {
         if(startup_report_)startup_report_->warning(phase,message);
-        else std::fprintf(stderr,"[WARN] [engine.assets] %s\n",message.c_str());
+        else northstarcpp::diagnostics::console::logf("[WARN] [engine.assets] %s\n",message.c_str());
     }
     static LRESULT CALLBACK viewport_procedure(HWND handle,UINT msg,
                                                  WPARAM wp,LPARAM lp)
@@ -526,7 +629,7 @@ private:
             audio->play(pcm);
         } catch (std::exception const& error) {
             OutputDebugStringA(error.what());
-            std::fprintf(stderr, "FPS audio: %s\n", error.what());
+            northstarcpp::diagnostics::console::logf( "FPS audio: %s\n", error.what());
             request = {};
         }
     }
@@ -546,7 +649,7 @@ private:
             audio->play(pcm);
         } catch (std::exception const& error) {
             OutputDebugStringA(error.what());
-            std::fprintf(stderr, "%s\n", error.what());
+            northstarcpp::diagnostics::console::logf( "%s\n", error.what());
         }
     }
 
@@ -569,7 +672,9 @@ private:
                 preview->scene().objects[child_index].node.parent==id)
                 throw std::runtime_error("Destroy runtime entity children before their parent");
         }
+        if(graphics)graphics->set_scene_animation_override(id,{},1.f);
         preview->destroy_runtime(index);
+        character_appearance_state->erase(id);
         auto const handle=script_spawn_handles.find(id);
         if (handle!=script_spawn_handles.end() && script_ecs) {
             script_ecs->erase(handle->second);
@@ -582,6 +687,7 @@ private:
         script_model_animations.erase(id);
         script_model_animation_rates.erase(id);
         script_model_visual_modes.erase(id);
+        script_model_look_directions.erase(id);
         script_model_bone_attachments.erase(id);
         for(auto it=script_model_bone_attachments.begin();it!=script_model_bone_attachments.end();) {
             std::uint64_t parent=0;
@@ -619,10 +725,14 @@ private:
     #include "window_vehicle_runtime.inc"
     // Defined out of line in window_script_bindings.cpp.
     void configure_script_bindings(ScriptRuntime& runtime);
+    void run_check_scene_frames();
+    void configure_render_script_bindings(ScriptRuntime& runtime);
+    void configure_effects_physics_script_bindings(ScriptRuntime& runtime);
 
 #include "window_runtime_script_lifecycle.inc"
 
     // Stateful App methods remain in the same class until Pimpl extraction.
+#include "window_runtime_visuals.inc"
 #include "window_runtime_frame_loop.inc"
 
     void smoke()
@@ -681,7 +791,7 @@ private:
             message.assign(error.begin(), error.end());
         message += L"\n";
         OutputDebugStringW(message.c_str());
-        std::fprintf(stderr, "%s\n", error.c_str());
+        northstarcpp::diagnostics::console::logf( "%s\n", error.c_str());
         if (!config.smoke && !config.check_scene && !error_dialog_active) {
             // Prevent recursively queued GUI/timer messages from generating
             // nested copies of the same failure dialog.

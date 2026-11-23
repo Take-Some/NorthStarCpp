@@ -127,18 +127,30 @@
             Object.freeze(this);
         }
         get Factory() { return Factory; }
+        /** Canonical scene facade; entity is retained as a compatibility alias. */
+        get scene() { return Scene; }
         get entity() { return Scene; }
         get prefab() { return NorthStar.sceneTypes.Prefab; }
         get vehicle() { return Vehicle; }
         get weapon() { return WeaponController; }
+        get Weapon() { return Weapon; }
+        get weaponSystem() { return Weapon; }
+        get weaponProjectiles() { return WeaponProjectiles; }
+        get weaponDamage() { return WeaponDamage; }
+        get weaponExplosions() { return WeaponExplosions; }
+        get weaponAccessories() { return WeaponAccessories; }
+        get weaponReplication() { return WeaponReplication; }
         get ballistics() { return WeaponBallistics; }
         get weaponEffects() { return WeaponEffects; }
+        get pickup() { return PickupSystem; }
         get camera() { return Camera; }
         get physics() { return Physics; }
         get collision() { return Collision; }
         get particles() { return Particles; }
+        get VFX() { return VFX; }
         get character() { return Character; }
         get player() { return Player; }
+        get PlayerInventory() { return PlayerInventory; }
         get events() { return Events; }
         get input() { return Input; }
         get audio() { return Audio; }
@@ -147,6 +159,7 @@
         get session() { return Session; }
         get logger() { return Logger; }
         get ecs() { return ECS; }
+        get navigation() { return Navigation; }
         get time() { return Time; }
         get scheduler() { return Scheduler; }
         get assets() { return Assets; }
@@ -155,5 +168,9 @@
         get CapabilityError() { return EngineCapabilityError; }
         get storage() { return Storage; }
         get render() { return Render; }
+        get sky() { return Sky; }
     }
     const API = new EngineAPI();
+    // Named immutable root alias: import { Engine } from "@northstar/engine".
+    // Engine.Weapon and API.Weapon refer to the same registry and inventories.
+    const Engine = API;

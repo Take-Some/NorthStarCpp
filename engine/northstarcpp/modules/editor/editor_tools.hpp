@@ -15,6 +15,11 @@ enum class GizmoMode { translate, rotate, scale };
 enum class GizmoAxis { x, y, z };
 struct GizmoOptions {
     bool snap = true;
+    // Opt-in per-axis-tool switches. Legacy callers retain the single snap flag.
+    bool use_per_mode_snaps = false;
+    bool translation_snap = true;
+    bool rotation_snap = true;
+    bool scale_snap = true;
     bool local = false;
     float translation_step = 1.f;
     float rotation_step = 15.f;

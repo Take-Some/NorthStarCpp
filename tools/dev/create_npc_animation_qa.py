@@ -7,7 +7,7 @@ from tools.dev.install_nightcity_npcs import SCENE,ROOT,version_map,name_of,enco
 from tools.dev.scene_binary import read_nef8_scene_records,pack_listfile,validate_nef8_scene
 
 QA=ROOT/"tests/fixtures/nightcity_npc_animation"
-SRC=ROOT/"Projects/KaylaNightCity/assets/animations/npcs"
+SRC=ROOT.parent/"Projects/KaylaNightCity/assets/animations/npcs"
 def main():
  p=argparse.ArgumentParser()
  p.add_argument("--apply",action="store_true")

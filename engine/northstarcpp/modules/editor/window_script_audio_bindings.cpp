@@ -4,6 +4,7 @@
 #include <northstarcpp/audio.hpp>
 #include <northstarcpp/fps_assets.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -40,11 +41,17 @@ void collect_audio_runtime_script_bindings(
         throw std::invalid_argument("Invalid Audio domain capabilities");
         bindings.add("playNac",[service](std::string_view json) {
             auto const args=runtime_script_contracts::script_args(json);
-            if((args.size()!=4 && args.size()!=7) || !service.assets())
+            if((args.size()!=4 && args.size()!=7 && args.size()!=8) || !service.assets())
                 throw std::invalid_argument(
                     "audio.playNac(virtualNacPath,clipPrefix,variation,gain)");
             auto const& asset_path=args[0];
             auto const& prefix=args[1];
+            // Weather recordings require a real world-space collision/strike
+            // source. Block old locationless 2D ambience at the native ABI.
+            if(asset_path.rfind("audio/weather/",0)==0 &&
+               args.size()!=7 && args.size()!=8)
+                throw std::invalid_argument(
+                    "Weather NAC requires source-bound 3D event position");
             if(asset_path.size()>256 || asset_path.rfind("audio/",0)!=0 ||
                fs::u8path(asset_path).extension()!=".nac" ||
                asset_path.find('\\')!=std::string::npos ||
@@ -102,7 +109,7 @@ void collect_audio_runtime_script_bindings(
                 NorthStarAudioVoiceOptions options{
                     sizeof(NorthStarAudioVoiceOptions),
                     static_cast<float>(gain),0,0,{0,0,0}};
-                if(args.size()==7) {
+                if(args.size()>=7) {
                     const Vector3 pos{
                         static_cast<float>(runtime_script_contracts::script_number(args[4])),
                         static_cast<float>(runtime_script_contracts::script_number(args[5])),
@@ -112,6 +119,11 @@ void collect_audio_runtime_script_bindings(
                                  std::abs(pos.z)})>1000000.f)
                         throw std::invalid_argument("Invalid spatial NAC position");
                     options.spatial=1;
+                    if(args.size()==8) {
+                        if(args[7]!="long_range")
+                            throw std::invalid_argument("Invalid spatial audio profile");
+                        options.spatial=2;
+                    }
                     options.position={pos.x,pos.y,pos.z};
                 }
                 NorthStarPcm16 pcm{track.samples.data(),
@@ -151,6 +163,24 @@ void collect_audio_runtime_script_bindings(
             service.voice_audio()->set_voice_gain(
                 static_cast<NorthStarAudioVoiceId>(id),
                 static_cast<float>(gain));
+            return std::string("true");
+        });
+        bindings.add("setListener",[service](std::string_view json) {
+            auto const args=runtime_script_contracts::script_args(json);
+            if(args.size()!=9)
+                throw std::invalid_argument("audio.setListener(px,py,pz,fx,fy,fz,ux,uy,uz)");
+            std::array<float,9> a{};
+            for(std::size_t i=0;i<a.size();++i) {
+                const double value=runtime_script_contracts::script_number(args[i]);
+                if(!std::isfinite(value)||std::abs(value)>1.e6)
+                    throw std::invalid_argument("Invalid spatial listener values");
+                a[i]=static_cast<float>(value);
+            }
+            NorthStarAudioListener listener{sizeof(NorthStarAudioListener),
+                {a[0],a[1],a[2]},{a[3],a[4],a[5]},{a[6],a[7],a[8]}};
+            if(!service.voice_audio())
+                service.voice_audio()=std::make_unique<AudioEngine>();
+            service.voice_audio()->set_listener(listener);
             return std::string("true");
         });
         bindings.add("setVoicePosition",[service](std::string_view json) {

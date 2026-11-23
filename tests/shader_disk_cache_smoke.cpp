@@ -1,6 +1,6 @@
 // Shader/PSO disk cache regression: deterministic keys, validation,
 // corruption recovery and opt-out. Owns only isolated QA fixture files.
-#include "shader_disk_cache.hpp"
+#include "resources/shader_disk_cache.hpp"
 #include <windows.h>
 #include <array>
 #include <cstdint>
