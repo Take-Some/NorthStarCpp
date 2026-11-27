@@ -150,7 +150,14 @@ private:
             smooth(transition_elapsed_/transition_duration_);
     }
     SkyTimeCycleValues current_modifier() const noexcept {
-        return mix(modifier_from_,modifier_to_,transition_alpha());
+        const double alpha=transition_alpha();
+        const double from_weight=(1.0-alpha)*strength_from_;
+        const double to_weight=alpha*strength_to_;
+        const double weight=from_weight+to_weight;
+        // The base curve supplies the remaining weight. Blend the modifiers
+        // in proportion to their contributions, including interrupted fades.
+        return weight>0.0 ? mix(modifier_from_,modifier_to_,to_weight/weight)
+                          : modifier_from_;
     }
     double current_weight() const noexcept {
         const double t=transition_alpha();

@@ -23,6 +23,30 @@ int main(){
  SceneWorld narrow(s);narrow.set_view_frustum(f);narrow.update({0,0,0},{},"A");
  ck(narrow.object_visible(0)&&narrow.object_visible(1)&&
     !narrow.object_visible(2),"narrow polygon leaked the C room");
+ // A wide downstream bound overlaps AB's viewing cone. Only the authored
+ // opening determines whether C is reachable through it.
+ s.portals[1].minimum.x=-9;
+ SceneComponentBlob downstream=p;
+ downstream.payload=R"(<NorthStarPortalPolygon version="1" name="BC">
+ <Vertex x="7" y="-1" z="20"/><Vertex x="9" y="-1" z="20"/>
+ <Vertex x="9" y="1" z="20"/><Vertex x="7" y="1" z="20"/>
+ </NorthStarPortalPolygon>)";
+ s.components.push_back(downstream);
+ SceneWorld hidden(s);
+ hidden.set_view_frustum(f);
+ hidden.update({0,0,0},{},"A");
+ ck(!hidden.object_visible(2),"downstream bounding box leaked a hidden doorway");
+ downstream.payload=R"(<NorthStarPortalPolygon version="1" name="BC">
+ <Vertex x="-5" y="-1" z="20"/><Vertex x="5" y="-1" z="20"/>
+ <Vertex x="5" y="1" z="20"/><Vertex x="-5" y="1" z="20"/>
+ </NorthStarPortalPolygon>)";
+ s.components.back()=downstream;
+ SceneWorld crossing(s);
+ crossing.set_view_frustum(f);
+ crossing.update({0,0,0},{},"A");
+ ck(crossing.object_visible(2),"a doorway spanning the view was incorrectly hidden");
+ s.portals[1].minimum.x=7;
+ s.components={p};
  auto const bytes=serialize_scene_binary(s);
  ck(parse_scene_binary(bytes).components.front().payload==p.payload,
     "NEF8 lost authored polygon");

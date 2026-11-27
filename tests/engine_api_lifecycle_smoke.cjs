@@ -33,9 +33,42 @@ function fixture({failStop=false, eagerEvent=""}={}) {
             for (const fn of [...(listeners.get(name) ?? [])]) fn(value);
         }
     };
-    const context = vm.createContext({engine});
+    // Install the test host after bootstrap to isolate lifecycle subscriptions.
+    const host = {};
+    const context = vm.createContext({engine:host});
     vm.runInContext(bootstrap, context, {filename:"northstar/bootstrap.js"});
+    Object.assign(host, engine);
     return {engine, listeners, sdk:vm.runInContext("NorthStar",context).modules.engine};
+}
+
+// Deferred events share the ordinary listener and payload-validation path.
+{
+    const {sdk:{Events}} = fixture();
+    const seen = [];
+    Events.on("sample", value => {
+        seen.push(value);
+        if (value === "first") {
+            Events.enqueue("sample", "nested", 20);
+            assert.equal(Events.flush(), 0);
+        }
+        if (value === "throws") throw new Error("listener failed");
+    });
+    Events.enqueue("sample", "low");
+    Events.enqueue("sample", "first", 5);
+    Events.enqueue("sample", "second", 5);
+    assert.equal(Events.flush(2), 2);
+    assert.deepEqual(seen, ["first", "second"]);
+    Events.enqueue("sample", "throws", 10);
+    assert.throws(() => Events.flush(), /listener failed/);
+    assert.equal(Events.flush(), 1);
+    assert.deepEqual(seen, ["first", "second", "nested", "throws", "low"]);
+    for (let i=0;i<256;++i) assert.equal(Events.enqueue("sample", i), true);
+    assert.equal(Events.enqueue("sample", "overflow"), false);
+    assert.equal(Events.flush(), 256);
+    Events.define("checked", value => value === 7);
+    Events.enqueue("checked", 8);
+    assert.throws(() => Events.flush(), /Invalid event payload/);
+    assert.equal(Events.flush(), 0);
 }
 
 // Failure during the *second* native registration cannot leave an update

@@ -187,6 +187,18 @@ int main() {
         p.cruise_speed_mps=15.f;
         p.minimum_gap_m=3.f;p.headway_seconds=1.5f;
         p.comfortable_brake_mps2=3.f;
+        auto approach=o;
+        approach.speed=0.f;
+        approach.obstacle_distance=p.minimum_gap_m+6.f;
+        auto limited=vehicle_traffic::plan(approach,p);
+        float const v=limited.target_speed;
+        require(v>0.f && v*p.headway_seconds+v*v/(2.f*p.comfortable_brake_mps2)<=6.001f,
+                "Approach speed exceeded the headway and braking envelope");
+        approach.target_x=approach.x;
+        approach.target_z=approach.z;
+        approach.speed=-3.f;
+        require(!vehicle_traffic::plan(approach,p).arrived,
+                "A reversing vehicle was marked parked at its waypoint");
         auto cruising=vehicle_traffic::plan(o,p);
         require(cruising.target_speed<=15.f && cruising.throttle>0.f,
                 "Cruise profile not applied");

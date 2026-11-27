@@ -488,6 +488,11 @@ declare module "@northstar/engine" {
         static off(event: string, callback: (payload: any) => void): boolean;
         static once(event: string, callback: (payload: any) => void): () => void;
         static emit(event: string, payload?: unknown): number;
+        /** Queue a payload by reference for explicit flush. Returns false when 256 events are pending. */
+        static enqueue(event: string, payload?: unknown, priority?: number): boolean;
+        /** Fire up to limit queued events, highest priority first. Equal priorities fire in arrival order.
+         * Payload contracts run at dispatch. Events added by listeners wait for the next flush. */
+        static flush(limit?: number): number;
         static define(event: string, validator?: ((payload: any) => boolean) | null): void;
         static scope(): {
             on(event: string, callback: (payload: any) => void): () => boolean;

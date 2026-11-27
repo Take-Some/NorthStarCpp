@@ -1,7 +1,7 @@
 // AUTO-GENERATED. DO NOT EDIT. Edit sharedAssets/shaders/sky/ instead.
 #pragma once
 namespace northstarcpp::shaders {
-// atmosphere.hlsl SHA-256 d756089456f33e4a3f89fa84cc60db4202db253e6dd71aa6f7253f8b202c8e36
+// atmosphere.hlsl SHA-256 86c1e00d9ab6fe3e4da36f1f95e16a20f1f09bed2345847ca09f7439515090e9
 inline constexpr char sky_atmosphere_hlsl[] = R"NS_SKY_SHADER(// NorthStar Engine Sky (D3D12) — per-pixel atmospheric single scattering
 // and altitude-bounded 3D volumetric cloud ray marching.
 // Canonical global shader: sharedAssets/shaders/sky/atmosphere.hlsl.
@@ -88,8 +88,13 @@ float ns_altitude(float3 from_ground) {
     return (2.0*NS_PLANET_R*y+dot(from_ground,from_ground))/
         (length(from_ground+float3(0.0,NS_PLANET_R,0.0))+NS_PLANET_R);
 }
-float3 ns_horizon_color() {
-    return lerp(float3(.055,.075,.11),float3(.23,.315,.395),saturate(sky_atmo.x));
+float3 ns_horizon_color(float3 viewdir, float3 sun) {
+    float3 base_color = lerp(float3(.055,.075,.11), float3(.23,.315,.395), saturate(sky_atmo.x));
+    float twilight = smoothstep(-.18, -.04, sun.y) * (1.0 - smoothstep(.03, .29, sun.y));
+    float sunward = smoothstep(-.25, .90, dot(viewdir.xz, sun.xz));
+    float near_horizon = 1.0 - smoothstep(.08, .52, abs(viewdir.y));
+    return lerp(base_color, float3(.64,.29,.16),
+               twilight * sunward * near_horizon * saturate(sky_atmo.z));
 }
 float ns_air_mass(float cosine) {
     // Smoothed air mass near the horizon; avoids a 1/cos(theta) singularity.
@@ -102,7 +107,7 @@ float ns_mie_phase(float mu,float g) {
 float3 ns_atmosphere(float3 viewdir,float3 sun) {
     float eye_height=clamp(sky_camera_world.y*.001,.001,95.0);
     float3 eye=float3(0.0,eye_height,0.0);
-    float3 horizon_color=ns_horizon_color();
+    float3 horizon_color=ns_horizon_color(viewdir, sun);
     float above=smoothstep(-.015,.105,viewdir.y);
     float below=1.0-smoothstep(-.38,-.06,viewdir.y);
     float3 lower=horizon_color*lerp(1.0,.56,below);
@@ -347,6 +352,7 @@ float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,float2 pixel,
     float phase_forward=ns_mie_phase(mu,.60);
     float phase_backward=ns_mie_phase(mu,-.23);
     float cloud_phase=min(3.0,phase_forward*.73+phase_backward*.27);
+    float3 horizon_light = ns_horizon_color(viewdir, sun);
     float travel=end-start;
     const int CLOUD_STEPS=44;
     float step_target=lerp(.49,.30,saturate(sky_cloud.x));
@@ -372,7 +378,10 @@ float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,float2 pixel,
         float2 densities=ns_cloud_densities(pos,sky_cloud.x,
             authored,low_active,anvil_active,true,lod);
         float density=max(densities.x,densities.y);
-        if(density<.003)continue;
+        if(density<.003) {
+            shadow_valid=false;
+            continue;
+        }
         float distance_visibility=1.0-smoothstep(80.0,160.0,t);
         float extinction=density*1.18*distance_visibility;
         float step_trans=exp(-extinction*step_size);
@@ -396,7 +405,7 @@ float3 ns_cloud_volume(float3 viewdir,float3 sun,float3 background,float2 pixel,
             ((.34+.36*cloud_phase)*powder*(.75+.30*upper)+lining);
         float aerial=1.0-exp(-t*(.010+.026*saturate(sky_atmo.y)));
         float3 lunar=float3(.52,.65,.90)*moon_strength*(.18+.65*pow(moon_forward,4.0));
-        float3 cloud_light=lerp(ambient+solar+lunar,ns_horizon_color(),aerial);
+        float3 cloud_light=lerp(ambient+solar+lunar,horizon_light,aerial);
         cloud_light+=saturate(sky_moon.w)*float3(.40,.53,.82)*
             (.45+.55*upper); // cloud-illuminating lightning envelope
         float scattering=authored?
@@ -492,7 +501,7 @@ float4 sky_pixel_main(SkyPixel input) : SV_Target {
     return float4(max(sky*sky_tint.rgb,0.0),1.0);
 }
 )NS_SKY_SHADER";
-// atmosphere.glsl SHA-256 cd08ec4b18a78ce3fb6c4c4c2f57561269dc5c905aafae2074a3cadc7ae4b05c
+// atmosphere.glsl SHA-256 798c8ba61ce0f26f48947373e8316e2b27a0f753b0a23ef67e40b773fc930199
 inline constexpr char sky_atmosphere_glsl[] = R"NS_SKY_SHADER(// NorthStar Engine Sky (Vulkan) — canonical global physically based
 // single-scattering atmosphere + height-bounded, 3D volumetric cloud march.
 // Included into NS_GPU_SKY material variant; requires gpu_sky and albedo_sampler.
@@ -538,8 +547,13 @@ float ns2_altitude(vec3 from_ground) {
     return (2.0*NS2_PLANET_R*y+dot(from_ground,from_ground))/
         (length(from_ground+vec3(0.0,NS2_PLANET_R,0.0))+NS2_PLANET_R);
 }
-vec3 ns2_horizon_color() {
-    return mix(vec3(.055,.075,.11),vec3(.23,.315,.395),clamp(gpu_sky.atmo.x,0.0,1.0));
+vec3 ns2_horizon_color(vec3 viewdir, vec3 sun) {
+    vec3 base_color = mix(vec3(.055,.075,.11), vec3(.23,.315,.395), clamp(gpu_sky.atmo.x,0.0,1.0));
+    float twilight = smoothstep(-.18, -.04, sun.y) * (1.0 - smoothstep(.03, .29, sun.y));
+    float sunward = smoothstep(-.25, .90, dot(viewdir.xz, sun.xz));
+    float near_horizon = 1.0 - smoothstep(.08, .52, abs(viewdir.y));
+    return mix(base_color, vec3(.64,.29,.16),
+               twilight * sunward * near_horizon * clamp(gpu_sky.atmo.z,0.0,1.0));
 }
 float ns2_air_mass(float cosine) {
     return 1./max(.055,cosine+.13*exp(-max(cosine,0.)*13.));
@@ -551,7 +565,7 @@ float ns2_mie_phase(float mu,float g) {
 vec3 ns2_atmosphere(vec3 viewdir,vec3 sun) {
     float eye_height=clamp(gpu_sky.camera_world.y*.001,.001,95.0);
     vec3 eye=vec3(0.0,eye_height,0.0);
-    vec3 horizon_color=ns2_horizon_color();
+    vec3 horizon_color=ns2_horizon_color(viewdir, sun);
     float above=smoothstep(-.015,.105,viewdir.y);
     float below=1.0-smoothstep(-.38,-.06,viewdir.y);
     vec3 lower=horizon_color*mix(1.0,.56,below);
@@ -793,6 +807,7 @@ vec3 ns2_cloud_volume(vec3 viewdir,vec3 sun,vec3 background, vec4 cirrus,float c
     float phase_forward=ns2_mie_phase(mu,.60);
     float phase_backward=ns2_mie_phase(mu,-.23);
     float cloud_phase=min(3.,phase_forward*.73+phase_backward*.27);
+    vec3 horizon_light = ns2_horizon_color(viewdir, sun);
     float travel=end-start;
     const int CLOUD_STEPS=44;
     float step_target=mix(.49,.30,clamp(gpu_sky.clouds.x,0.0,1.0));
@@ -818,7 +833,10 @@ vec3 ns2_cloud_volume(vec3 viewdir,vec3 sun,vec3 background, vec4 cirrus,float c
         vec2 densities=ns2_cloud_densities(p,gpu_sky.clouds.x,
             authored,low_active,anvil_active,true,lod);
         float density=max(densities.x,densities.y);
-        if(density<.003)continue;
+        if(density<.003) {
+            shadow_valid=false;
+            continue;
+        }
         float distance_visibility=1.0-smoothstep(80.0,160.0,t);
         float extinction=density*1.18*distance_visibility;
         float step_trans=exp(-extinction*step_size);
@@ -840,7 +858,7 @@ vec3 ns2_cloud_volume(vec3 viewdir,vec3 sun,vec3 background, vec4 cirrus,float c
             ((.34+.36*cloud_phase)*powder*(.75+.30*upper)+lining);
         float aerial=1.0-exp(-t*(.010+.026*clamp(gpu_sky.atmo.y,0.0,1.0)));
         vec3 lunar=vec3(.52,.65,.90)*moon_strength*(.18+.65*pow(moon_forward,4.0));
-        vec3 cloud_light=mix(ambient+solar+lunar,ns2_horizon_color(),aerial);
+        vec3 cloud_light=mix(ambient+solar+lunar,horizon_light,aerial);
         cloud_light+=clamp(gpu_sky.moon_dir.w,0.0,1.0)*vec3(.40,.53,.82)*
             (.45+.55*upper); // cloud-illuminating lightning envelope
         float scattering=authored?

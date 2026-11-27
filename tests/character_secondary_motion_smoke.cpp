@@ -141,6 +141,22 @@ static void nonadjacent_cloth_contact_regression() {
         fresh.vertices[i].position.z-=.115f;
     solver.step(fresh,1.f/60.f);
     assert(solver.stats().self_contacts>0);
+    // Collapse the two independently authored layers onto the same skinned
+    // positions. Their rest separation supplies the missing contact normal.
+    CharacterSecondaryMotion coincident;
+    coincident.initialize(original,cfg);
+    fresh=original;
+    coincident.step(fresh,1.f/60.f);
+    fresh=original;
+    for(std::size_t i=0;i<count;++i) {
+        fresh.vertices[i+count].position=fresh.vertices[i].position;
+        fresh.vertices[i].normal={0,0,-1};
+    }
+    coincident.step(fresh,1.f/60.f);
+    assert(coincident.stats().self_contacts>0);
+    auto const hem=count-1;
+    float const gap=fresh.vertices[hem+count].position.z-fresh.vertices[hem].position.z;
+    assert(gap >= cfg.self_collision_distance * .95f);
     std::cout<<"SECONDARY_CLOTH_SELF_CONTACT_PASS contacts="
              <<solver.stats().self_contacts<<"\n";
 }

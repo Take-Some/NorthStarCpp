@@ -102,6 +102,44 @@
             return result;
         }
 
+        static #pending = [];
+        static #dispatchIndex = 0;
+        static #flushing = false;
+
+        static enqueue(name, payload = null, priority = 0) {
+            Events.#validateName(name);
+            if (!Number.isSafeInteger(priority))
+                throw new TypeError("Event priority must be a safe integer");
+            if (Events.#pending.length - Events.#dispatchIndex >= 256)
+                return false;
+            Events.#pending.push({name, payload, priority});
+            return true;
+        }
+
+        static flush(limit = 256) {
+            if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256)
+                throw new RangeError("Event dispatch limit must be 1..256");
+            if (Events.#flushing) return 0;
+            const pending = Events.#pending;
+            const count = Math.min(limit, pending.length);
+            // Stable sort preserves arrival order within each priority.
+            pending.sort((a, b) => b.priority - a.priority);
+            Events.#flushing = true;
+            try {
+                while (Events.#dispatchIndex < count) {
+                    const event = pending[Events.#dispatchIndex++];
+                    Events.emit(event.name, event.payload);
+                }
+                return count;
+            } finally {
+                // A throwing listener may already have delivered side effects.
+                // Consume that event and retain everything still awaiting dispatch.
+                pending.splice(0, Events.#dispatchIndex);
+                Events.#dispatchIndex = 0;
+                Events.#flushing = false;
+            }
+        }
+
         static scope() { return new EventScope(); }
 
         static stats() {

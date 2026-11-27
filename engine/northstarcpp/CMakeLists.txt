@@ -98,6 +98,7 @@ set(northstarcpp_physics_provider_names jolt)
 add_library(northstarcpp_world_foundation STATIC
     modules/world/world_foundation.cpp
     modules/world/terrain_authoring.cpp
+    modules/world/terrain_height_regions.cpp
     modules/world/landscape_entity.cpp)
 target_link_libraries(northstarcpp_world_foundation PUBLIC northstarcpp_api)
 target_compile_features(northstarcpp_world_foundation PUBLIC cxx_std_17)
@@ -1601,7 +1602,7 @@ if(BUILD_TESTING)
             --root "${NORTHSTARCPP_EMBEDDED_API_ROOT}" --verify)
 endif()
 
-add_library(northstarcpp_runtime STATIC modules/host/scene.cpp modules/host/scene_v3.cpp modules/host/scene_binary.cpp modules/host/scene_nef8.cpp modules/host/scene_nef8_chunked.cpp modules/host/scene_sectors.cpp modules/host/scene_component_registry.cpp modules/host/scene_world.cpp modules/host/physics.cpp modules/host/ecs_world.cpp modules/host/audio.cpp modules/host/logger.cpp modules/host/perlin.cpp modules/host/scripting.cpp modules/host/input.cpp modules/host/assets.cpp modules/host/fps_assets.cpp modules/host/fps_game.cpp modules/host/fps_weapon_effects.cpp modules/host/camera.cpp modules/host/camera_cutscene.cpp modules/host/camera_presets.cpp modules/host/camera_track_assets.cpp modules/host/scene_animation_assets.cpp modules/host/mesh_asset_assets.cpp modules/host/module_loader.cpp)
+add_library(northstarcpp_runtime STATIC modules/host/scene.cpp modules/host/scene_v3.cpp modules/host/scene_binary.cpp modules/host/scene_nef8.cpp modules/host/scene_nef8_chunked.cpp modules/host/scene_sectors.cpp modules/host/scene_component_registry.cpp modules/host/scene_world.cpp modules/host/scene_spatial_index.cpp modules/host/physics.cpp modules/host/ecs_world.cpp modules/host/audio.cpp modules/host/logger.cpp modules/host/perlin.cpp modules/host/scripting.cpp modules/host/input.cpp modules/host/assets.cpp modules/host/fps_assets.cpp modules/host/fps_game.cpp modules/host/fps_weapon_effects.cpp modules/host/camera.cpp modules/host/camera_cutscene.cpp modules/host/camera_presets.cpp modules/host/camera_track_assets.cpp modules/host/scene_animation_assets.cpp modules/host/mesh_asset_assets.cpp modules/host/module_loader.cpp)
 target_sources(northstarcpp_runtime PRIVATE
     "${NORTHSTARCPP_EMBEDDED_API_CPP}"
     modules/host/engine_script_bootstrap.cpp

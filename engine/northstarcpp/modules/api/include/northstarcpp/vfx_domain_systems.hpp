@@ -144,15 +144,24 @@ public:
                 case ParticleKind::flame:wind_response=.18f;break;
                 default:break;
             }
-            const float phase=float(p.seed&1023u)*.03125f;
-            const float gust=p.turbulence;
-            const float t=p.age+seconds*.5f;
-            p.position.x+=(wind_.x*wind_response+
-                gust*std::sin(t*3.1f+phase))*seconds;
-            p.position.y+=(wind_.y*wind_response+
-                gust*.25f*std::sin(t*2.3f+phase*1.7f))*seconds;
-            p.position.z+=(wind_.z*wind_response+
-                gust*std::cos(t*2.7f+phase*1.3f))*seconds;
+            p.position.x += wind_.x * wind_response * seconds;
+            p.position.y += wind_.y * wind_response * seconds;
+            p.position.z += wind_.z * wind_response * seconds;
+            if (p.turbulence > 0.f) {
+                // Integrate sinusoidal gust velocity over the whole step.
+                // seconds <= .25 keeps each half-angle below .39 radians.
+                auto gust_distance = [&](float frequency) {
+                    float const half_angle = .5f * frequency * seconds;
+                    float const x2 = half_angle * half_angle;
+                    float const sinc = 1.f + x2 * (-1.f / 6.f + x2 / 120.f);
+                    return p.turbulence * seconds * sinc;
+                };
+                float const phase = float(p.seed & 1023u) * .03125f;
+                float const mid_age = p.age + seconds * .5f;
+                p.position.x += gust_distance(3.1f) * std::sin(mid_age * 3.1f + phase);
+                p.position.y += .25f * gust_distance(2.3f) * std::sin(mid_age * 2.3f + phase * 1.7f);
+                p.position.z += gust_distance(2.7f) * std::cos(mid_age * 2.7f + phase * 1.3f);
+            }
             // Swept volume CCD covers the entire frame displacement, including
             // authored turbulence and wind. No speculative y=0 ground plane.
             // A hit is resolved against Jolt/terrain/dynamic geometry by caller.

@@ -12,6 +12,35 @@ static void check(bool okay,const char* what) {
 }
 int main() {
     try {
+        {
+            SkyTimeCycle cycle;
+            SkyTimeCycleValues base{}, bright{}, mist{};
+            base.sun_intensity=0.;
+            bright.sun_intensity=2.;
+            mist.sun_intensity=1.;
+            mist.fog_density=.2;
+            cycle.configure({{12.,base}});
+            cycle.set_modifier(bright,2.);
+            cycle.advance(1.);
+            cycle.set_modifier(mist,2.);
+            auto sample=cycle.evaluate(12.,base);
+            check(std::abs(sample.sun_intensity-1.)<1.e-12 && sample.fog_density==0.,
+                  "Retargeting a partial timecycle fade jumped at its start");
+            cycle.advance(1.);
+            sample=cycle.evaluate(12.,base);
+            check(std::abs(sample.sun_intensity-1.)<1.e-12 &&
+                  std::abs(sample.fog_density-.1)<1.e-12,
+                  "Crossfade introduced a lighting pulse between equal sun intensities");
+            cycle.clear_modifier(2.);
+            cycle.advance(1.);
+            sample=cycle.evaluate(12.,base);
+            check(std::abs(sample.sun_intensity-.5)<1.e-12 &&
+                  std::abs(sample.fog_density-.05)<1.e-12,
+                  "Interrupted timecycle clear lost the current mixed lighting");
+            cycle.advance(1.);
+            check(!cycle.has_modifier() && cycle.evaluate(12.,base).fog_density==0.,
+                  "Completed fade did not restore the authored curve");
+        }
         SkyEnvironment sky;
         check(!sky.settings().enabled,"Legacy sky must remain unchanged before opt-in");
         SkySettings settings{};

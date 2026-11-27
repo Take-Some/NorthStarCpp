@@ -20,6 +20,7 @@ float length(Vector3 a) {return std::sqrt(a.x*a.x+a.y*a.y+a.z*a.z);}
 Vector3 cross(Vector3 a,Vector3 b) {
     return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
 }
+float dot(Vector3 a,Vector3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 bool finite(Vector3 a) {
     return std::isfinite(a.x)&&std::isfinite(a.y)&&std::isfinite(a.z);
 }
@@ -317,6 +318,9 @@ void CharacterSecondaryMotion::step(
             if(config_.self_collision && config_.self_collision_budget>1 &&
                iteration+1==config_.iterations) {
                 float const clearance=config_.self_collision_distance;
+                float const clearance_squared = clearance * clearance;
+                float const seam_distance = clearance * 1.5f;
+                float const seam_distance_squared = seam_distance * seam_distance;
                 std::size_t const stride=std::max(std::size_t{1},
                     (particles_.size()+config_.self_collision_budget-1)/
                      config_.self_collision_budget);
@@ -347,19 +351,27 @@ void CharacterSecondaryMotion::step(
                             if(j<=i||neighboring_vertices_.count(key(
                                static_cast<std::uint32_t>(i),j)))continue;
                             auto& b=particles_[j];
-                            if(length(sub(a.rest,b.rest))<clearance*1.5f)
+                            auto const rest_delta = sub(b.rest, a.rest);
+                            if (dot(rest_delta, rest_delta) < seam_distance_squared)
                                 continue;
-                            auto delta=sub(b.position,a.position);
-                            float dist=length(delta);
-                            if(dist>=clearance)continue;
-                            if(dist<1.e-6f) {
-                                delta=sub(b.skin,a.skin);
-                                dist=length(delta);
-                                if(dist<1.e-6f)continue;
+                            auto direction = sub(b.position, a.position);
+                            float const distance_squared = dot(direction, direction);
+                            if (distance_squared >= clearance_squared) continue;
+                            float const distance = std::sqrt(distance_squared);
+                            float direction_length = distance;
+                            if (distance < 1.e-6f) {
+                                // Coincidence removes the contact normal, but penetration
+                                // still comes from the simulated positions.
+                                direction = sub(b.skin, a.skin);
+                                direction_length = length(direction);
+                                if (direction_length < 1.e-6f) {
+                                    direction = rest_delta;
+                                    direction_length = length(rest_delta);
+                                }
                             }
                             float const total=a.mobility+b.mobility;
                             if(total<=1.e-6f)continue;
-                            auto correction=mul(delta,(clearance-dist)/dist);
+                            auto correction = mul(direction, (clearance - distance) / direction_length);
                             a.position=sub(a.position,mul(
                                 correction,a.mobility/total));
                             b.position=add(b.position,mul(

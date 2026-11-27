@@ -29,7 +29,7 @@ inline Command plan(Observation const& o,
     float const distance=std::hypot(dx,dz);
     if(!finite(distance))return r;
     float const speed=std::max(0.f,o.speed);
-    if(distance<=o.radius && speed<.3f){r.arrived=true;return r;}
+    if(distance<=o.radius && std::abs(o.speed)<.3f){r.arrived=true;return r;}
     float const error=std::remainder(std::atan2(dx,dz)-o.heading,6.283185307179586f);
     float const braking=std::clamp(p.comfortable_brake_mps2,.5f,15.f);
     r.steering=std::clamp(error/.75f,-1.f,1.f);
@@ -39,9 +39,18 @@ inline Command plan(Observation const& o,
     if(distance<=o.radius)target=0.f;
     if(o.obstacle_distance) {
         if(!finite(*o.obstacle_distance)||*o.obstacle_distance<0.f)return Command{};
-        float const gap=p.minimum_gap_m+speed*std::clamp(p.headway_seconds,0.f,10.f);
+        float const headway=std::clamp(p.headway_seconds,0.f,10.f);
+        float const gap=p.minimum_gap_m+speed*headway;
         float const free=std::max(0.f,*o.obstacle_distance-gap);
         target=std::min(target,vehicle::kinematics::speed_for_stopping_distance(braking,free));
+        // Solve v*headway + v*v/(2*braking) <= available distance.
+        // This also bounds acceleration when the vehicle starts from rest.
+        double const available=std::max(0.f,*o.obstacle_distance-p.minimum_gap_m);
+        double const reaction=braking*headway;
+        if(available>0.) {
+            double const twice_ad=2.*braking*available;
+            target=std::min(target,float(twice_ad/(std::sqrt(reaction*reaction+twice_ad)+reaction)));
+        }
         r.obstacle_hold=free<=.01f;
     }
     r.target_speed=target;

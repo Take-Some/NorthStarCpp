@@ -166,15 +166,21 @@
         }
 
         #near(position) {
-            const r = this.#spawnRange, size = PickupSystem.#cellSize;
+            const size = PickupSystem.#cellSize;
+            // Keep live bodies just outside the entry radius until the player
+            // moves away. New placements still use the authored spawn range.
+            const releaseRange = this.#spawnRange * 1.125;
             const candidates = [];
-            for (let x = Math.floor((position.x-r)/size); x <= Math.floor((position.x+r)/size); ++x)
-                for (let z = Math.floor((position.z-r)/size); z <= Math.floor((position.z+r)/size); ++z)
+            for (let x = Math.floor((position.x-releaseRange)/size); x <= Math.floor((position.x+releaseRange)/size); ++x)
+                for (let z = Math.floor((position.z-releaseRange)/size); z <= Math.floor((position.z+releaseRange)/size); ++z)
                     for (const entry of this.#cells.get(x + ":" + z) ?? []) {
                         if (this.#phase(entry) !== "available") continue;
-                        const distance = Math.hypot(position.x-entry.point.x,
-                            position.y-entry.point.y, position.z-entry.point.z);
-                        if (distance <= r) candidates.push({entry, distance});
+                        const dx = position.x-entry.point.x, dy = position.y-entry.point.y;
+                        const dz = position.z-entry.point.z;
+                        const distanceSquared = dx*dx + dy*dy + dz*dz;
+                        const range = entry.visual ? releaseRange : this.#spawnRange;
+                        if (distanceSquared <= range*range)
+                            candidates.push({entry, distance:Math.sqrt(distanceSquared)});
                     }
             candidates.sort((a, b) => a.distance - b.distance ||
                 (a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0));

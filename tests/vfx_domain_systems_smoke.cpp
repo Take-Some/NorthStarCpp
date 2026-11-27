@@ -8,6 +8,17 @@ using namespace northstarcpp::vfx;
 static void check(bool b,char const* why){if(!b)throw std::runtime_error(why);}
 int main(){
  try {
+   Particle gust_particle;
+   gust_particle.turbulence=8.f;
+   gust_particle.seed=17;
+   ParticlePool coarse, fine;
+   check(coarse.spawn(gust_particle) && fine.spawn(gust_particle),"Gust particle rejected");
+   coarse.advance(.25f);
+   for(int i=0;i<16;++i) fine.advance(.25f/16.f);
+   auto const coarse_pos=coarse.particles().front().position;
+   auto const fine_pos=fine.particles().front().position;
+   check(std::abs(coarse_pos.x-fine_pos.x)<1.e-5f && std::abs(coarse_pos.y-fine_pos.y)<1.e-5f &&
+         std::abs(coarse_pos.z-fine_pos.z)<1.e-5f,"Gust drift depends on frame subdivision");
    EngineVfxSystem world;
    check(world.explode({0,1,0},1.5f,1.f),"Explosion rejected");
    check(world.pool().particles().size()==64,"Explosion particle count wrong");
@@ -158,21 +169,31 @@ int main(){
    Particle malformed{};
    malformed.turbulence=21.f;
    check(!with_wind.spawn(malformed),"Invalid turbulence was accepted");
-   // Foliage reference is opt-in: roots and rigid masks must never move.
-   render::weather::FoliageWindMaterial foliage{};
-   foliage.mask=1.f;foliage.root_y_m=0.f;foliage.crown_height_m=2.f;
+   MeshAsset plant{};
+   plant.minimum={0.f,0.f,0.f};
+   plant.maximum={1.f,2.f,1.f};
+   NorthStarRenderCube transform{};
+   transform.rotation[0]=transform.rotation[4]=transform.rotation[8]=1.f;
+   transform.size=1.f;
+   FoliageWindResponse foliage{};
+   foliage.anchor=0.f;
+   foliage.strength=1.f;
+   foliage.stiffness=0.f;
+   foliage.max_bend_m=1.f;
    const auto gust=SkyWindField::sample(9.,.07,90.,.5,4.,8.);
-   const auto root=render::weather::foliage_wind_displacement(
-       4.f,0.f,8.f,foliage,gust,9.);
-   const auto crown=render::weather::foliage_wind_displacement(
-       4.f,2.f,8.f,foliage,gust,9.);
+   auto crown_offset=[&](float height) {
+       auto deformer=render::weather::make_foliage_wind_deformer(
+           foliage,gust,9.,plant,transform,{4.f,0.f,8.f});
+       Vector3 offset{0.f,0.f,0.f},normal{0.f,1.f,0.f};
+       deformer.apply(height,offset,normal);
+       return offset;
+   };
+   const auto root=crown_offset(0.f),crown=crown_offset(2.f);
    check(root.x==0.f && root.z==0.f && crown.x>0.f,
          "Authored foliage bend or rigid root is incorrect");
-   foliage.mask=0.f;
-   const auto rigid=render::weather::foliage_wind_displacement(
-       4.f,2.f,8.f,foliage,gust,9.);
-   check(rigid.x==0.f && rigid.z==0.f,
-         "Foliage wind deformed a rigid vertex");
+   foliage.strength=0.f;
+   const auto rigid=crown_offset(2.f);
+   check(rigid.x==0.f && rigid.z==0.f,"Foliage wind deformed a rigid vertex");
    std::cout<<"PASS Engine.VFX: explosion, persistent fire, weather, bounded fallback, wind/turbulence\n";
    return 0;
  }catch(std::exception const& e){

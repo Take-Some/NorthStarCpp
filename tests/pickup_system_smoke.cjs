@@ -196,6 +196,19 @@ pawn.position.x = 40;
 tick();
 assert.ok(moved.state("moving-item").entityId,
     "Streaming in must respawn at the actual last position");
+const movingId = moved.state("moving-item").entityId;
+pawn.position.x = 65; // 25 m from the moved placement, inside the release band.
+tick();
+assert.equal(moved.state("moving-item").entityId, movingId);
+pawn.position.x = 68;
+tick();
+assert.equal(moved.state("moving-item").entityId, null);
+pawn.position.x = 65;
+tick();
+assert.equal(moved.state("moving-item").entityId, null, "Outer band must not spawn a new body");
+pawn.position.x = 63;
+tick();
+assert.ok(moved.state("moving-item").entityId, "Re-entering the spawn radius must restore the pickup");
 pawn.position.x = -100;
 tick();
 assert.equal(records.size, 1, "Leaving a sector must release its pickup visuals");

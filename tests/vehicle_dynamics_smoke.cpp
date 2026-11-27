@@ -171,6 +171,15 @@ int main(int argc,char** argv) {
     check(a.attach(world,&spec)!=0,"attach");
     check(d.configure(world,7,&rig)!=0,"configure 8 wheels + seats");
     check(d.wheel_count(world,7)==8&&d.seat_count(world,7)==21,"rig dimensions");
+    for(float throttle:{.05f,-.05f}) {
+        check(a.controls(world,7,throttle,0.f,1.f),"brake hold controls");
+        for(int frame=0;frame<30;++frame)
+            check(a.step(world,1.f/60.f),"brake hold step");
+        NorthStarVehicleState held{};held.size=sizeof(held);
+        check(a.read(world,7,&held) && std::abs(held.position[2]-spec.position[2])<.001f,
+              "Service brakes failed to hold against light drive torque");
+    }
+    check(a.controls(world,7,0.f,0.f,0.f),"release brake hold");
     rig.wheel_count=17;
     check(!d.configure(world,7,&rig),"invalid excessive wheel count rejected");
     rig.wheel_count=8;

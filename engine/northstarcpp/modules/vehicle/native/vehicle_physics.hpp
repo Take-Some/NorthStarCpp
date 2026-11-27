@@ -262,14 +262,15 @@ inline bool step_substep(Vehicle& v,float dt) {
         float brake=brake_weight>0.f?
             v.state.brake*v.brake_force*c.radius*
             (c.brake_factor/brake_weight):0.f;
-        if(v.abs_enabled && t.slip_ratio<-.2f && along>1.f)brake*=.65f;
-        float const rotation_direction=std::abs(t.angular_speed)>0.02f?
-            sign(t.angular_speed):sign(along);
-        float const opposing=brake*rotation_direction;
-        float omega=t.angular_speed+
-            (drive-opposing-long_force*c.radius)/c.rotational_inertia*dt;
-        if(brake>0.f && drive==0.f && t.angular_speed*omega<0.f)
-            omega=0.f;
+        if(v.abs_enabled && std::abs(along)>1.f &&
+           t.slip_ratio*sign(along)<-.2f)brake*=.65f;
+        // Service brakes oppose the wheel motion remaining after motor and
+        // tyre torque. A brake impulse can hold a wheel, never drive it.
+        float const inverse_inertia_dt=dt/c.rotational_inertia;
+        float const free_omega=t.angular_speed+
+            (drive-long_force*c.radius)*inverse_inertia_dt;
+        float const brake_step=brake*inverse_inertia_dt;
+        float const omega=free_omega-std::clamp(free_omega,-brake_step,brake_step);
         t.angular_speed=clamp(omega,-1000.f,1000.f);
         t.spin_angle=angle(t.spin_angle+t.angular_speed*dt);
         largest_long_slip=std::max(largest_long_slip,std::abs(t.slip_ratio));

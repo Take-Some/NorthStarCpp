@@ -4,6 +4,7 @@
 
 #include <northstarcpp/scene_world.hpp>
 #include "scene_portal_polygon.hpp"
+#include "scene_spatial_math.hpp"
 #include <northstarcpp/scene_pawn.hpp>
 #include <northstarcpp/scene_sectors.hpp>
 
@@ -20,36 +21,12 @@
 #include <utility>
 
 namespace northstarcpp {
+using namespace scene_spatial_detail;
 namespace {
 
-bool finite(Vector3 const& v)
-{
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-}
-bool ordered(Vector3 const& a, Vector3 const& b)
-{
-    return a.x <= b.x && a.y <= b.y && a.z <= b.z;
-}
-float squared(float v) { return v * v; }
 float distance_sq(Vector3 a, Vector3 b)
 {
     return squared(a.x-b.x) + squared(a.y-b.y) + squared(a.z-b.z);
-}
-float box_distance_sq(Vector3 point, Vector3 a, Vector3 b)
-{
-    auto axis = [](float p, float lo, float hi) {
-        if (p < lo) return lo-p;
-        if (p > hi) return p-hi;
-        return 0.f;
-    };
-    return squared(axis(point.x,a.x,b.x)) +
-        squared(axis(point.y,a.y,b.y)) + squared(axis(point.z,a.z,b.z));
-}
-bool box_overlaps(Vector3 a_min, Vector3 a_max, Vector3 b_min, Vector3 b_max)
-{
-    return a_min.x <= b_max.x && a_max.x >= b_min.x &&
-        a_min.y <= b_max.y && a_max.y >= b_min.y &&
-        a_min.z <= b_max.z && a_max.z >= b_min.z;
 }
 // Conservative AABB/plane rejection: if the vertex furthest along the
 // plane normal is outside, no point of this portal is in the camera view.
@@ -120,7 +97,8 @@ std::vector<SceneViewPlane> portal_aperture_planes(
 }
 
 bool portal_intersects_clip(ScenePortal const& portal,
-                            std::vector<SceneViewPlane> const& clip)
+                            std::vector<SceneViewPlane> const& clip,
+                            std::vector<Vector3> const* outline)
 {
     for(auto const& plane:clip) {
         Vector3 const point{
@@ -131,34 +109,19 @@ bool portal_intersects_clip(ScenePortal const& portal,
             double(plane.normal.y)*point.y+double(plane.normal.z)*point.z+
             plane.offset;
         if(d < -1.e-5)return false;
+        if (outline && std::none_of(outline->begin(), outline->end(), [&](Vector3 vertex) {
+                return double(plane.normal.x) * vertex.x +
+                       double(plane.normal.y) * vertex.y +
+                       double(plane.normal.z) * vertex.z + plane.offset >= -1.e-5;
+            }))
+            return false;
     }
     return true;
 }
 
-int grid_coord(float world, float grid)
-{
-    auto const result = std::floor(static_cast<double>(world) / grid);
-    if (!std::isfinite(result) || result < static_cast<double>(INT32_MIN) ||
-        result > static_cast<double>(INT32_MAX))
-        throw std::out_of_range("Invalid scene spatial index coordinate");
-    return static_cast<int>(result);
-}
-Vector3 subtract(Vector3 a, Vector3 b)
-{
-    return {a.x-b.x,a.y-b.y,a.z-b.z};
-}
-Vector3 add(Vector3 a, Vector3 b)
-{
-    return {a.x+b.x,a.y+b.y,a.z+b.z};
-}
 Vector3 scaled(Vector3 a, float t)
 {
     return {a.x*t,a.y*t,a.z*t};
-}
-float extent(SceneObject const& object)
-{
-    return object.size * 0.5f * std::max({object.node.scale.x,
-        object.node.scale.y,object.node.scale.z});
 }
 float cell_distance_sq(Vector3 position, SceneCell const& cell)
 {
@@ -166,133 +129,6 @@ float cell_distance_sq(Vector3 position, SceneCell const& cell)
 }
 
 } // namespace
-
-std::size_t SceneSpatialIndex::Hash::operator()(CellKey const& key) const
-{
-    auto const a=static_cast<std::uint32_t>(key.x);
-    auto const b=static_cast<std::uint32_t>(key.z);
-    return (static_cast<std::size_t>(a)*0x9e3779b185ebca87ull) ^
-           (static_cast<std::size_t>(b)*0xc2b2ae3d27d4eb4full);
-}
-
-SceneSpatialIndex::SceneSpatialIndex(Scene const& scene, float grid_size)
-    : grid_size_(grid_size)
-{
-    validate_scene(scene);
-    if (!std::isfinite(grid_size) || grid_size < 1.f || grid_size > 100000.f)
-        throw std::invalid_argument("Scene spatial cell width is invalid");
-    objects_.reserve(scene.objects.size());
-    cells_.reserve(scene.objects.size());
-    object_cells_.reserve(scene.objects.size());
-    object_slots_.reserve(scene.objects.size());
-    staged_cells_.reserve(scene.objects.size());
-    for (std::size_t i=0;i<scene.objects.size();++i) {
-        auto const& object=scene.objects[i];
-        float const half=extent(object);
-        objects_.push_back({object.node.id,object.position,half});
-        CellKey key{grid_coord(object.position.x,grid_size_),
-                    grid_coord(object.position.z,grid_size_)};
-        object_cells_.push_back(key);
-        auto& bucket=cells_[key];
-        object_slots_.push_back(bucket.size());
-        bucket.push_back(i);
-        maximum_extent_ = std::max(maximum_extent_,half);
-    }
-}
-
-void SceneSpatialIndex::update_dynamic_positions(Scene const& live_scene)
-{
-    if (live_scene.objects.size()!=objects_.size())
-        throw std::invalid_argument("Live scene entity count differs from authored scene");
-    staged_cells_.clear();
-    // Validate the entire update before changing any bucket. Invalid or
-    // reordered runtime data must not corrupt the spatial index.
-    for (std::size_t i=0;i<objects_.size();++i) {
-        auto const& live=live_scene.objects[i];
-        if (objects_[i].id != live.node.id)
-            throw std::invalid_argument("Live scene stable ID ordering changed");
-        if (!finite(live.position) ||
-            std::max({std::abs(live.position.x),std::abs(live.position.y),
-                      std::abs(live.position.z)})>1000000.f)
-            throw std::invalid_argument("Live scene position exceeds world bounds");
-        staged_cells_.push_back({grid_coord(live.position.x,grid_size_),
-                           grid_coord(live.position.z,grid_size_)});
-    }
-    for (std::size_t i=0;i<objects_.size();++i) {
-        auto const& next=staged_cells_[i];
-        auto const& previous=object_cells_[i];
-        if (!(next==previous)) {
-            // Allocate destination before modifying the source bucket.
-            auto& destination=cells_[next];
-            auto const new_slot=destination.size();
-            destination.push_back(i);
-            auto bucket=cells_.find(previous);
-            if (bucket!=cells_.end()) {
-                auto& indices=bucket->second;
-                auto const slot=object_slots_[i];
-                auto const moved=indices.back();
-                indices[slot]=moved;
-                object_slots_[moved]=slot;
-                indices.pop_back();
-                if (indices.empty()) cells_.erase(bucket);
-            }
-            object_slots_[i]=new_slot;
-            object_cells_[i]=next;
-        }
-        objects_[i].position=live_scene.objects[i].position;
-    }
-}
-
-std::vector<std::size_t> SceneSpatialIndex::query_box(Vector3 minimum, Vector3 maximum) const
-{
-    if (!finite(minimum) || !finite(maximum) || !ordered(minimum,maximum))
-        throw std::invalid_argument("Invalid scene bounding box query");
-    std::vector<std::size_t> result;
-    auto matches=[&](std::size_t index) {
-        auto const& object=objects_[index];
-        auto const half=object.half_extent;
-        auto const pad=Vector3{half,half,half};
-        if (box_overlaps(minimum,maximum,subtract(object.position,pad),
-                          add(object.position,pad)))
-            result.push_back(index);
-    };
-    auto const low_x=grid_coord(minimum.x-maximum_extent_,grid_size_);
-    auto const high_x=grid_coord(maximum.x+maximum_extent_,grid_size_);
-    auto const low_z=grid_coord(minimum.z-maximum_extent_,grid_size_);
-    auto const high_z=grid_coord(maximum.z+maximum_extent_,grid_size_);
-    std::int64_t count=(static_cast<std::int64_t>(high_x)-low_x+1) *
-                       (static_cast<std::int64_t>(high_z)-low_z+1);
-    if (count > static_cast<std::int64_t>(cells_.size())*4+32) {
-        for (size_t i=0;i<objects_.size();++i) matches(i);
-    } else {
-        for (int64_t x=low_x;x<=high_x;++x)
-            for (int64_t z=low_z;z<=high_z;++z) {
-                auto const bucket=cells_.find({static_cast<int>(x),static_cast<int>(z)});
-                if (bucket!=cells_.end())
-                    for (auto idx:bucket->second) matches(idx);
-            }
-    }
-    std::sort(result.begin(),result.end());
-    return result;
-}
-
-std::vector<std::size_t> SceneSpatialIndex::query_sphere(Vector3 center, float radius) const
-{
-    if (!finite(center) || !std::isfinite(radius) || radius < 0.f ||
-        radius > 1000000.f)
-        throw std::invalid_argument("Invalid scene sphere query");
-    auto const r=Vector3{radius,radius,radius};
-    auto candidates=query_box(subtract(center,r),add(center,r));
-    candidates.erase(std::remove_if(candidates.begin(),candidates.end(),
-        [&](std::size_t index) {
-            auto const& object=objects_[index];
-            auto const half=object.half_extent;
-            auto const pad=Vector3{half,half,half};
-            return box_distance_sq(center,subtract(object.position,pad),
-                                    add(object.position,pad)) > radius*radius;
-        }),candidates.end());
-    return candidates;
-}
 
 bool SceneWorld::authored_pawn(std::size_t index) const noexcept {
     if(scene_.version<3)return scene_pawn::is_pawn(scene_,scene_.objects[index]);
@@ -479,8 +315,9 @@ void SceneWorld::update_cell_selection(Vector3 position,Vector3 predicted)
         if(cell_bounds_index_) {
             cell_bounds_index_->query_sphere_into(
                 position,scene_.streaming.load_radius,nearby_cells_);
-            cell_bounds_index_->query_sphere_into(
-                predicted,scene_.streaming.load_radius,nearby_cells_);
+            if (!equal(position, predicted))
+                cell_bounds_index_->query_sphere_into(
+                    predicted,scene_.streaming.load_radius,nearby_cells_);
         }
         std::sort(nearby_cells_.begin(),nearby_cells_.end());
         nearby_cells_.erase(
@@ -642,7 +479,7 @@ void SceneWorld::update(Vector3 camera_position,Vector3 camera_velocity,
     // Interior visibility is a graph traversal over open portals. Explicit
     // current_room selects a connected component; empty means no restriction.
     std::unordered_set<std::string> accessible;
-    if (!current_room.empty()) {
+    auto collect_connected_rooms = [&] {
         std::deque<std::string> pending;
         accessible.insert(current_room);
         pending.push_back(current_room);
@@ -668,7 +505,7 @@ void SceneWorld::update(Vector3 camera_position,Vector3 camera_velocity,
                     pending.push_back(*next);
             }
         }
-    }
+    };
 
     // Recursively restrict each downstream portal by the aperture already
     // traversed. Distinct camera-to-room paths have distinct clip volumes;
@@ -697,16 +534,16 @@ void SceneWorld::update(Vector3 camera_position,Vector3 camera_velocity,
                    node.traversed.end())continue;
                 auto const& portal=scene_.portals[id];
                 if(!portal.open)continue;
-                if(!portal_intersects_clip(portal,node.clip)) {
+                auto const outline = portal_polygons_.find(portal.name);
+                auto const* vertices = outline == portal_polygons_.end() ? nullptr : &outline->second;
+                if(!portal_intersects_clip(portal,node.clip,vertices)) {
                     ++diagnostics_.portals_frustum_rejected;
                     continue;
                 }
                 auto const& target=portal.room_a==node.room?
                     portal.room_b:portal.room_a;
                 clipped_rooms.insert(target);
-                auto const outline=portal_polygons_.find(portal.name);
-                auto side_planes=portal_aperture_planes(portal,camera_position,
-                    outline==portal_polygons_.end()?nullptr:&outline->second);
+                auto side_planes=portal_aperture_planes(portal,camera_position,vertices);
                 auto child=node.clip;
                 child.insert(child.end(),side_planes.begin(),side_planes.end());
                 auto used=node.traversed;
@@ -716,7 +553,10 @@ void SceneWorld::update(Vector3 camera_position,Vector3 camera_velocity,
             }
         }
         // Fail open on path explosion rather than silently deleting rooms.
-        if(!overflow)accessible=std::move(clipped_rooms);
+        if (overflow) collect_connected_rooms();
+        else accessible=std::move(clipped_rooms);
+    } else if (!current_room.empty()) {
+        collect_connected_rooms();
     }
 
     resident_indices_.clear();
