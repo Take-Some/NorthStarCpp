@@ -7,6 +7,7 @@ const file=path.join(__dirname,"../engine/northstarcpp/resources/sharedAssets/ap
 const calls=[];
 const engine={ai:{navigation:{
     moveTo(...args){calls.push(["moveTo",...args]);return true;},
+    setGroup(...args){calls.push(["setGroup",...args]);return true;},
     stop(id){calls.push(["stop",id]);return false;},
     isMoving(id){calls.push(["isMoving",id]);return true;}
 }}};
@@ -25,7 +26,17 @@ assert.deepEqual(calls,[["moveTo","42",1,2,3],["moveTo","9",0,1,10],
 assert.throws(()=>Navigation.moveTo(42,{x:1,y:2,z:3}),/stable positive Pawn ID/);
 assert.throws(()=>Navigation.stop({id:"9",alive:false}),/living Pawn/);
 assert.throws(()=>Navigation.moveTo("9",{x:Infinity,y:0,z:0}),/finite number/);
+assert.equal(Navigation.setGroup("10",["9",{id:"42",alive:true}],{formation:"pairs",spacing:2}),true);
+assert.deepEqual(calls.pop(),["setGroup","10","pairs",2,"9","42"]);
+assert.equal(Navigation.setGroup("10",[]),true);
+assert.deepEqual(calls.pop(),["setGroup","10","column",1.6]);
+assert.throws(()=>Navigation.setGroup("10",["9","9"]),/distinct/);
+assert.throws(()=>Navigation.setGroup("10",["10"]),/distinct/);
+assert.throws(()=>Navigation.setGroup("10",new Array(9).fill("9")),/eight/);
+assert.throws(()=>Navigation.setGroup("10",["9"],{formation:"circle"}),/formation/);
+assert.throws(()=>Navigation.setGroup("10",["9"],{spacing:0}));
 engine.ai.navigation=null;
+assert.throws(()=>Navigation.setGroup("10",[]),/ai.navigation.setGroup/);
 assert.equal(Navigation.available(),false);
 assert.throws(()=>Navigation.moveTo("9",{x:1,y:2,z:3}),/ai.navigation.moveTo/);
 console.log("PASS Navigation: native-only delegation, validation, capability errors");

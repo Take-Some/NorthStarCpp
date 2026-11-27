@@ -477,6 +477,10 @@ declare module "@northstar/engine" {
         static moveTo(entity:string | Entity | AuthoredEntityHandle,
             destination:Vector3):boolean;
         static stop(entity:string | Entity | AuthoredEntityHandle):boolean;
+        /** Replace the ordered followers, or pass [] to disband the group. */
+        static setGroup(leader:string | Entity | AuthoredEntityHandle,
+            followers:ReadonlyArray<string | Entity | AuthoredEntityHandle>,
+            options?:{formation?:"column"|"pairs"|"wedge",spacing?:number}):boolean;
         static isMoving(entity:string | Entity | AuthoredEntityHandle):boolean;
     }
 

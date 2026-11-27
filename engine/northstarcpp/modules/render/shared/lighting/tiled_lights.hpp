@@ -1,5 +1,5 @@
 #pragma once
-// Conservative CPU tile classification for the native D3D12 deferred resolve.
+// Conservative CPU tile classification for D3D12 and Vulkan deferred lighting.
 // Each screen-space tile stores its candidate lights. No depth-based rejection:
 // a partially visible sphere must never disappear behind a depth discontinuity.
 #include <northstarcpp/render_lights_api.h>
@@ -48,6 +48,54 @@ inline TileVec3 unproject_ray(const std::array<float,16>& inverse_vp,
     return normalized(TileVec3{result[0]/result[3],result[1]/result[3],
                                result[2]/result[3]}-eye);
 }
+inline bool tile_light_is_global(NorthStarRenderLight const& light) noexcept {
+    return light.direction_cone[3] <= NORTHSTARCPP_LIGHT_DIRECTIONAL_TAG;
+}
+
+struct TileLightFrustum {
+    TileVec3 center;
+    std::array<TileVec3,4> sides;
+
+    bool intersects(TileVec3 light, double radius) const {
+        if (dot(center, light) < -radius)
+            return false;
+        for (const auto& side : sides)
+            if (dot(side, light) < -radius)
+                return false;
+        return true;
+    }
+};
+
+inline TileLightFrustum tile_light_frustum(TileVec3 tl, TileVec3 tr, TileVec3 br, TileVec3 bl) {
+    TileLightFrustum frustum{
+        normalized({tl.x+tr.x+br.x+bl.x, tl.y+tr.y+br.y+bl.y, tl.z+tr.z+br.z+bl.z}),
+        {normalized(cross(tl,tr)), normalized(cross(tr,br)),
+         normalized(cross(br,bl)), normalized(cross(bl,tl))}
+    };
+    for (auto& side : frustum.sides)
+        if (dot(side, frustum.center) < 0)
+            side = {-side.x, -side.y, -side.z};
+    return frustum;
+}
+
+// Bound the actual inward-facing normals across a row, including its partial
+// edge tile. The largest possible dot product is attained at a box corner.
+// If that corner rejects a sphere, every corresponding tile plane rejects it.
+struct TilePlaneBounds {
+    TileVec3 low, high;
+
+    void include(TileVec3 n) {
+        low = {std::min(low.x,n.x), std::min(low.y,n.y), std::min(low.z,n.z)};
+        high = {std::max(high.x,n.x), std::max(high.y,n.y), std::max(high.z,n.z)};
+    }
+    bool rejects(TileVec3 light, double radius) const {
+        TileVec3 const corner{light.x < 0 ? low.x : high.x,
+                              light.y < 0 ? low.y : high.y,
+                              light.z < 0 ? low.z : high.z};
+        return dot(corner, light) < -radius;
+    }
+};
+
 inline TileLightGrid build_tile_lights(
     std::uint32_t width,std::uint32_t height,
     std::array<float,16> const& inverse_vp,
@@ -76,7 +124,7 @@ inline TileLightGrid build_tile_lights(
     std::vector<PreparedLight> prepared(count);
     for(std::uint32_t l=0;l<count;++l) {
         auto const& light=lights[l];
-        prepared[l].global=light.direction_cone[3]<=-2.f;
+        prepared[l].global=tile_light_is_global(light);
         if(!prepared[l].global) {
             prepared[l].center_to_light={
                 double(light.position_range[0])-eye.x,
@@ -85,62 +133,51 @@ inline TileLightGrid build_tile_lights(
             prepared[l].radius=light.position_range[3];
         }
     }
-    // Cache rays at the tile grid corners: avoid redundant inverse matrix
-    // multiplication for every tile/light pair.
-    std::vector<TileVec3> rays(static_cast<std::size_t>(grid.columns+1)*(grid.rows+1));
-    for(std::uint32_t ty=0;ty<=grid.rows;++ty) {
-        double y=1.-2.*std::min(ty*light_tile_width,height)/double(height);
-        for(std::uint32_t tx=0;tx<=grid.columns;++tx) {
-            double x=2.*std::min(tx*light_tile_width,width)/double(width)-1.;
-            rays[static_cast<std::size_t>(ty)*(grid.columns+1)+tx]=
-                unproject_ray(inverse_vp,eye,x,y);
+    std::vector<TileVec3> top(grid.columns + 1), bottom(grid.columns + 1);
+    auto fill_rays = [&](std::vector<TileVec3>& rays, std::uint32_t row) {
+        double const y = 1. - 2. * std::min(row * light_tile_width, height) / double(height);
+        for (std::uint32_t x = 0; x <= grid.columns; ++x) {
+            double const nx = 2. * std::min(x * light_tile_width, width) / double(width) - 1.;
+            rays[x] = unproject_ray(inverse_vp, eye, nx, y);
         }
-    }
-    for(std::uint32_t ty=0;ty<grid.rows;++ty)
-        for(std::uint32_t tx=0;tx<grid.columns;++tx) {
-            std::size_t i=static_cast<std::size_t>(ty)*(grid.columns+1)+tx;
-            auto const tl=rays[i],tr=rays[i+1];
-            auto const bl=rays[i+grid.columns+1],br=rays[i+grid.columns+2];
-            TileVec3 const center=normalized({tl.x+tr.x+br.x+bl.x,
-                                              tl.y+tr.y+br.y+bl.y,
-                                              tl.z+tr.z+br.z+bl.z});
-            TileVec3 const sides[4]{
-                normalized(cross(tl,tr)),normalized(cross(tr,br)),
-                normalized(cross(br,bl)),normalized(cross(bl,tl))};
-            auto const offset=(static_cast<std::size_t>(ty)*grid.columns+tx)*light_tile_stride;
-            auto* slot=grid.indices.data()+offset;
-            for(std::uint32_t l=0;l<count;++l) {
-                auto const& prepared_light=prepared[l];
-                // Global directional and sky lights intersect EVERY screen tile.
-                if(prepared_light.global) {
-                    if(slot[0]==max_lights_per_tile) {
-                        slot[0]=overflow_light_tile;
-                        ++grid.fallback_tiles;
-                        break;
-                    }
-                    slot[1+slot[0]++]=l;
+    };
+    fill_rays(top, 0);
+    std::vector<TileLightFrustum> frusta(grid.columns);
+    for (std::uint32_t y = 0; y < grid.rows; ++y) {
+        fill_rays(bottom, y + 1);
+        for (std::uint32_t x = 0; x < grid.columns; ++x)
+            frusta[x] = tile_light_frustum(top[x], top[x+1], bottom[x+1], bottom[x]);
+        top.swap(bottom);
+
+        TilePlaneBounds upper{frusta.front().sides[0], frusta.front().sides[0]};
+        TilePlaneBounds lower{frusta.front().sides[2], frusta.front().sides[2]};
+        for (const auto& f : frusta) {
+            upper.include(f.sides[0]);
+            lower.include(f.sides[2]);
+        }
+
+        auto* row = grid.indices.data() + std::size_t(y) * grid.columns * light_tile_stride;
+        std::uint32_t remaining = grid.columns;
+        for (std::uint32_t index = 0; index < count && remaining; ++index) {
+            const auto& light = prepared[index];
+            auto const offset = light.center_to_light;
+            if (!light.global && (upper.rejects(offset, light.radius) || lower.rejects(offset, light.radius)))
+                continue;
+            for (std::uint32_t x = 0; x < grid.columns; ++x) {
+                auto* slot = row + std::size_t(x) * light_tile_stride;
+                if (*slot == overflow_light_tile ||
+                    (!light.global && !frusta[x].intersects(offset, light.radius)))
                     continue;
-                }
-                TileVec3 const center_to_light=prepared_light.center_to_light;
-                double const radius=prepared_light.radius;
-                if(dot(center,center_to_light)<-radius)continue;
-                bool outside=false;
-                for(auto side:sides) {
-                    // Side normals are oriented to the center ray.
-                    if(dot(side,center)<0)side={-side.x,-side.y,-side.z};
-                    if(dot(side,center_to_light)<-radius) {
-                        outside=true;break;
-                    }
-                }
-                if(outside)continue;
-                if(slot[0]==max_lights_per_tile) {
-                    slot[0]=overflow_light_tile;
+                if (*slot == max_lights_per_tile) {
+                    *slot = overflow_light_tile;
                     ++grid.fallback_tiles;
-                    break;
+                    --remaining;
+                } else {
+                    slot[1 + (*slot)++] = index;
                 }
-                slot[1+slot[0]++]=l;
             }
         }
+    }
     return grid;
 }
 }

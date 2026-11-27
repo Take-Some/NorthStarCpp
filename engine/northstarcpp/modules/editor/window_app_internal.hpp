@@ -57,6 +57,7 @@
 #include <northstarcpp/navigation_navmesh.hpp>
 #include <northstarcpp/navigation_work_budget.hpp>
 #include <northstarcpp/navigation_crowd.hpp>
+#include <northstarcpp/navigation_formation.hpp>
 #include <northstarcpp/player_animation_controller.hpp>
 #include <northstarcpp/fps_game.hpp>
 #include <northstarcpp/fps_weapon_effects.hpp>

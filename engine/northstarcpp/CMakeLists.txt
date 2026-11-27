@@ -5170,7 +5170,7 @@ add_executable(northstarcpp_fps_assets_smoke "${PROJECT_SOURCE_DIR}/tests/fps_as
     set_target_properties(northstarcpp_camera_view_target_gpu_smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     add_test(NAME northstarcpp_camera_view_target_gpu
-        COMMAND "$<TARGET_FILE:northstarcpp_camera_view_target_gpu_smoke>")
+        COMMAND "$<TARGET_FILE:northstarcpp_camera_view_target_gpu_smoke>" "${NORTHSTARCPP_SHARED_ASSET_ROOT}")
     set_tests_properties(northstarcpp_camera_view_target_gpu PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 90 RUN_SERIAL TRUE)
     add_executable(northstarcpp_camera_cutscene_gpu_smoke

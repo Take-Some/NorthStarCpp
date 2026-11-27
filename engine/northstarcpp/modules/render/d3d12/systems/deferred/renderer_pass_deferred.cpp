@@ -109,18 +109,21 @@ void RendererState::record_deferred_pass(FramePassContext& context) {
             if(!dynamic_lights.empty()) {
                 if(!dynamic_light_bytes||!tile_index_bytes)
                     throw std::runtime_error("Tiled lighting upload not initialized");
-                bool const dirty=tile_light_cache.update(width,height,inverse,
+                auto const uploads=tile_light_cache.update(width,height,inverse,
                     {eye.x,eye.y,eye.z},dynamic_lights.data(),
                     static_cast<std::uint32_t>(dynamic_lights.size()));
-                if(dirty) {
+                if(uploads.indices) {
                     auto const& grid=tile_light_cache.grid();
-                    if(grid.indices.size()!=tile_buffer_entries)
+                    if(grid.indices.size()!=tile_buffer_entries) {
+                        tile_light_cache.invalidate();
                         throw std::runtime_error("Tiled lighting SRV size mismatch");
-                    std::memcpy(dynamic_light_bytes,dynamic_lights.data(),
-                        dynamic_lights.size()*sizeof(NorthStarRenderLight));
+                    }
                     std::memcpy(tile_index_bytes,grid.indices.data(),
                         grid.indices.size()*sizeof(std::uint32_t));
                 }
+                if(uploads.light_records)
+                    std::memcpy(dynamic_light_bytes,dynamic_lights.data(),
+                        dynamic_lights.size()*sizeof(NorthStarRenderLight));
             }
             ID3D12DescriptorHeap* lighting_heaps[]{deferred_srvs.Get()};
             commands->SetDescriptorHeaps(1,lighting_heaps);

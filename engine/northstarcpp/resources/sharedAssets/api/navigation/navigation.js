@@ -20,6 +20,23 @@
             return Boolean(engine.ai.navigation.moveTo(
                 id, destination.x, destination.y, destination.z));
         }
+        // Followers keep their array-order slots until the roster is replaced.
+        // An empty roster disbands the group. moveTo/stop detach a single follower.
+        static setGroup(leader, followers, {formation="column", spacing=1.6}={}) {
+            const id=Navigation.#entityId(leader);
+            if(!Array.isArray(followers) || followers.length>8)
+                throw new RangeError("A group supports up to eight followers");
+            if(!["column","pairs","wedge"].includes(formation))
+                throw new RangeError("Unknown NPC formation");
+            Contracts.number(spacing,"Formation spacing",1,8);
+            const ids=Array.from(followers, actor=>Navigation.#entityId(actor));
+            if(ids.includes(id) || new Set(ids).size!==ids.length)
+                throw new RangeError("Group leader and followers must be distinct");
+            const service=engine.ai?.navigation;
+            if(typeof service?.setGroup!=="function")
+                throw new EngineCapabilityError("ai.navigation.setGroup");
+            return Boolean(service.setGroup(id,formation,spacing,...ids));
+        }
         static stop(entity) {
             const id = Navigation.#entityId(entity);
             const stop = engine.ai?.navigation?.stop;

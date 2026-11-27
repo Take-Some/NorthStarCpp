@@ -359,26 +359,78 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
             if(script_ai_controllers.size()>=256 &&
                !script_ai_controllers.count(pawn))
                 throw std::length_error("Too many active AI controllers");
-            auto [it,inserted]=script_ai_controllers.try_emplace(pawn);
+            auto it=script_ai_controllers.find(pawn);
+            if(it==script_ai_controllers.end())
+                it=script_ai_controllers.emplace(pawn,make_ai_controller(pawn)).first;
             auto& npc=it->second;
-            if(inserted) {
-                npc.controller.possess(preview->scene(),pawn);
-                if(auto const layout=player_blueprint::layout(preview->scene(),pawn);
-                   layout && layout->mesh) {
-                    npc.mesh_id=layout->mesh;
-                    npc.animation.emplace(player_blueprint::animation(
-                        preview->scene(),layout->mesh));
+            npc.follow.reset();
+            if(npc.controller.move_to(desired))npc.reset_route();
+            return std::string("true");
+        });
+        runtime.bind("engine.ai.navigation","setGroup",[this](std::string_view json) {
+            auto const args=script_args(json);
+            if(!preview || !preview->supports_ai_motor() || !scripted_game ||
+               args.size()<3 || args.size()>3+navigation::max_formation_followers)
+                throw std::invalid_argument("setGroup requires a leader and up to eight followers");
+            const auto id=[](std::string const& text)->std::uint64_t {
+                if(text.empty() || text.front()=='0' ||
+                   text.find_first_not_of("0123456789")!=std::string::npos)
+                    throw std::invalid_argument("Invalid group Pawn ID");
+                return std::stoull(text);
+            };
+            const auto leader=id(args[0]);
+            navigation::Formation shape;
+            if(args[1]=="column")shape=navigation::Formation::Column;
+            else if(args[1]=="pairs")shape=navigation::Formation::Pairs;
+            else if(args[1]=="wedge")shape=navigation::Formation::Wedge;
+            else throw std::invalid_argument("Unknown NPC formation");
+            const auto spacing=static_cast<float>(script_number(args[2]));
+            if(!std::isfinite(spacing) || spacing<1.f || spacing>8.f)
+                throw std::invalid_argument("Formation spacing must be 1..8 metres");
+            auto const& scene=preview->scene();
+            const auto leader_index=gameplay::entity_index(scene,leader);
+            if(args.size()>3 && (!leader_index || !gameplay::valid_controller_pawn(scene,leader)))
+                throw std::invalid_argument("Group leader must be a live Pawn");
+
+            std::vector<std::uint64_t> members;
+            for(std::size_t i=3;i<args.size();++i) {
+                const auto pawn=id(args[i]);
+                if(pawn==leader || pawn==preview->controlled_entity() ||
+                   std::find(members.begin(),members.end(),pawn)!=members.end() ||
+                   !gameplay::valid_controller_pawn(scene,pawn))
+                    throw std::invalid_argument("Group followers must be distinct NPC Pawns");
+                members.push_back(pawn);
+            }
+            auto member=[&](std::uint64_t pawn) {
+                return std::find(members.begin(),members.end(),pawn)!=members.end();
+            };
+            for(auto const& [pawn,npc]:script_ai_controllers) {
+                if(members.empty() || !npc.follow || npc.follow->leader==leader)continue;
+                if(pawn==leader || member(pawn) || member(npc.follow->leader))
+                    throw std::invalid_argument("Pawn already belongs to another group");
+            }
+            // Prepare every controller before publishing a replacement roster.
+            decltype(script_ai_controllers) added;
+            for(auto pawn:members)
+                if(!script_ai_controllers.count(pawn))added.emplace(pawn,make_ai_controller(pawn));
+            if(script_ai_controllers.size()+added.size()>256)
+                throw std::length_error("Too many active AI controllers");
+            script_ai_controllers.reserve(script_ai_controllers.size()+added.size());
+            script_ai_controllers.merge(added);
+            for(auto& [pawn,npc]:script_ai_controllers) {
+                if(npc.follow && npc.follow->leader==leader && !member(pawn)) {
+                    npc.follow.reset();
+                    npc.controller.stop();
+                    npc.reset_route();
                 }
             }
-            // Identical moveTo commands do not discard an in-flight NavMesh
-            // build. Only an actual goal change invalidates the cached route.
-            if(npc.controller.move_to(desired)) {
-                npc.navmesh.reset();
-                npc.path.clear();
-                npc.path_cursor=0;
-                npc.route_failed=false;
-                npc.replanning_delay=0.f;
-                npc.stall_seconds=0.f;
+            for(std::size_t i=0;i<members.size();++i) {
+                auto& npc=script_ai_controllers.at(members[i]);
+                if(npc.follow && npc.follow->leader==leader && npc.follow->index==i &&
+                   npc.follow->shape==shape && npc.follow->spacing==spacing)continue;
+                npc.follow=navigation::FormationSlot{leader,*leader_index,shape,i,spacing};
+                npc.controller.stop();
+                npc.reset_route();
             }
             return std::string("true");
         });
@@ -392,6 +444,8 @@ void App::configure_script_bindings(ScriptRuntime& runtime) {
             auto it=script_ai_controllers.find(pawn);
             if(it==script_ai_controllers.end())return std::string("false");
             if(it->second.motor_active)preview->clear_ai_move_intent(pawn);
+            it->second.follow.reset();
+            it->second.reset_route();
             it->second.controller.stop();
             it->second.motor_active=false;
             return std::string("true");

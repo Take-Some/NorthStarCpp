@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "presets": [
+    {
+      "source": "cinematic.intro_wide",
+      "priority": 10,
+      "position": {
+        "x": 0,
+        "y": 4,
+        "z": -8
+      },
+      "rotation": {
+        "yaw_degrees": 0,
+        "pitch_degrees": -12
+      }
+    },
+    {
+      "source": "cinematic.inspect",
+      "priority": 20,
+      "position": {
+        "x": 3,
+        "y": 2,
+        "z": -2
+      },
+      "rotation": {
+        "yaw_degrees": -30,
+        "pitch_degrees": -6
+      }
+    }
+  ]
+}

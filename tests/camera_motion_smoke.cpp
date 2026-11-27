@@ -128,6 +128,47 @@ int main() {
         require(visible.position.z>-2.f,
                 "Visible collidable Scene V3 actor did not obstruct camera");
 
+        // Legacy scenes can have zero node IDs. Ignoring one object by index
+        // must still leave unrelated root-level walls in the collision set.
+        Scene legacy;
+        qa::append(legacy,{"Pawn",{0.f,0.f,0.f},1.f,0xffffff,false,0.f});
+        qa::append(legacy,{"Wall",{0.f,1.f,-1.5f},2.f,0xffffff,false,0.f});
+        legacy.objects[0].node.id=legacy.objects[1].node.id=0;
+        legacy.objects[1].node.parent=0;
+        CameraTarget owner=player();
+        owner.ignore_object=0;
+        ignored.cut();
+        require(ignored.update(0.f,owner,&legacy).position.z>-2.f,
+                "Ignoring an unnumbered Pawn also ignored a root-level wall");
+
+        // A turn can leave the desired arm clear while the smoothed arm
+        // cuts diagonally through a wall between its previous and new paths.
+        CameraSettings turning_settings=obstructed_settings;
+        turning_settings.follow_smoothing=.14427f;
+        CameraDirector turning(turning_settings);
+        turning.set_mode(CameraMode::third_person,0.f);
+        Scene corner;
+        auto turning_target=player();
+        turning.update(0.f,turning_target,&corner);
+        qa::append(corner,{"Corner",{-1.f,1.3f,-1.f},.6f,0xffffff,false,0.f});
+        turning_target.yaw=1.5707963f;
+        auto turned=turning.update(.1f,turning_target,&corner);
+        require(turned.position.x>-.72f && turned.position.z>-.72f &&
+                turned.position.x<-.6f && turned.position.z<-.6f,
+                "Follow smoothing skipped collision on a different arm path");
+
+        // At rest the eye clears the wall. Only the shake displacement hits it.
+        CameraDirector shaking(obstructed_settings),unblocked(obstructed_settings);
+        Scene side_wall;
+        qa::append(side_wall,{"Side wall",{.55f,1.2f,0.f},.8f,0xffffff,false,0.f});
+        shaking.shake(.8f,.5f);
+        unblocked.shake(.8f,.5f);
+        auto shaken=shaking.update(1.f/60.f,player(),&side_wall);
+        auto free_shake=unblocked.update(1.f/60.f,player());
+        require(free_shake.position.x>.3f && shaken.position.x>0.f &&
+                shaken.position.x<.15f && shaking.pose().position.x==0.f,
+                "Camera shake crossed a wall or changed the gameplay eye");
+
         CameraKeyframe first,second;
         first.seconds=0.f;
         first.pose.position={1.f,3.f,5.f};

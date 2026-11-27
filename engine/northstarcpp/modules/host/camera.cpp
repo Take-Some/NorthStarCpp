@@ -13,6 +13,7 @@
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <sstream>
+#include <string_view>
 #include <northstarcpp/collision_queries.hpp>
 #include <algorithm>
 #include <cctype>
@@ -41,10 +42,9 @@ float distance(Vector3 const& a, Vector3 const& b) {
 }
 // Closed-form critically damped spring: invariant for fixed targets.
 void critically_damped(float& x,float& velocity,float goal,float omega,
-                       float dt) noexcept {
+                       float dt,float decay) noexcept {
     float const offset=x-goal;
     float const impulse=(velocity+omega*offset)*dt;
-    float const decay=std::exp(-omega*dt);
     x=goal+(offset+impulse)*decay;
     velocity=(velocity-omega*impulse)*decay;
 }
@@ -516,43 +516,34 @@ Vector3 CameraDirector::clip_line_of_sight(Vector3 pivot, Vector3 wanted,
     float const length=distance(pivot,wanted);
     if (length<1e-5f) return pivot;
     Vector3 const direction{ray.x/length,ray.y/length,ray.z/length};
+    Vector3 const low{std::min(pivot.x,wanted.x),std::min(pivot.y,wanted.y),
+                      std::min(pivot.z,wanted.z)};
+    Vector3 const high{std::max(pivot.x,wanted.x),std::max(pivot.y,wanted.y),
+                       std::max(pivot.z,wanted.z)};
+    auto const owner_id=ignore<world.objects.size()?world.objects[ignore].node.id:0;
     float nearest=length;
     for (std::size_t i=0;i<world.objects.size();++i) {
         if (i==ignore) continue;
         auto const& obj=world.objects[i];
         // Ignore the possessed Pawn own visual, not its world collision.
-        if(ignore<world.objects.size() &&
-           obj.node.parent==world.objects[ignore].node.id)continue;
+        if(owner_id && obj.node.parent==owner_id)continue;
         if (world.version==3 && (!obj.node.visible || !obj.node.collision))
             continue;
         if (!finite(obj.position) || !finite(obj.size) || obj.size<=0.f) continue;
-        // Cheap conservative bound rejects distant actors before creating
-        // their AABB or entering narrow-phase ray/box intersection. This is
-        // valuable for large streamed cities when the physics provider is
-        // temporarily unavailable during editor or startup previews.
+        // The swept segment cannot touch an expanded actor box if their
+        // intervals are disjoint on any world axis.
         float const r=obj.size*.5f+settings_.collision_radius;
-        float const sphere=1.7320508075688772f*r;
-        Vector3 const center{obj.position.x,
-            obj.position.y+obj.size*.5f,obj.position.z};
-        Vector3 const relative=delta(center,pivot);
-        float const along=relative.x*direction.x+
-                          relative.y*direction.y+
-                          relative.z*direction.z;
-        if (along < -sphere || along > nearest+sphere)continue;
-        float const perpendicular_squared=std::max(0.f,
-            relative.x*relative.x+relative.y*relative.y+
-            relative.z*relative.z-along*along);
-        if(perpendicular_squared>sphere*sphere)continue;
+        auto const& p=obj.position;
+        if(p.x-r>high.x || p.x+r<low.x || p.z-r>high.z || p.z+r<low.z ||
+           p.y-settings_.collision_radius>high.y ||
+           p.y+obj.size+settings_.collision_radius<low.y)continue;
         math::aabb bounds;
-        bounds.min={obj.position.x-r,
-                    obj.position.y-settings_.collision_radius,
-                    obj.position.z-r};
-        bounds.max={obj.position.x+r,
-                    obj.position.y+obj.size+settings_.collision_radius,
-                    obj.position.z+r};
+        bounds.min={p.x-r,p.y-settings_.collision_radius,p.z-r};
+        bounds.max={p.x+r,p.y+obj.size+settings_.collision_radius,p.z+r};
         auto const hit=collision::ray_box_entry(bounds,pivot,direction,nearest);
         if (hit) nearest=std::min(nearest,std::max(0.f,*hit-settings_.collision_padding));
     }
+    if(nearest==length)return wanted;
     return {pivot.x+direction.x*nearest,pivot.y+direction.y*nearest,
             pivot.z+direction.z*nearest};
 }
@@ -671,18 +662,17 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
         throw std::invalid_argument(
             std::string("Camera pre-collision pose: ")+error.what());
     }
-    auto clip_physics = [&](Vector3 const& desired_position) {
-        auto const ray=delta(desired_position,pivot);
-        float const length=distance(desired_position,pivot);
-        if(length<1.0e-5f) return pivot;
-        auto const hit=physics->sweep_sphere(pivot,desired_position,
-            settings_.collision_radius,t.ignore_object);
-        if(!hit) return desired_position;
-        float const fraction=std::clamp(hit->fraction -
-            settings_.collision_padding/length,0.f,1.f);
-        return Vector3{pivot.x+ray.x*fraction,
-                       pivot.y+ray.y*fraction,
-                       pivot.z+ray.z*fraction};
+    auto clip_segment = [&](Vector3 const& start,Vector3 const& end) {
+        if(!physics)return clip_line_of_sight(start,end,*world,t.ignore_object);
+        auto const ray=delta(end,start);
+        float const length=distance(end,start);
+        if(length<1.e-5f)return start;
+        // Physics requires a positive sphere. Use a millimetre probe for a zero-radius arm.
+        auto const radius=settings_.collision_radius>0.f?settings_.collision_radius:.001f;
+        auto const hit=physics->sweep_sphere(start,end,radius,t.ignore_object);
+        if(!hit)return end;
+        float const fraction=std::clamp(hit->fraction-settings_.collision_padding/length,0.f,1.f);
+        return Vector3{start.x+ray.x*fraction,start.y+ray.y*fraction,start.z+ray.z*fraction};
     };
     // A first-person target sits at the eye. Its zero arm distance must not
     // squash the intermediate third-to-first dolly into an immediate cut.
@@ -694,22 +684,8 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
         transition_source_mode_==CameraMode::third_person;
     if (has_collision && (physics || world)) {
         Vector3 const requested=wanted.position;
-        if (physics)
-            wanted.position=clip_physics(wanted.position);
-        else {
-            auto const requested_position=wanted.position;
-            wanted.position=clip_line_of_sight(
-                pivot,wanted.position,*world,t.ignore_object);
-            if(!finite(wanted.position)) {
-                std::ostringstream detail;
-                detail<<"Camera fallback collision returned non-finite position"
-                      <<" pivot="<<pivot.x<<","<<pivot.y<<","<<pivot.z
-                      <<" requested="<<requested_position.x<<","
-                      <<requested_position.y<<","<<requested_position.z
-                      <<" occluders="<<world->objects.size();
-                throw std::invalid_argument(detail.str());
-            }
-        }
+        wanted.position=clip_segment(pivot,requested);
+        ensure(finite(wanted.position),"Camera collision returned a non-finite position");
         float const allowed=distance(pivot,wanted.position);
         if (!initialized_ || collision_limit_<0.f ||
             allowed<collision_limit_) {
@@ -766,16 +742,17 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
             float const frequency=settings_.follow_spring_frequency_hz;
             if (frequency>0.f) {
                 float const omega=2.f*pi*frequency;
+                float const decay=std::exp(-omega*dt);
                 // Apply the analytic spring to the previous authoritative
                 // position, never to an already linearly filtered value:
                 // that would make the response depend on frame subdivision.
                 smoothed.position=follow_pose_.position;
                 critically_damped(smoothed.position.x,follow_velocity_.x,
-                    wanted.position.x,omega,dt);
+                    wanted.position.x,omega,dt,decay);
                 critically_damped(smoothed.position.y,follow_velocity_.y,
-                    wanted.position.y,omega,dt);
+                    wanted.position.y,omega,dt,decay);
                 critically_damped(smoothed.position.z,follow_velocity_.z,
-                    wanted.position.z,omega,dt);
+                    wanted.position.z,omega,dt,decay);
             } else follow_velocity_={0.f,0.f,0.f};
             follow_pose_=smoothed;
         }
@@ -792,11 +769,11 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
     // The FPS desired eye itself has no spring-arm distance to constrain.
     if ((has_collision || returning_from_third) && (physics || world)) {
         auto const attempted=pose_.position;
-        if (physics)
-            pose_.position=clip_physics(pose_.position);
-        else
-            pose_.position=clip_line_of_sight(
-                pivot,pose_.position,*world,t.ignore_object);
+        // The desired endpoint was cleared on this tick, including any boom
+        // shortening. A blended or spring-driven endpoint can lie on another ray.
+        if(returning_from_third || attempted.x!=wanted.position.x ||
+           attempted.y!=wanted.position.y || attempted.z!=wanted.position.z)
+            pose_.position=clip_segment(pivot,attempted);
         auto const length=distance(pivot,pose_.position);
         if (has_collision && collision_limit_>=0.f && length>collision_limit_ &&
             length>1.e-6f) {
@@ -828,7 +805,8 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
         bool has_owner_mesh=false;
         for(auto const& actor:world->objects) {
             if(actor.node.id!=owner.node.id && actor.node.parent!=owner.node.id)continue;
-            auto ref=actor.node.asset.substr(0,actor.node.asset.find('@'));
+            const std::string_view asset=actor.node.asset;
+            const auto ref=asset.substr(0,asset.find('@'));
             if(ref.size()>=4 &&
                (ref.compare(ref.size()-4,4,".ydd")==0 ||
                 ref.compare(ref.size()-4,4,".ydr")==0)) {
@@ -913,9 +891,14 @@ CameraPose CameraDirector::update(float dt, CameraTarget const& t, Scene const* 
         recoil_pitch_*=falloff;
         recoil_yaw_*=falloff;
     }
-    // Camera shake can shift the final eye back inside the head even when
-    // the blended gameplay camera was clear. Clamp the final render pose too.
-    render.position=avoid_owned_character(render.position);
+    // Shake displaces the rendered eye after boom collision. Sweep just the
+    // displacement and recheck owner clearance only when the eye actually moved.
+    if(render.position.x!=pose_.position.x || render.position.y!=pose_.position.y) {
+        if(!selectedShot && !cutscene_ &&
+           (has_collision || mode_==CameraMode::first_person) && (physics || world))
+            render.position=clip_segment(pose_.position,render.position);
+        render.position=avoid_owned_character(render.position);
+    }
     render.director_mode=(selectedShot || cutscene_)?CameraMode::cinematic:mode_;
     // During a third-person orbit (or the blend back to first person),
     // a pitch beyond +/-90 degrees is a valid camera orientation.

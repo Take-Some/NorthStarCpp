@@ -517,18 +517,23 @@ void Renderer::update_deferred_tiles(NorthStarRenderFrame const& frame) {
     };
     std::array<float,3> const eye{
         frame.camera_x,frame.camera_y,frame.camera_z};
-    const bool changed=deferred_tile_cache_.update(
+    const auto uploads=deferred_tile_cache_.update(
         extent_.width,extent_.height,rays,eye,
         dynamic_lights_.empty()?nullptr:dynamic_lights_.data(),
         static_cast<std::uint32_t>(dynamic_lights_.size()));
-    if(!changed)return;
+    if(!uploads.indices)return;
     const auto& indices=deferred_tile_cache_.grid().indices;
     const auto bytes=VkDeviceSize(indices.size())*sizeof(std::uint32_t);
-    if(bytes!=deferred_tile_bytes_)
+    if(bytes!=deferred_tile_bytes_) {
+        deferred_tile_cache_.invalidate();
         throw std::logic_error("Vulkan tiled light GPU buffer size mismatch");
+    }
     void* mapped=nullptr;
-    ensure(vkMapMemory(device_,deferred_tile_memory_,0,bytes,0,&mapped),
-           "vkMapMemory(Vulkan tiled light indices)");
+    const auto result=vkMapMemory(device_,deferred_tile_memory_,0,bytes,0,&mapped);
+    if(result!=VK_SUCCESS) {
+        deferred_tile_cache_.invalidate();
+        ensure(result,"vkMapMemory(Vulkan tiled light indices)");
+    }
     std::memcpy(mapped,indices.data(),std::size_t(bytes));
     vkUnmapMemory(device_,deferred_tile_memory_);
 }

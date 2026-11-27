@@ -132,7 +132,7 @@ int main(int argc,char** argv) {
         namespace fs=std::filesystem;
         AssetManager assets;
         auto content=fs::u8path(argv[1])/
-            "../Projects/NorthStarFirstPersonPlatform/assets";
+            "tests/fixtures/legacy_fps_project/assets";
         assets.mount_directory("",content,100);
         auto authored=load_camera_presets(assets);
         check(authored.size()==2 &&

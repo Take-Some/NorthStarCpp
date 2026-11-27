@@ -168,6 +168,18 @@ struct AppRuntimeState {
         float replanning_delay=0.f;
         bool route_partial=false;
         bool route_failed=false;
+        std::optional<navigation::FormationSlot> follow;
+        float follow_travel_seconds=0.f;
+
+        void reset_route() {
+            navmesh.reset();
+            path.clear();
+            path_cursor=0;
+            route_failed=false;
+            replanning_delay=0.f;
+            stall_seconds=0.f;
+            follow_travel_seconds=0.f;
+        }
     };
     std::unordered_map<std::uint64_t,NpcRuntime> script_ai_controllers;
     navigation::CrowdNeighborhood npc_crowd_neighborhood;

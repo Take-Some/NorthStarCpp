@@ -49,6 +49,25 @@ int main()
         if (pose.position.z < -3.05f || pose.position.z > -1.5f)
             return 3;
 
+        CameraSettings point_settings=settings;
+        point_settings.collision_radius=0.f;
+        CameraDirector point_camera(point_settings);
+        point_camera.set_mode(CameraMode::third_person,0.f);
+        const auto point=point_camera.update(1.f/60.f,target,&scene,&physics);
+        if(point.position.z>=pose.position.z || point.position.z< -3.f)
+            throw std::runtime_error("Zero-radius boom did not reach the mesh wall");
+
+        // Walk up to the same wall and shake sideways into a perpendicular mesh.
+        physics.add_static_mesh(
+            {{.55f,0.f,-3.f},{.55f,0.f,3.f},{.55f,5.f,-3.f},{.55f,5.f,3.f}},
+            {0,1,2,1,3,2});
+        CameraDirector shaken(settings);
+        shaken.shake(1.5f,.5f);
+        const auto displaced=shaken.update(1.f/60.f,target,&scene,&physics);
+        if(displaced.position.x<=0.f || displaced.position.x>.35f ||
+           shaken.pose().position.x!=target.eye.x)
+            throw std::runtime_error("First-person shake passed through a physics wall");
+
         // Rewind and verify that an object moving with the player doesn't
         // force the camera to snap to an invalid/colliding pose.
         camera.reset();

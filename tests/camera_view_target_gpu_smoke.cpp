@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <filesystem>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -57,7 +58,8 @@ void require(bool condition,char const* message) {
     if(!condition)throw std::runtime_error(message);
 }
 }
-int main() {
+int main(int argc,char** argv) {
+    if(argc!=2)return 1;
     HINSTANCE instance=GetModuleHandleW(nullptr);
     WNDCLASSW wc{};
     wc.hInstance=instance;
@@ -76,7 +78,7 @@ int main() {
         scene.version=3;
         scene.name="Camera View Target real-GPU QA";
         const auto character=northstarcpp::player_blueprint::create(
-            scene,"QA Pawn",{0.f,0.f,-2.f},"models/qa_pawn.ydd");
+            scene,"QA Pawn",{0.f,0.f,-2.f},"characters/humanoid/variants/female_urban_01/models/female_body_base.ydd");
         northstarcpp::SceneObject view;
         view.node.id=98765001;
         view.name="View Target";
@@ -113,6 +115,7 @@ int main() {
         target.yaw=0.f;
         director.update(0.f,target,&physics.scene(),&physics);
         northstarcpp::Viewport viewport(hwnd,false);
+        viewport.set_asset_sources(std::filesystem::u8path(argv[1]));
         auto gpuCapture=[&]() {
             auto frame=viewport.read_scene_frame_capture();
             if(!frame || !frame->width || !frame->height ||

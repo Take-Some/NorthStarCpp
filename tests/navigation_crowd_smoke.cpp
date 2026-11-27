@@ -1,4 +1,5 @@
 #include <northstarcpp/navigation_crowd.hpp>
+#include <northstarcpp/navigation_formation.hpp>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -9,6 +10,35 @@ void require(bool condition,char const* what) {
     if(!condition)throw std::runtime_error(what);
 }
 int main() {
+    require(!blocks_horizontal_steering({0,1,0},0,1) &&
+            !blocks_horizontal_steering({0,.8f,-.6f},0,1),
+            "Supporting floor or walkable slope stopped horizontal movement");
+    require(blocks_horizontal_steering({0,0,-1},0,1) &&
+            !blocks_horizontal_steering({0,0,-1},0,-1) &&
+            !blocks_horizontal_steering({0,0,-1},1,0),
+            "Obstacle probe must distinguish entering, leaving and sliding along a wall");
+    FormationSlot slot{12,0,Formation::Column,2,2.f};
+    auto pos=slot.destination({3,4,5},0);
+    require(pos.x==3 && pos.y==4 && pos.z==-1,"Column lost its leader-relative slot");
+    slot.shape=Formation::Pairs;
+    pos=slot.destination({3,4,5},0);
+    require(pos.x==2 && pos.z==1,"Pairs must leave room between followers");
+    slot.shape=Formation::Wedge;
+    pos=slot.destination({3,4,5},1.5707963f);
+    require(std::abs(pos.x+1)<.001f && std::abs(pos.z-9)<.001f,
+            "Wedge failed to turn with its leader");
+    const Vector3 here{0,0,0},nearby{.5f,0,0},far{3,0,0};
+    require(!refresh_formation_goal(nearby,here,here,false,false,0) &&
+            refresh_formation_goal(far,here,here,false,false,0),
+            "Settled NPCs should restart only outside the arrival band");
+    require(!refresh_formation_goal(far,here,here,true,true,1.f) &&
+            !refresh_formation_goal(far,here,here,true,false,.2f) &&
+            refresh_formation_goal(far,here,here,true,false,.7f),
+            "Moving leader starved the route or failed to refresh it");
+    require(formation_speed(2,4,2,1)==2 && formation_speed(2,4,3,1)==3 &&
+            formation_speed(2,4,20,1)==4,"Follow pace exceeded the authored bounds");
+    require(arrival_speed(4,.3f,.1f)<1.f && arrival_speed(4,.01f,.1f)<=.1f &&
+            arrival_speed(4,4,.1f)==4,"NPC arrival overshot or slowed a distant waypoint");
     auto empty=steer_crowd(1,{0,0,0},{1,0,0},1.5f,.42f,{});
     require(std::abs(empty.direction.x-1)<.001f &&
             empty.velocity_scale==1.f,"Crowd free movement must be exact");

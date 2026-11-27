@@ -1,6 +1,49 @@
 // NPC Controller to Jolt Motor integration.
     // Explicit game-AI movement runs on the physics owner thread. NPCs are
     // separate Jolt dynamic bodies; no extra ECS entity is created or teleported.
+    NpcRuntime make_ai_controller(std::uint64_t pawn) {
+        NpcRuntime npc;
+        auto const& scene=preview->scene();
+        npc.controller.possess(scene,pawn);
+        if(auto const layout=player_blueprint::layout(scene,pawn);layout && layout->mesh) {
+            npc.mesh_id=layout->mesh;
+            npc.animation.emplace(player_blueprint::animation(scene,layout->mesh));
+        }
+        return npc;
+    }
+
+    void update_follower(NpcRuntime& npc,Scene const& scene,Vector3 position,float seconds) {
+        auto& follow=*npc.follow;
+        auto index=follow.leader_index;
+        if(index>=scene.objects.size() || scene.objects[index].node.id!=follow.leader) {
+            index=gameplay::entity_index(scene,follow.leader).value_or(scene.objects.size());
+            follow.leader_index=index;
+        }
+        if(index==scene.objects.size() || !player_character::has_pawn(scene,follow.leader)) {
+            npc.follow.reset();
+            npc.controller.stop();
+            npc.reset_route();
+            return;
+        }
+        auto const& leader=scene.objects[index];
+        float yaw=leader.node.rotation.y*.017453292519943295f;
+        if(follow.leader==preview->controlled_entity())yaw=script_yaw;
+        else if(auto it=script_ai_controllers.find(follow.leader);
+                it!=script_ai_controllers.end() && it->second.have_visual_yaw)
+            yaw=it->second.visual_yaw;
+        const Vector3 slot=follow.destination(leader.position,yaw);
+        // Count time spent on a usable path, not time spent waiting for a
+        // NavMesh budget. A moving leader cannot starve the follower's route.
+        if(!npc.path.empty())
+            npc.follow_travel_seconds=std::min(1.f,npc.follow_travel_seconds+seconds);
+        const bool idle_route=npc.path.empty() && !npc.navmesh && npc.replanning_delay<=0.f;
+        if(navigation::refresh_formation_goal(slot,position,npc.controller.goal(),
+                npc.controller.has_goal(),npc.navmesh.has_value(),
+                idle_route?1.f:npc.follow_travel_seconds) &&
+           npc.controller.move_to(slot,.4f))
+            npc.reset_route();
+    }
+
     void snapshot_ai_crowd(Scene const& scene) {
         npc_crowd_neighborhood.clear();
         for(std::size_t i=0;i<scene.objects.size();++i) {
@@ -78,6 +121,7 @@
                 ++it;
                 continue;
             }
+            if(index && npc.follow)update_follower(npc,scene,scene.objects[*index].position,seconds);
             auto intent=npc.controller.next_intent(scene);
             if(!index || intent.arrived) {
                 if(npc.motor_active)preview->clear_ai_move_intent(pawn);
@@ -126,8 +170,13 @@
                 intent.direction.x=(waypoint.x-position.x)/remaining;
                 intent.direction.z=(waypoint.z-position.z)/remaining;
             } else intent.direction={0.f,0.f,0.f};
-            const auto walk=gameplay::motor_settings(scene,pawn).walk_speed;
-            const float speed=std::clamp(walk,.1f,12.f);
+            const auto motor=gameplay::motor_settings(scene,pawn);
+            const float pace=npc.follow?navigation::formation_speed(motor.walk_speed,
+                motor.run_speed,intent.distance,npc.follow->spacing):motor.walk_speed;
+            const float cruise=std::clamp(pace,.1f,12.f);
+            const bool final_waypoint=!npc.route_partial && npc.path_cursor+1==npc.path.size();
+            const float speed=final_waypoint?
+                navigation::arrival_speed(cruise,remaining,seconds):cruise;
             if(!crowd_snapshotted) {
                 snapshot_ai_crowd(scene);
                 crowd_snapshotted=true;
@@ -138,7 +187,8 @@
             auto const blocked=[&](float x,float z) {
                 auto const hit=preview->sweep_sphere(eye,
                     {eye.x+x*distance,eye.y,eye.z+z*distance},.22f,*index);
-                return hit && hit->response==2u && hit->fraction<.90f;
+                return hit && hit->response==2u && hit->fraction<.90f &&
+                       navigation::blocks_horizontal_steering(hit->normal,x,z);
             };
             auto const crowd=npc_crowd_neighborhood.steer(
                 pawn,position,intent.direction,speed,.42f);

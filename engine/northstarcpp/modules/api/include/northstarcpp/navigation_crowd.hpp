@@ -26,6 +26,11 @@ struct CrowdSteering {
     std::size_t close_neighbors=0;
 };
 
+// A horizontal clearance probe can begin touching its supporting floor.
+inline bool blocks_horizontal_steering(Vector3 normal,float x,float z) noexcept {
+    return normal.y<.55f && normal.x*x+normal.z*z<-.01f;
+}
+
 namespace crowd_detail {
 inline bool valid_obstacle(CrowdObstacle const& obstacle) {
     return std::isfinite(obstacle.position.x) && std::isfinite(obstacle.position.y) &&
