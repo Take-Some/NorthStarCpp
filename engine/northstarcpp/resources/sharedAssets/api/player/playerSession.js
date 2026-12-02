@@ -15,9 +15,13 @@ class PlayerSessionScript extends PlayerScript {
                                         GamepadButtons.Back);
         if (typeof settings.title === "string" && settings.title)
             UI.setTitle(settings.title);
+        // Gameplay update stops while paused; session controls must still
+        // receive key-up and the next pause/quit edge. The Script context owns
+        // this subscription and removes it on stop, uninstall or failure.
+        this.listen("ui.update", () => this.#poll());
     }
 
-    update() {
+    #poll() {
         if (!this.enabled) return;
         const pad = Input.firstGamepad();
         if (this.#pause?.pressed(pad)) {

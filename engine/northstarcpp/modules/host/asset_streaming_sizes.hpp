@@ -47,9 +47,22 @@ inline std::size_t memory_size(shared_assets::DrawableResources const& graph)
 }
 inline std::size_t memory_size(Scene const& scene)
 {
-    auto bytes = memory_size(scene.objects);
-    for (auto const& object : scene.objects)
-        bytes += memory_size(object.name);
+    auto bytes = memory_size(scene.name) + memory_size(scene.objects) +
+        memory_size(scene.layers) + memory_size(scene.cells) + memory_size(scene.volumes) +
+        memory_size(scene.portals) + memory_size(scene.components) + memory_size(scene.opaque_records);
+    for (auto const& object : scene.objects) {
+        auto const& node = object.node;
+        bytes += memory_size(object.name) + memory_size(node.layer) + memory_size(node.cell) +
+            memory_size(node.room) + memory_size(node.asset) + memory_size(node.script);
+    }
+    for (auto const& layer : scene.layers) bytes += memory_size(layer.name);
+    for (auto const& cell : scene.cells) bytes += memory_size(cell.name);
+    for (auto const& volume : scene.volumes) bytes += memory_size(volume.name) + memory_size(volume.tag);
+    for (auto const& portal : scene.portals)
+        bytes += memory_size(portal.name) + memory_size(portal.room_a) + memory_size(portal.room_b);
+    for (auto const& component : scene.components)
+        bytes += memory_size(component.type) + memory_size(component.payload);
+    for (auto const& record : scene.opaque_records) bytes += memory_size(record.payload);
     return bytes;
 }
 inline std::size_t memory_size(FpsAudioClip const& clip) { return memory_size(clip.samples); }

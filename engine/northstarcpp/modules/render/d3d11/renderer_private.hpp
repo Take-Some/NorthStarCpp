@@ -14,6 +14,7 @@
 #include <northstarcpp/render_surfaces_api.h>
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_skinning_api.h>
+#include <northstarcpp/render_deformation_api.h>
 #include <northstarcpp/render_lights_api.h>
 #include "../shared/materials/material_hlsl.hpp"
 #include "../shared/materials/material_variants.hpp"
@@ -29,6 +30,7 @@
 #include <windows.h>
 
 #include <d3d11.h>
+#include <wrl/client.h>
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
 
@@ -168,6 +170,52 @@ struct RendererState {
     std::vector<NorthStarSkinMaterialVertex> skinned_vertices;
     bool skinned_vertices_dirty=true;
     std::vector<SkinnedMaterialDraw> skinned_draws;
+    struct ResidentMesh {
+        uint32_t vertices=0,joints=0,groups=0;
+        uint64_t last=0;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> input,uv,color_srv,topology[7];
+        Microsoft::WRL::ComPtr<ID3D11Buffer> indices;
+        std::vector<NorthStarDeformRange> colors;
+        std::vector<MaterialDraw> materials;
+    };
+    struct ResidentPose {
+        uint64_t mesh_key=0,last=UINT64_MAX;
+        uint64_t rendered=UINT64_MAX;
+        bool previous_valid=false;
+        std::array<float,16> world{},previous_world{};
+        Microsoft::WRL::ComPtr<ID3D11Buffer> palette,skin,final,anchors,points,previous;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> palette_srv,skin_srv,final_srv,previous_srv;
+        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> skin_uav,final_uav,anchors_uav,points_uav,previous_uav;
+    };
+    uint64_t resident_frame=0;
+    std::unordered_map<uint64_t,std::unique_ptr<ResidentMesh>> resident_meshes;
+    std::unordered_map<uint64_t,std::unique_ptr<ResidentPose>> resident_poses;
+    std::vector<uint64_t> resident_active;
+    NorthStarDeformStats resident_stats{};
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> resident_skin,resident_anchor,resident_project,resident_fused,resident_finish;
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> resident_vs;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> resident_settings,resident_world;
+    void resident_init();
+    void resident_begin();
+    bool resident_has(uint64_t) const;
+    void resident_register(NorthStarDeformMesh const&);
+    void resident_register_skin(NorthStarResidentSkinMesh const&);
+    void resident_submit(NorthStarDeformPose const&);
+    void resident_readback(uint64_t,NorthStarMaterialVertex*,uint32_t,bool previous=false);
+    void draw_resident_characters();
+    void draw_resident_wetness(float eye_x,float eye_y,float eye_z);
+    // Immutable scene snapshots for the experimental refractive eye pass.
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> eye_color_copy,eye_depth_copy;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> eye_color_srv,eye_depth_srv;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> eye_optics_ps;
+    unsigned eye_copy_width=0,eye_copy_height=0;
+    void snapshot_eye_scene();
+    bool resident_capture_requested=false;
+    uint32_t resident_capture_w=0,resident_capture_h=0;
+    std::vector<uint8_t> resident_capture_pixels;
+    void capture_frame();
+
+
     Com<ID3D11PixelShader> authored_ps;
     Com<ID3D11InputLayout> authored_layout;
     Com<ID3D11BlendState> material_alpha_blend,material_additive_blend,material_modulate_blend;

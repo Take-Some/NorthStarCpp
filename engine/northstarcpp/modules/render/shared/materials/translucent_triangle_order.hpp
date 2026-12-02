@@ -44,7 +44,8 @@ inline void sort_translucent_triangles(std::vector<TranslucentTriangle>& triangl
     auto const less_depth_key = [](TranslucentTriangle const& a, TranslucentTriangle const& b) {
         return a.depth_key < b.depth_key;
     };
-    if (std::is_sorted(triangles.begin(), triangles.end(), less_depth_key))
+    auto const inversion = std::is_sorted_until(triangles.begin(), triangles.end(), less_depth_key);
+    if (inversion == triangles.end())
         return;
 
     // Small VFX batches need neither radix histograms nor scratch storage.
@@ -59,6 +60,32 @@ inline void sort_translucent_triangles(std::vector<TranslucentTriangle>& triangl
             triangles[dest] = triangle;
         }
         return;
+    }
+
+    // Layered effects can submit just two depths across many draws. The
+    // first inversion supplies two distinct keys in known near/far order.
+    auto const far_key = inversion->depth_key;
+    auto const near_key = (inversion - 1)->depth_key;
+    auto const other_depth = [far_key, near_key](auto const& t) {
+        return t.depth_key != far_key && t.depth_key != near_key;
+    };
+    // Reject ordinary geometry cheaply before counting a whole batch.
+    if (std::none_of(triangles.begin(), triangles.begin() + 16, other_depth)) {
+        std::size_t far_count = 0, near_count = 0;
+        for (auto const& t : triangles) {
+            far_count += t.depth_key == far_key;
+            near_count += t.depth_key == near_key;
+        }
+        if (far_count + near_count == triangles.size()) {
+            scratch.resize(triangles.size());
+            std::array<std::size_t, 2> offsets{0, far_count};
+            for (auto const& triangle : triangles) {
+                auto const bucket = triangle.depth_key != far_key;
+                scratch[offsets[bucket]++] = triangle;
+            }
+            triangles.swap(scratch);
+            return;
+        }
     }
 
     // Stable byte-wise radix sort. On a depth tie the source submission

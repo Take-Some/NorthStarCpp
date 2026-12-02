@@ -386,20 +386,11 @@ class PlayerCharacterVisual extends Script {
         }
         if(!headLook)this.#clearLook();
         else {
-            // Unless actively sighting, track travel while locomoting.
-            // Looking and facing converge on movement, but body yaw only
-            // advances when an authored step animation is playing.
-            const travelLook=sample.gait!=="idle" && sample.speed>.05 &&
-                Number.isFinite(sample.travelHeading);
-        // The look-at controller must not keep the head turned toward the
-        // old camera orbit while the skeleton runs in the new direction.
-        // Stationary look-around still uses authored bounded head tracking.
-        if(travelLook) {
-            this.#lookYaw=0;
-            this.#lookPitch=0;
-        }
-            this.#updateLook(travelLook?{yaw:sample.travelHeading??sample.heading,pitch:0}:angles,
-                heading,dt);
+            // The head always follows the camera, including while walking,
+            // running, strafing or looking up/down. The Jolt locomotion
+            // heading still owns the body; camera gaze owns neck/head IK.
+            // Never replace camera pitch/yaw with the travel vector.
+            this.#updateLook(angles,heading,dt);
         }
         // Explicit project-owned weapon stance; attachment-driven IK uses
         // different FPS/TPS presentation targets without duplicating Abby.

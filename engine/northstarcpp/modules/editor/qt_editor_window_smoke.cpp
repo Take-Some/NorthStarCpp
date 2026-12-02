@@ -86,6 +86,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -700,11 +701,29 @@ bool QtEditorWindow::runSmoke(QString const& base) {
             }
             if(findChild<QDockWidget*>("contentDockInstance8") ||
                !findChild<QDockWidget*>(tabId) || outlinerDock_->isHidden()) {
-                log("smoke: invalid layout disturbed the active panels");return false;
+                log(QString("smoke: invalid layout disturbed the active panels "
+                    "(has8=%1 has9=%2 outlinerHidden=%3)")
+                    .arg(bool(findChild<QDockWidget*>("contentDockInstance8")))
+                    .arg(bool(findChild<QDockWidget*>(tabId)))
+                    .arg(outlinerDock_->isHidden()));
+                return false;
             }
             if(settings.value("Workspace/PreviousLayoutState")!=beforeFailure) {
                 log("smoke: invalid layout overwrote Previous Layout");return false;
             }
+            toggleImmersiveViewport();
+            auto const immersiveBeforeFailure=immersiveWorkspaceBefore_;
+            auto const immersiveLayoutBeforeFailure=captureEditorLayout();
+            if(switchEditorLayout(invalid) || !immersiveViewport_ ||
+               !immersive->isChecked() ||
+               immersiveWorkspaceBefore_!=immersiveBeforeFailure ||
+               captureEditorLayout()!=immersiveLayoutBeforeFailure ||
+               settings.value("Workspace/PreviousLayoutState")!=beforeFailure ||
+               !outlinerDock_->isHidden()) {
+                log("smoke: corrupt layout changed immersive mode or its previous layout");
+                return false;
+            }
+            toggleImmersiveViewport();
             if(!restoreEditorLayout(initial.value("State")) || !restoreEditorLayout(initial)) {
                 log("smoke: legacy and current layouts failed to restore");return false;
             }
@@ -985,6 +1004,95 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         if(objectCount()!=before+1){log("smoke: createActor count mismatch");return false;}
         if(!saveScene() || !openScene(sceneFile)){log("smoke: roundtrip save/open failed");return false;}
         if(scene_.objects.back().node.asset!="Meshes/smoke.obj"){log("smoke: wrong asset reference");return false;}
+        // Game View is a temporary presentation override. It must neither
+        // lose mixed Show preferences nor leave invisible transform handles.
+        {
+            auto* gameView=findChild<QAction*>("viewportGameViewAction");
+            auto* realtime=findChild<QAction*>("viewportRealtimeAction");
+            auto* move=findChild<QAction*>("viewportMoveAction");
+            auto* grid=findChild<QAction*>("viewportShowGridAction");
+            auto* gizmos=findChild<QAction*>("viewportShowGizmosAction");
+            auto* outline=findChild<QAction*>("viewportShowSelectionAction");
+            auto* colliders=findChild<QAction*>("viewportShowCollidersAction");
+            if(!gameView || !realtime || !move || !grid || !gizmos ||
+               !outline || !colliders ||
+               gameView->shortcut()!=QKeySequence(Qt::Key_G) ||
+               realtime->shortcut()!=QKeySequence("Ctrl+R") ||
+               gameView->shortcutContext()!=Qt::WidgetWithChildrenShortcut ||
+               realtime->shortcutContext()!=Qt::WidgetWithChildrenShortcut)
+                throw std::runtime_error("Viewport preview actions/shortcut scope missing");
+            const auto oldPose=viewport_->camera().pose;
+            const int oldSelection=selection_;
+            const auto oldSelectedIds=selectedActorIds_;
+            std::array<QAction*,4> flags{{grid,gizmos,outline,colliders}};
+            std::array<bool,4> oldFlags{};
+            for(std::size_t i=0;i<flags.size();++i)oldFlags[i]=flags[i]->isChecked();
+            QAction* oldMode=nullptr;
+            for(char const* id:{"viewportSelectAction","viewportMoveAction",
+                                "viewportRotateAction","viewportScaleAction"})
+                if(auto* action=findChild<QAction*>(id);action && action->isChecked())
+                    oldMode=action;
+            const bool oldRealtime=viewport_->realtime();
+            gameView->setChecked(false);
+            chooseObject(int(scene_.objects.size()-1));
+            move->trigger();
+            grid->setChecked(true);
+            outline->setChecked(false);
+            colliders->setChecked(true);
+            viewport_->frameSelected();
+            const auto handles=viewport_->gizmoGeometry();
+            if(!handles.visible)
+                throw std::runtime_error("Game View smoke could not frame transform handles");
+            const auto revision=scene_api_revision_;
+            gameView->trigger();
+            if(!viewport_->gameView() || viewport_->gizmoGeometry().visible ||
+               !viewport_->showGrid() || !viewport_->showGizmos() ||
+               viewport_->showSelectionOutline() || !viewport_->showCollisions())
+                throw std::runtime_error("Game View changed Show preferences or retained hidden handles");
+            // A drag where the old handle was must not create a transform edit.
+            QPointF const point=handles.tips[0];
+            QPointF const global=viewport_->mapToGlobal(point.toPoint());
+            QMouseEvent down(QEvent::MouseButtonPress,point,global,
+                Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+            QMouseEvent drag(QEvent::MouseMove,point+QPointF(26,0),global+QPointF(26,0),
+                Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+            QMouseEvent up(QEvent::MouseButtonRelease,point+QPointF(26,0),global+QPointF(26,0),
+                Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+            QApplication::sendEvent(viewport_,&down);
+            QApplication::sendEvent(viewport_,&drag);
+            QApplication::sendEvent(viewport_,&up);
+            if(scene_api_revision_!=revision)
+                throw std::runtime_error("An invisible Game View handle changed the scene");
+            colliders->setChecked(false); // A Show edit while hidden survives exit.
+            gameView->trigger();
+            if(viewport_->gameView() || !viewport_->showGrid() ||
+               !viewport_->showGizmos() || viewport_->showSelectionOutline() ||
+               viewport_->showCollisions())
+                throw std::runtime_error("Leaving Game View did not preserve edited Show preferences");
+
+            realtime->setChecked(true);
+            if(!viewport_->realtime())
+                throw std::runtime_error("Realtime action did not enable preview updates");
+            viewport_->setRealtime(false);
+            if(realtime->isChecked())
+                throw std::runtime_error("Realtime QAction lost viewport state synchronization");
+            const auto oldSearch=outlinerSearch_->text();
+            outlinerSearch_->clear();
+            outlinerSearch_->setFocus();
+            QKeyEvent typeG(QEvent::KeyPress,Qt::Key_G,Qt::NoModifier,"g");
+            QApplication::sendEvent(outlinerSearch_,&typeG);
+            QKeyEvent ctrlR(QEvent::KeyPress,Qt::Key_R,Qt::ControlModifier);
+            QApplication::sendEvent(outlinerSearch_,&ctrlR);
+            if(outlinerSearch_->text()!="g" || viewport_->gameView() || viewport_->realtime())
+                throw std::runtime_error("Viewport shortcuts intercepted Outliner text input");
+            outlinerSearch_->setText(oldSearch);
+            if(oldMode)oldMode->trigger();
+            for(std::size_t i=0;i<flags.size();++i)flags[i]->setChecked(oldFlags[i]);
+            realtime->setChecked(oldRealtime);
+            selectedActorIds_=oldSelectedIds;
+            chooseObject(oldSelection,true);
+            viewport_->setCameraPose(oldPose);
+        }
         // UE-inspired Outliner: primary label + a fixed-width visibility eye,
         // no Type column or horizontal scrolling.
         if(!outliner_->isHeaderHidden() || outliner_->columnCount()!=2 ||
@@ -1041,6 +1149,18 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         if(!locate(actor) || !locate(0) ||
            !actorCount->text().startsWith("1 of ")) {
             log("smoke: Outliner counted a contextual ancestor as a match");return false;
+        }
+        outlinerSearch_->setText("name:\"HierarchyEditorSmoke\" asset:\"Meshes/smoke.obj\"");
+        if(!locate(actor)) {
+            log("smoke: quoted Outliner field search failed");return false;
+        }
+        outlinerSearch_->setText(QString("id:%1").arg(scene_.objects[std::size_t(actor)].node.id));
+        if(!locate(actor)) {
+            log("smoke: exact Outliner ID search failed");return false;
+        }
+        outlinerSearch_->setText("name:HierarchyEditorSmoke -asset:smoke.obj");
+        if(locate(actor)) {
+            log("smoke: Outliner field exclusion failed");return false;
         }
         outlinerSearch_->setText("HierarchyEditorSmoke -type:mesh");
         if(locate(actor)) {
@@ -1504,6 +1624,85 @@ bool QtEditorWindow::runSmoke(QString const& base) {
         redo();
         if(scene_.objects[std::size_t(actor)].node.layer!="EditorSmokeLayer"){
             log("smoke: hierarchy Redo failed");return false;
+        }
+        // Multi-selection drops commit once, preserve selected subtrees, and
+        // reject edits made while the nested drag event loop was running.
+        {
+            auto const selectionBefore=selection_;
+            auto const selectedBefore=selectedActorIds_;
+            std::uint64_t firstId=1;
+            for(auto const& object:scene_.objects)
+                firstId=std::max(firstId,object.node.id+1);
+            editScene([firstId](Scene& scene) {
+                for(std::uint64_t offset=0;offset<4;++offset) {
+                    SceneObject object;
+                    object.name="OutlinerBatchSmoke"+std::to_string(offset);
+                    object.node.id=firstId+offset;
+                    object.node.parent=offset==1?firstId:0;
+                    object.node.layer=offset==3?"EditorSmokeLayer":"Default";
+                    scene.objects.push_back(std::move(object));
+                }
+            });
+            auto objectFor=[this](std::uint64_t id)->SceneObject const& {
+                auto found=std::find_if(scene_.objects.begin(),scene_.objects.end(),
+                    [id](SceneObject const& object) {return object.node.id==id;});
+                if(found==scene_.objects.end())
+                    throw std::runtime_error("Outliner multi-drag fixture missing");
+                return *found;
+            };
+            selectedActorIds_={firstId,firstId+1,firstId+2};
+            selection_=int(scene_.objects.size())-4;
+            updateOutliner();
+            updateInspector();
+            OutlinerReparentRequest request;
+            request.expected_revision=scene_api_revision_;
+            request.actors={{firstId,-1},{firstId+1,-1},{firstId+2,-1}};
+            request.actor_target=true;
+            request.target={firstId+3,-1};
+            auto const revisionBefore=scene_api_revision_;
+            tree->moveActors(request);
+            if(scene_api_revision_!=revisionBefore+1 ||
+               objectFor(firstId).node.parent!=firstId+3 ||
+               objectFor(firstId+2).node.parent!=firstId+3 ||
+               objectFor(firstId+1).node.parent!=firstId ||
+               objectFor(firstId+1).node.layer!="Default" ||
+               selectedActorIds_.size()!=3) {
+                log("smoke: multi-actor drop did not preserve one transaction and subtree");
+                return false;
+            }
+            undo();
+            if(objectFor(firstId).node.parent!=0 ||
+               objectFor(firstId+2).node.parent!=0 ||
+               objectFor(firstId).node.layer!="Default" ||
+               objectFor(firstId+2).node.layer!="Default" ||
+               objectFor(firstId+1).node.parent!=firstId) {
+                log("smoke: multi-actor hierarchy Undo was not atomic");
+                return false;
+            }
+            redo();
+            if(objectFor(firstId).node.parent!=firstId+3 ||
+               objectFor(firstId+2).node.parent!=firstId+3 ||
+               objectFor(firstId+1).node.parent!=firstId) {
+                log("smoke: multi-actor hierarchy Redo failed");
+                return false;
+            }
+            auto const unchangedRevision=scene_api_revision_;
+            tree->moveActors(request); // still carries the pre-drag revision
+            request.expected_revision=scene_api_revision_;
+            request.target={firstId+1,-1};
+            tree->moveActors(request); // target is in one selected subtree
+            if(scene_api_revision_!=unchangedRevision ||
+               objectFor(firstId).node.parent!=firstId+3 ||
+               objectFor(firstId+2).node.parent!=firstId+3) {
+                log("smoke: stale or cyclic multi-actor drop modified the scene");
+                return false;
+            }
+            undo(); // one entire hierarchy transaction
+            undo(); // remove the isolated drag fixture
+            selection_=selectionBefore;
+            selectedActorIds_=selectedBefore;
+            updateOutliner();
+            updateInspector();
         }
         // Camera bookmark actions must store and restore a precise pose.
         auto savedPose=viewport_->camera().pose;
@@ -2220,7 +2419,12 @@ bool QtEditorWindow::runSmoke(QString const& base) {
             .arg(stress.paint_p99_ms,0,'f',2));
         return outlinerDock_ && detailsDock_ && contentDock_ && dependencyDock_ &&
                browser_ && viewport_;
-    } catch(std::exception const& e){log(from8(e.what()));return false;}
+    } catch(std::exception const& e) {
+        auto const failure="smoke: "+from8(e.what());
+        log(failure);
+        qWarning().noquote()<<failure;
+        return false;
+    }
 }
 
 bool QtEditorWindow::runVisualPrefabGpuSmoke() {
@@ -2358,6 +2562,64 @@ bool QtEditorWindow::runVisualPrefabGpuSmoke() {
 bool QtEditorWindow::runGpuSmoke(QString const& root) {
 #ifdef _WIN32
     if(!runSmoke(root))return false;
+    // Pixel regression for Game View's unbound pawn helpers. The crop
+    // excludes the persistent proxy warning/footer and keeps actual scene
+    // pixels, so a missing marker cannot pass just because a flag changed.
+    try {
+        QtEditorViewport markerViewport;
+        markerViewport.resize(640,480);
+        markerViewport.setShowGrid(false);
+        markerViewport.setShowGizmos(false);
+        markerViewport.setShowSelectionOutline(false);
+        markerViewport.setShowCollisions(false);
+        Scene fixture;
+        fixture.version=3;
+        SceneObject pawn;
+        pawn.name="GameViewMarkerSmoke";
+        pawn.size=2.f;
+        pawn.color=0x649ac8;
+        pawn.node.id=1;
+        pawn.node.visible=true;
+        pawn.node.scale={1.f,1.f,1.f};
+        SceneComponentBlob pawnComponent;
+        pawnComponent.entity_id=1;
+        pawnComponent.type=player_character::pawn_type;
+        pawnComponent.version=1;
+        fixture.objects.push_back(pawn);
+        fixture.components.push_back(pawnComponent);
+        markerViewport.setScene(&fixture);
+        markerViewport.frameAll();
+        auto scenePixels=[&] {
+            QImage image(markerViewport.size(),QImage::Format_ARGB32);
+            image.fill(Qt::transparent);
+            markerViewport.render(&image);
+            return image.copy(QRect(0,128,640,304));
+        };
+        const auto editorMarker=scenePixels();
+        markerViewport.setGameView(true);
+        const auto gameMarker=scenePixels();
+        fixture.objects.clear();
+        fixture.components.clear();
+        markerViewport.setScene(&fixture);
+        const auto empty=scenePixels();
+        if(empty.isNull() || editorMarker==empty || gameMarker!=empty)
+            throw std::runtime_error("Game View leaked an unbound pawn helper into the proxy image");
+        pawn.node.asset="Meshes/smoke.obj";
+        fixture.objects.push_back(pawn);
+        fixture.components.push_back(pawnComponent);
+        markerViewport.setScene(&fixture);
+        if(scenePixels()==empty)
+            throw std::runtime_error("Game View hid a bound mesh proxy");
+        fixture.objects.front().node.asset.clear();
+        fixture.components.clear();
+        markerViewport.setScene(&fixture);
+        if(scenePixels()==empty)
+            throw std::runtime_error("Game View hid ordinary scene geometry");
+        log("smoke: Game View pawn marker pixel regression PASS");
+    }catch(std::exception const& error) {
+        log("smoke: "+QString::fromUtf8(error.what()));
+        return false;
+    }
     // Native visual acceptance: a real original YDD, its section YMAT
     // references and decoded YTD textures must reach the GPU renderer.
     bool const nativeFixture=fs::is_regular_file(
@@ -2419,13 +2681,125 @@ bool QtEditorWindow::runGpuSmoke(QString const& root) {
         if(!nativeDrawOk)
             log("smoke: YDD/YMAT/YTD did not reach GPU: "+stats);
     }
+    // Verify real native submissions, not only checked actions. The GPU
+    // surface has just been created, so its telemetry ring has ample room.
+    bool previewControlsOk=true;
+    if(rendered) {
+        const auto savedPose=viewport_->camera().pose;
+        const bool savedRealtime=viewport_->realtime();
+        const bool savedGameView=viewport_->gameView();
+        const bool savedGrid=viewport_->showGrid();
+        const bool savedGizmos=viewport_->showGizmos();
+        const bool savedOutline=viewport_->showSelectionOutline();
+        const bool savedCollisions=viewport_->showCollisions();
+        try {
+            const auto sceneBefore=serialize_scene_v3(scene_);
+            const auto revisionBefore=scene_api_revision_;
+            const auto historyBefore=authoring_cursor_;
+            auto frames=[&] {return viewport_->cpuSubmissionQuantiles().samples;};
+            if(frames()>ViewportFrameProfile::capacity-32u)
+                throw std::runtime_error("GPU preview smoke telemetry is already saturated");
+            // Pump Qt between short waits: timer delivery and native GPU
+            // completion remain live, without accepting operator input.
+            auto pumpUntil=[&](auto const& ready,int timeoutMs) {
+                QElapsedTimer clock;clock.start();
+                do {
+                    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents,5);
+                    if(!viewport_->gpuActive() ||
+                       frames()>=ViewportFrameProfile::capacity)return false;
+                    if(ready())return true;
+                    QThread::msleep(2);
+                }while(clock.elapsed()<timeoutMs);
+                return false;
+            };
+            auto settle=[&] {
+                auto previous=frames();
+                QElapsedTimer quiet;quiet.start();
+                return pumpUntil([&] {
+                    const auto current=frames();
+                    if(current!=previous){previous=current;quiet.restart();}
+                    return quiet.elapsed()>=100;
+                },2000);
+            };
+            auto remainsIdle=[&] {
+                const auto expected=frames();
+                QElapsedTimer quiet;quiet.start();
+                const bool observed=pumpUntil([&] {
+                    return frames()!=expected || quiet.elapsed()>=120;
+                },1000);
+                return observed && frames()==expected;
+            };
+            viewport_->setRealtime(false);
+            viewport_->setGameView(false);
+            if(!settle() || !remainsIdle())
+                throw std::runtime_error("Realtime off continued submitting idle GPU frames");
+            const auto beforeRealtime=frames();
+            viewport_->setRealtime(true);
+            if(!pumpUntil([&] {return frames()>=beforeRealtime+2u;},2000))
+                throw std::runtime_error("Realtime on did not submit two native GPU frames");
+            const auto afterRealtime=frames();
+            viewport_->setRealtime(false);
+            if(!settle() || !remainsIdle())
+                throw std::runtime_error("Disabling Realtime did not return to idle rendering");
+            const auto afterStopped=frames();
+
+            auto movedPose=savedPose;
+            movedPose.position.x+=0.25f;
+            viewport_->setCameraPose(movedPose);
+            if(!pumpUntil([&] {return frames()>afterStopped;},2000))
+                throw std::runtime_error("Camera change did not redraw with Realtime off");
+            if(viewport_->realtime())
+                throw std::runtime_error("Camera redraw unexpectedly enabled Realtime");
+            const auto beforeGameView=frames();
+            viewport_->setGameView(true);
+            if(!pumpUntil([&] {return frames()>beforeGameView;},2000) ||
+               !viewport_->gameView() || viewport_->gizmoGeometry().visible)
+                throw std::runtime_error("Game View did not complete an overlay-free GPU draw");
+            if(viewport_->showGrid()!=savedGrid ||
+               viewport_->showGizmos()!=savedGizmos ||
+               viewport_->showSelectionOutline()!=savedOutline ||
+               viewport_->showCollisions()!=savedCollisions)
+                throw std::runtime_error("Game View changed saved overlay preferences");
+            const auto beforeRestore=frames();
+            viewport_->setGameView(false);
+            if(!pumpUntil([&] {return frames()>beforeRestore;},2000))
+                throw std::runtime_error("Leaving Game View did not redraw native overlays");
+            if(serialize_scene_v3(scene_)!=sceneBefore ||
+               scene_api_revision_!=revisionBefore ||
+               authoring_cursor_!=historyBefore)
+                throw std::runtime_error("GPU preview controls changed the authored scene or history");
+            if(diagnosticsEnabled) {
+                diagnostic.write(QString(
+                    "Preview controls: PASS | off=%1 realtime=%2 stopped=%3 final=%4\n")
+                    .arg(qulonglong(beforeRealtime)).arg(qulonglong(afterRealtime))
+                    .arg(qulonglong(afterStopped)).arg(qulonglong(frames())).toUtf8());
+                diagnostic.flush();
+            }
+            log("smoke: native GPU Realtime off/on/off, camera redraw and Game View PASS");
+        }catch(std::exception const& error) {
+            previewControlsOk=false;
+            log("smoke: GPU preview controls failed: "+QString::fromUtf8(error.what()));
+            if(diagnosticsEnabled) {
+                diagnostic.write(("Preview controls: FAIL | "+
+                    QString::fromUtf8(error.what())+"\n").toUtf8());
+                diagnostic.flush();
+            }
+        }
+        viewport_->setGameView(savedGameView);
+        viewport_->setShowGrid(savedGrid);
+        viewport_->setShowGizmos(savedGizmos);
+        viewport_->setShowSelectionOutline(savedOutline);
+        viewport_->setShowCollisions(savedCollisions);
+        viewport_->setCameraPose(savedPose);
+        viewport_->setRealtime(savedRealtime);
+    }
     viewport_->setDrawMode(QtEditorViewport::DrawMode::Shaded);
     if(!rendered) {
         qWarning() << "GPU QA: frame draw failed:"
                    << statusBar()->currentMessage();
         log("smoke: native GPU draw failed");
     }
-    return rendered && nativeDrawOk;
+    return rendered && nativeDrawOk && previewControlsOk;
 #else
     Q_UNUSED(root);
     log("GPU HWND provider is Windows-only; a portable GPU surface is pending.");

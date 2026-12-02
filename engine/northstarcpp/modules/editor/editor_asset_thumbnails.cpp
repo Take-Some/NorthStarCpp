@@ -64,7 +64,22 @@ public:
                 break;
             }
             case 103: bcdec_bc3(source,decoded.data(),16);break;
-            case 104: bcdec_bc7(source,decoded.data(),16);break;
+            case 104: case 107: bcdec_bc7(source,decoded.data(),16);break;
+            case 110: {
+                // Display-only tone map of original unsigned BC6H HDR blocks.
+                std::array<float,48> hdr{};
+                bcdec_bc6h_float(source,hdr.data(),4*3*sizeof(float),0);
+                for(unsigned i=0;i<16;++i) {
+                    for(unsigned c=0;c<3;++c) {
+                        auto const v=std::max(0.f,std::isfinite(hdr[i*3+c]) ? hdr[i*3+c] : 0.f);
+                        auto const mapped=std::pow(v/(1.f+v),1.f/2.2f);
+                        decoded[i*4+c]=static_cast<std::uint8_t>(
+                            std::lround(std::clamp(mapped,0.f,1.f)*255.f));
+                    }
+                    decoded[i*4+3]=255;
+                }
+                break;
+            }
             case 105: {
                 // BC5 stores X/Y of a tangent-space normal in two BC4 blocks.
                 // Reconstruct Z for an intelligible purple-blue normal preview.
@@ -136,7 +151,7 @@ Thumbnail thumbnail_texture(shared_assets::Texture const& t) {
     switch(t.format_id) {
     case 1: case 2: block_size=0;break;
     case 101: case 102:block_size=8;break;
-    case 103: case 104: case 105:block_size=16;break;
+    case 103: case 104: case 105: case 107: case 110:block_size=16;break;
     default:return {};
     }
     // Validate first mip before any block access.
@@ -178,7 +193,7 @@ AssetPreviewImage preview_texture(shared_assets::Texture const& texture,
     switch(texture.format_id) {
     case 1: case 2: break;
     case 101: case 102:stride=8;break;
-    case 103: case 104: case 105:stride=16;break;
+    case 103: case 104: case 105: case 107: case 110:stride=16;break;
     default:return output;
     }
     auto const expected=stride ?

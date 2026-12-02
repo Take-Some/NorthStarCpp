@@ -1,0 +1,9 @@
+# Sea of Dunes — MAIN cinematic, local Release deployment
+
+Source: ../Projects/SeaOfDunes/MAIN.mp3 (unmodified; stereo MP3 44.1 kHz, metadata title Brand ident - grand strings intro). FFmpeg decoded only the audio stream to 48 kHz stereo PCM16: 338825 frames, 7058.854 ms. Native NAC pack and verify succeeded, track main, FNV-1a ID 3935363592. Project assets/ui/startup contains main.nac, main.envelope.json, logos.json, intro.hlsl, intro.frag, intro.spv. Original NorthStar logo and shared fallback preserved; project overrides do not affect other games.
+
+Audio analysis: 20 ms RMS and 2048-point spectral bands; rises at 480, 1820, 2680 ms; strongest measured RMS bin at 4260 ms. Later authored visual cues at 3640 and 4800 ms; coda 4550-6950 ms, clip duration 7300 ms. No tempo or pitch manipulation. V8.1 narrow halation, stable sharp logo, score-specific camera and light curves, restrained exposure. Engine AudioEnvelope now recognizes a safe NAC asset path and declared track ID, with legacy default compatibility; hardware master clock selects matching cue rather than a hard-coded soundtrack. Qt/Player rebuilt in Release configuration.
+
+Project-specific GPU QA copies authored project assets to isolated VFS and verifies analysis identity; full muted device-clock run at 1920x1080: Vulkan 445 draws, mean GPU 5.532 ms, P95 5.934 ms; D3D12 433 draws, mean GPU 6.120 ms, P95 7.188 ms. Both reached 7300 ms; final RGB maximum zero. Peak captures saved as seaofdunes_main_vulkan_peak.ppm and seaofdunes_main_d3d12_peak.ppm. Default intro regression 7/7 (32.66s). No physical audio/display latency or subjective playback acceptance claimed. Normal project startup uses existing run.cmd and project-local manifest. No commit/push or public distribution.
+
+Logs: out/build/qa/seaofdunes_main_intro_build.log, seaofdunes_main_intro_vulkan.log, seaofdunes_main_intro_d3d12.log, seaofdunes_main_intro_regression.log.

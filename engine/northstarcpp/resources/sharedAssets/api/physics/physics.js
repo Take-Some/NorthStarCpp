@@ -84,8 +84,7 @@
             Contracts.identifier(channel,"Collision channel");
             if(!Number.isSafeInteger(ignoreIndex)||ignoreIndex< -1)
                 throw new RangeError("Invalid ignored scene index");
-            if(typeof engine.physics?.queries?.sweepSphereChannel!=="function")
-                throw new EngineCapabilityError("physics.sweepSphereChannel");
+            Capabilities.require("physics.sweepSphereChannel");
             return engine.physics.queries.sweepSphereChannel(
                 from.x,from.y,from.z,to.x,to.y,to.z,radius,channel,ignoreIndex);
         }

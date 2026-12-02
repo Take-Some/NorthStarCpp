@@ -29,6 +29,49 @@ def sha256(path:Path)->str:
             h.update(buf)
     return h.hexdigest()
 
+def spectral_bands(path:Path) -> dict:
+    """Causal stereo Hann-window FFT; no synthetic signals or future samples."""
+    n=2048
+    with wave.open(str(path),"rb") as wav:
+        rate=wav.getframerate()
+        frames=wav.getnframes()
+        pcm=struct.unpack("<"+"h"*(frames*2),wav.readframes(frames))
+    hop=rate*INTERVAL_MS//1000
+    window=[.5-.5*math.cos(2*math.pi*i/(n-1)) for i in range(n)]
+    reverse=[int(f"{i:011b}"[::-1],2) for i in range(n)]
+    twiddles={m:[complex(math.cos(-2*math.pi*k/m),math.sin(-2*math.pi*k/m))
+                 for k in range(m//2)] for m in (2,4,8,16,32,64,128,256,512,1024,2048)}
+    names=("low","mid","high")
+    ranges=((20,250),(250,2000),(2000,20000))
+    values=[[] for _ in names]
+    for offset in range(0,frames,hop):
+        power=[0.,0.,0.]
+        for channel in range(2):
+            a=[complex(pcm[2*(offset-n+i)+channel]*window[i]/32768
+                       if 0<=offset-n+i<frames else 0.) for i in reverse]
+            for m,w in twiddles.items():
+                half=m//2
+                for k in range(0,n,m):
+                    for j,t in enumerate(w):
+                        x=a[k+j]; y=t*a[k+j+half]
+                        a[k+j]=x+y; a[k+j+half]=x-y
+            for b,(lo,hi) in enumerate(ranges):
+                power[b]+=sum(abs(a[k])**2 for k in range(
+                    max(1,math.ceil(lo*n/rate)),min(n//2,math.ceil(hi*n/rate))))
+        for b in range(3):
+            values[b].append(math.sqrt(power[b])/n)
+    result={}
+    for name,band in zip(names,values):
+        ordered=sorted(band)
+        ref=max(ordered[int(.95*(len(band)-1))],1e-7)
+        state=0.
+        quantized=[]
+        for value in band:
+            state+=(value-state)*(.62 if value>state else .22)
+            quantized.append(round(255*min(1.,math.sqrt(max(0.,state/ref)))))
+        result[name]=quantized
+    return result
+
 def analyze(path:Path) -> dict:
     values=[]
     with wave.open(str(path),"rb") as stream:
@@ -80,6 +123,8 @@ def analyze(path:Path) -> dict:
         "reference_rms":round(reference,7),
         "ripple_onsets_ms":starts,
         "levels":envelope,
+        "spectral_fft_size":2048,
+        "spectral_bands":spectral_bands(path),
     }
     return result
 

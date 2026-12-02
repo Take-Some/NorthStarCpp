@@ -16,4 +16,6 @@ struct InspectorScrollLayout {
     QFormLayout* form=nullptr;
 };
 InspectorScrollLayout createInspectorScroll(QDockWidget* owner);
+// Reveal a group heading without centering an oversized form horizontally.
+void revealInspectorGroup(QScrollArea* scroll,QWidget* header);
 } // namespace northstarcpp::editor

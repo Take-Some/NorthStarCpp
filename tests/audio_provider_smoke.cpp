@@ -2,6 +2,8 @@
 #include <northstarcpp/audio.hpp>
 #include <northstarcpp/nac.hpp>
 #include <iostream>
+#include <chrono>
+#include <thread>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -11,8 +13,41 @@ int main(int argc, char** argv) {
     try {
         northstarcpp::AudioEngine audio;
         const std::string mode = argv[1];
+        // Optional real-device diagnostic; not required on a headless CI runner.
+        if (mode == "clock") {
+            using namespace std::chrono;
+            if(!audio.supports_device_clock())return 30;
+            std::vector<int16_t> silence(24000,0);
+            NorthStarPcm16 pcm{silence.data(),24000,24000,1};
+            NorthStarAudioVoiceOptions opt{sizeof(NorthStarAudioVoiceOptions),
+                0.f,0,0,{0,0,0}};
+            const auto id=audio.play_voice(pcm,opt);
+            if(!id)return 31;
+            auto const begin=steady_clock::now();
+            std::uint64_t last=0;
+            unsigned observations=0;
+            bool finished=false;
+            while(steady_clock::now()-begin<seconds(2)) {
+                if(auto pos=audio.voice_clock(id)) {
+                    if(pos->source_rate!=24000 || pos->played_frames<last ||
+                       pos->played_frames>24000)return 32;
+                    last=pos->played_frames;
+                    ++observations;
+                    if(pos->finished){finished=true;break;}
+                }
+                std::this_thread::sleep_for(milliseconds(10));
+            }
+            auto const elapsed=duration_cast<milliseconds>(steady_clock::now()-begin).count();
+            std::cout<<"device_clock observations="<<observations
+                     <<" source_frames="<<last<<" elapsed_ms="<<elapsed
+                     <<" finished="<<finished<<"\n";
+            if(!observations)return 33;
+            if(!finished || last!=24000 || elapsed<800 || elapsed>1800)return 34;
+            return 0;
+        }
         if (mode == "northstar") {
-            if (audio.provider_name() != "NorthStar Audio" || !audio.supports_voices())
+            if (audio.provider_name() != "NorthStar Audio" || !audio.supports_voices() ||
+                !audio.supports_device_clock())
                 return 10;
             std::vector<int16_t> tone(48000,500);
             NorthStarPcm16 pcm{tone.data(),48000,48000,1};
@@ -42,7 +77,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (mode != "fixture" || audio.provider_name() != "Fixture Audio" ||
-            !audio.supports_voices()) return 5;
+            !audio.supports_voices() || audio.supports_device_clock()) return 5;
 
         const int16_t sample = 73;
         const NorthStarPcm16 pcm{&sample, 1, 24000, 1};

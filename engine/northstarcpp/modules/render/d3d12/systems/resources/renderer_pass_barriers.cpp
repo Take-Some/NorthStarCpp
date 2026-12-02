@@ -26,6 +26,14 @@ void RendererState::apply_graph_resource_states(
         const auto resource=static_cast<FrameResource>(request.resource);
         ID3D12Resource* target=nullptr;
         switch(resource) {
+        case FrameResource::CharacterVertices:
+            if(request.after!=northstarcpp::render::ResourceAccess::StorageWrite &&
+               request.after!=northstarcpp::render::ResourceAccess::VertexRead)
+                throw std::logic_error("Unexpected character vertex access");
+            for(auto id:resident_active)states.transition(command,resident_poses.at(id).output.Get(),
+                request.after==northstarcpp::render::ResourceAccess::StorageWrite?
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS:D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+            break;
         case FrameResource::Shadow:
             if(shadows_enabled && ctx.has_deferred_geometry)
                 target=sun_shadow_map.Get();
@@ -51,7 +59,7 @@ void RendererState::apply_graph_resource_states(
             // Without PostFX there is no scene SRV; scene color is the
             // swapchain attachment and remains RTV throughout the frame.
             if(!postfx_enabled() &&
-               pass.id>=static_cast<northstarcpp::render::PassId>(FrameStage::Bloom))
+               (pass.id-(!resident_active.empty()&&pass.id>0?1u:0u))>=static_cast<northstarcpp::render::PassId>(FrameStage::Bloom))
                 break;
             target=postfx_enabled()?
                 (hdr_enabled?hdr_scene_color.Get():scene_color.Get()):
@@ -77,7 +85,7 @@ void RendererState::apply_graph_resource_states(
             // reads the already-shader-readable LDR scene target.
             if(postfx_enabled() &&
                (hdr_enabled ||
-                pass.id>=static_cast<northstarcpp::render::PassId>(FrameStage::Composite)))
+                (pass.id-(!resident_active.empty()&&pass.id>0?1u:0u))>=static_cast<northstarcpp::render::PassId>(FrameStage::Composite)))
                 target=scene_color.Get();
             break;
         default:throw std::logic_error("Unknown typed D3D12 graph resource ID");

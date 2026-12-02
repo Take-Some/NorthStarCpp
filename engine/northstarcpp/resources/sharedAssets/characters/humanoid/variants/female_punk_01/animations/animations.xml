@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AnimationLibrary version="1" character="female_punk_01">
+  <Include src="characters/humanoid/variants/female_urban_01/animations/animations.xml" />
+</AnimationLibrary>

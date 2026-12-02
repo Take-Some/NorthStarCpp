@@ -64,6 +64,8 @@ void Renderer::prepare_primitive_draws(const NorthStarRenderFrame& frame,
         for(unsigned j=0;j<3;++j) {
             const auto& v=scene_[i+j];
             project(v.x,v.y,v.z,v.rgb,vertices[j]);
+            const float scale=northstarcpp_triangle_radiance_scale(v.rgb);
+            for(unsigned k=0;k<3;++k)vertices[j].color[k]*=scale;
         }
         frame_vertices_.insert(frame_vertices_.end(),vertices,vertices+3);
     }

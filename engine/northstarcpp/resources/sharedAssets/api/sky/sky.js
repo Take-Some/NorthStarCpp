@@ -108,6 +108,18 @@
             Sky.#native("clearWindSources")();
             return Sky.state();
         }
+        static configureAtmosphere(features) {
+            if(!Array.isArray(features)||features.length>256)
+                throw new RangeError("Sky atmosphere requires at most 256 features");
+            Sky.#native("configureAtmosphere")(JSON.stringify(features));
+            return Sky.state();
+        }
+        static clearAtmosphere() {return Sky.configureAtmosphere([]);}
+        static atmosphereAt(position) {
+            if(!position||![position.x,position.y,position.z].every(Number.isFinite))
+                throw new RangeError("Atmosphere sample requires world XYZ metres");
+            return Object.freeze(Sky.#native("atmosphereAt")(position.x,position.y,position.z));
+        }
         static windAt(position) {
             if(!position || typeof position!=="object" || Array.isArray(position))
                 throw new TypeError("Sky.windAt needs a world position");
@@ -227,6 +239,33 @@
                fadeSeconds<0 || fadeSeconds>3600)
                 throw new RangeError("Timecycle fade must be 0..3600 seconds");
             Sky.#native("clearTimeCycleModifier")(fadeSeconds);
+            return Sky.state();
+        }
+        // Native parsing owns the versioned schema. This facade bounds UTF-8
+        // bytes without relying on browser-only TextEncoder availability.
+        static configureCloudProfile(xml) {
+            if(typeof xml!=="string")
+                throw new TypeError("Sky.configureCloudProfile expects an XML string");
+            if(xml.length===0 || xml.length>65536 || xml.trim().length===0)
+                throw new RangeError("Cloud profile XML must contain 1..65536 UTF-8 bytes");
+            let bytes=0;
+            for(const character of xml) {
+                const code=character.codePointAt(0);
+                bytes+=code<=0x7f?1:code<=0x7ff?2:code<=0xffff?3:4;
+                if(bytes>65536)
+                    throw new RangeError("Cloud profile XML exceeds 65536 UTF-8 bytes");
+            }
+            Sky.#native("configureCloudProfile")(xml);
+            return Sky.state();
+        }
+        static exportCloudProfile() {
+            const xml=Sky.#native("exportCloudProfile")();
+            if(xml!==null && typeof xml!=="string")
+                throw new Error("engine.render.sky returned an invalid cloud profile");
+            return xml;
+        }
+        static clearCloudProfile() {
+            Sky.#native("clearCloudProfile")();
             return Sky.state();
         }
         static setCloudCoverage(coverage) {

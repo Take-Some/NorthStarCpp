@@ -2,6 +2,7 @@
 #include "viewport_internal.hpp"
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 namespace northstarcpp::viewport_detail {
 GeometryFrameSnapshot prepare_geometry_frame(Scene const& scene,
     bool physics_active, bool editor_mode,
@@ -150,112 +151,152 @@ namespace northstarcpp {
 
 bool Viewport::State::try_stage_rigid_section(std::string const& resource_path,
     MeshAsset const& mesh,std::string const& material,std::size_t begin,std::size_t count,
-    std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size)
+    std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size,
+    render::weather::FoliageWindDeformer const& foliage)
 {
-    if(rigid_api && !material.empty() &&
-       mesh.indices.size()<=NORTHSTARCPP_RIGID_MAX_MESH_INDICES &&
-       mesh.vertices.size()<=NORTHSTARCPP_RIGID_MAX_MESH_VERTICES &&
-       !rejected_rigid_meshes.count(resource_path)) {
-        auto mat=cached_materials.find(material);
-        if(mat!=cached_materials.end()) {
-            auto const& pbr=mat->second;
-            // The deferred opaque shader samples albedo RGB
-            // only (material_hlsl.hpp). For blend_mode == 0 the
-            // source texture alpha is not a coverage mask, so
-            // scanning every texel and rejecting GPU residency
-            // changed no pixels but forced expensive CPU triangle
-            // expansion on otherwise opaque city materials.
-            // Never send masked (1), translucent (2) or custom
-            // shader material to the indexed opaque pipeline.
-            auto [eligibility,firstCheck]=
-                rigid_opaque_materials.try_emplace(material,false);
-            if(firstCheck) {
-                const bool opaque=pbr.blend_mode==0 &&
-                    pbr.base_color[3]>=.999f &&
-                    pbr.opacity>=.999f;
-                bool require_opaque_texels=false;
-                if(auto const* flag=std::getenv(
-                    "NORTHSTARCPP_RIGID_REQUIRE_OPAQUE_TEXELS"))
-                    require_opaque_texels=flag[0]=='1';
-                bool accepted=opaque;
-                const auto& albedo=pbr.textures[0];
-                if(accepted && require_opaque_texels &&
-                   !albedo.rgba8.empty()) {
-                    accepted=albedo.rgba8.size()%4==0;
-                    for(std::size_t pixel=3;accepted &&
-                        pixel<albedo.rgba8.size();pixel+=4)
-                        accepted=albedo.rgba8[pixel]==255;
-                } else if(accepted && require_opaque_texels &&
-                          (albedo.width||albedo.height))
-                    accepted=false;
-                eligibility->second=accepted;
-            }
-            if(eligibility->second && pbr.blend_mode==0 &&
-               pbr.base_color[3]>=.999f && pbr.opacity>=.999f &&
-               pbr.graph_shader_defines.empty() &&
-               pbr.vertex_shader_asset.empty() &&
-               pbr.fragment_shader_asset.empty() &&
-               pbr.gbuffer_shader_asset.empty() &&
-               pbr.vertex_hlsl_asset.empty() &&
-               pbr.fragment_hlsl_asset.empty() &&
-               pbr.gbuffer_hlsl_asset.empty()) {
-                auto const mesh_key=std::uint64_t(
-                    std::hash<std::string>{}(resource_path))|1ull;
-                bool uploaded=uploaded_rigid_meshes.count(resource_path)>0;
-                if(!uploaded) {
-                    try {
-                        auto& src=rigid_upload_vertices;
-                        src.clear();
-                        src.reserve(mesh.vertices.size());
-                        for(auto const& vertex:mesh.vertices)
-                            src.push_back({vertex.position.x,
-                                vertex.position.y,vertex.position.z,
-                                vertex.normal.x,vertex.normal.y,
-                                vertex.normal.z,vertex.u,vertex.v});
-                        NorthStarRigidMesh gpu{
-                            mesh_key,src.data(),
-                            static_cast<std::uint32_t>(src.size()),
-                            mesh.indices.data(),
-                            static_cast<std::uint32_t>(mesh.indices.size())};
-                        uploaded=rigid_api->upload_mesh(
-                            renderer,&gpu)!=0;
-                        if(uploaded)uploaded_rigid_meshes.insert(resource_path);
-                    }catch(std::exception const& e) {
-                        warn_asset("GPU rigid mesh",resource_path,e);
-                    }
-                    if(!uploaded) {
-                        rejected_rigid_meshes.insert(resource_path);
-                        northstarcpp::diagnostics::console::logf(
-                            "[WARN] [engine.render] Rigid GPU upload rejected %s;"
-                            " retaining full-detail CPU renderer\n",
-                            resource_path.c_str());
-                    }
-                }
-                if(uploaded) {
-                    NorthStarRigidInstance instance{};
-                    instance.mesh_key=mesh_key;
-                    instance.entity_id=entity_id;
-                    instance.first_index=static_cast<std::uint32_t>(begin);
-                    instance.index_count=static_cast<std::uint32_t>(count);
-                    instance.world[15]=1.f;
-                    for(unsigned row=0;row<3;++row)
-                        for(unsigned col=0;col<3;++col)
-                            instance.world[col*4+row]=
-                                cube.rotation[row*3+col]*size;
-                    instance.world[12]=position.x;
-                    instance.world[13]=position.y;
-                    instance.world[14]=position.z;
-                    instance.material=viewport_detail::material_batch(pbr);
-                    rigid_draw_scratch.push_back(instance);
-                    rigid_material_sources.push_back(&pbr);
-                    // Source UVs/normals and indices are read by
-                    // shader directly from the resident mesh.
-                    return true;
-                }
-            }
+    static std::uint32_t qa_calls=0;
+    const char* qa=std::getenv("NORTHSTARCPP_QA_RENDER_BREAKDOWN");
+    const bool qa_log=qa && qa[0]=='1' && qa_calls++<16;
+    if(!rigid_api) {
+        if(qa_log)std::fprintf(stderr,"[QA] [render.rigid_stage] renderer API unavailable\n");
+        return false;
+    }
+    if(material.empty() ||
+       mesh.indices.size()>NORTHSTARCPP_RIGID_MAX_MESH_INDICES ||
+       mesh.vertices.size()>NORTHSTARCPP_RIGID_MAX_MESH_VERTICES ||
+       begin>mesh.indices.size() || count>mesh.indices.size()-begin ||
+       rejected_rigid_meshes.count(resource_path)) {
+        if(qa_log)std::fprintf(stderr,
+            "[QA] [render.rigid_stage] ineligible material='%s' vertices=%zu indices=%zu begin=%zu count=%zu\n",
+            material.c_str(),mesh.vertices.size(),mesh.indices.size(),begin,count);
+        return false;
+    }
+    auto mat=cached_materials.find(material);
+    if(mat==cached_materials.end()) {
+        if(qa_log)std::fprintf(stderr,
+            "[QA] [render.rigid_stage] material cache miss '%s'\n",material.c_str());
+        return false;
+    }
+    auto const& pbr=mat->second;
+    // Providers without the additive motion stream retain the full CPU wind path.
+    if(pbr.foliage_wind.active() && !foliage_api)return false;
+    if(qa_log)std::fprintf(stderr,
+        "[QA] [render.rigid_material] blend=%u opacity=%.3f alpha=%.3f cutoff=%.3f "
+        "shading=%u wind=%u tex=%ux%u bytes=%zu graph=%zu custom=%u/%u/%u\n",
+        pbr.blend_mode,pbr.opacity,pbr.base_color[3],pbr.alpha_cutoff,
+        pbr.shading_model,pbr.foliage_wind.active()?1u:0u,
+        pbr.textures[0].width,pbr.textures[0].height,
+        pbr.textures[0].rgba8.size(),pbr.graph_shader_defines.size(),
+        pbr.vertex_shader_asset.empty()?0u:1u,
+        pbr.fragment_shader_asset.empty()?0u:1u,
+        pbr.gbuffer_shader_asset.empty()?0u:1u);
+    const bool supported_blend=(pbr.blend_mode==0 || pbr.blend_mode==1);
+    const bool supported=supported_blend &&
+        pbr.base_color[3]>=.999f && pbr.opacity>=.999f &&
+        std::isfinite(pbr.alpha_cutoff) &&
+        pbr.alpha_cutoff>=0.f && pbr.alpha_cutoff<=1.f &&
+        pbr.shading_model==0 && pbr.graph_shader_defines.empty() &&
+        pbr.vertex_shader_asset.empty() && pbr.fragment_shader_asset.empty() &&
+        pbr.gbuffer_shader_asset.empty() && pbr.vertex_hlsl_asset.empty() &&
+        pbr.fragment_hlsl_asset.empty() && pbr.gbuffer_hlsl_asset.empty();
+    if(!supported) {
+        if(qa_log && pbr.shading_model==6u)
+            std::fprintf(stderr,
+                "[QA] [render.rigid_stage] delegated water blend=%u to Vulkan transparent material pass\n",
+                pbr.blend_mode);
+        else if(qa_log)
+            std::fprintf(stderr,
+                "[QA] [render.rigid_stage] unsupported blend=%u shading=%u opacity=%.3f alpha=%.3f\n",
+                pbr.blend_mode,pbr.shading_model,pbr.opacity,pbr.base_color[3]);
+        return false;
+    }
+    auto [eligibility,firstCheck]=rigid_opaque_materials.try_emplace(material,false);
+    if(firstCheck) {
+        bool accepted=true;
+        const auto& albedo=pbr.textures[0];
+        if(pbr.blend_mode==1)
+            accepted=!albedo.rgba8.empty() && albedo.width && albedo.height;
+        bool require_opaque_texels=false;
+        if(auto const* flag=std::getenv("NORTHSTARCPP_RIGID_REQUIRE_OPAQUE_TEXELS"))
+            require_opaque_texels=flag[0]=='1';
+        if(accepted && pbr.blend_mode==0 && require_opaque_texels &&
+           !albedo.rgba8.empty()) {
+            accepted=albedo.rgba8.size()%4==0;
+            for(std::size_t pixel=3;accepted && pixel<albedo.rgba8.size();pixel+=4)
+                accepted=albedo.rgba8[pixel]==255;
+        } else if(accepted && pbr.blend_mode==0 && require_opaque_texels &&
+                  (albedo.width||albedo.height))accepted=false;
+        eligibility->second=accepted;
+    }
+    if(!eligibility->second) {
+        if(qa_log)std::fprintf(stderr,"[QA] [render.rigid_stage] alpha/texel eligibility rejected\n");
+        return false;
+    }
+    auto const mesh_key=std::uint64_t(std::hash<std::string>{}(resource_path))|1ull;
+    bool uploaded=uploaded_rigid_meshes.count(resource_path)>0;
+    if(!uploaded) {
+        try {
+            auto& src=rigid_upload_vertices;
+            src.clear();src.reserve(mesh.vertices.size());
+            for(auto const& vertex:mesh.vertices)
+                src.push_back({vertex.position.x,vertex.position.y,vertex.position.z,
+                    vertex.normal.x,vertex.normal.y,vertex.normal.z,vertex.u,vertex.v});
+            NorthStarRigidMesh gpu{mesh_key,src.data(),
+                static_cast<std::uint32_t>(src.size()),mesh.indices.data(),
+                static_cast<std::uint32_t>(mesh.indices.size())};
+            uploaded=rigid_api->upload_mesh(renderer,&gpu)!=0;
+            if(uploaded)uploaded_rigid_meshes.insert(resource_path);
+        } catch(std::exception const& error) {
+            warn_asset("GPU rigid mesh",resource_path,error);
+        }
+        if(!uploaded) {
+            rejected_rigid_meshes.insert(resource_path);
+            northstarcpp::diagnostics::console::logf(
+                "[WARN] [engine.render] Rigid GPU upload rejected %s; retaining full-detail CPU renderer\n",
+                resource_path.c_str());
+            return false;
         }
     }
-    return false;
+    if(qa_log)std::fprintf(stderr,"[QA] [render.rigid_upload] asset='%s' uploaded=%u\n",
+        resource_path.c_str(),uploaded?1u:0u);
+    NorthStarRigidInstance instance{};
+    instance.mesh_key=mesh_key;instance.entity_id=entity_id;
+    instance.first_index=static_cast<std::uint32_t>(begin);
+    instance.index_count=static_cast<std::uint32_t>(count);
+    instance.world[15]=1.f;
+    for(unsigned row=0;row<3;++row)
+        for(unsigned col=0;col<3;++col)
+            instance.world[col*4+row]=cube.rotation[row*3+col]*size;
+    instance.world[12]=position.x;instance.world[13]=position.y;instance.world[14]=position.z;
+    instance.material=viewport_detail::material_batch(pbr);
+    if(pbr.blend_mode==1 || pbr.foliage_wind.active()) {
+        const auto cutoff=static_cast<std::uint32_t>(
+            std::lround(std::clamp(pbr.alpha_cutoff,0.f,1.f)*255.f));
+        instance.material.reserved=NORTHSTARCPP_RIGID_MATERIAL_TAG |
+            (pbr.blend_mode==1?NORTHSTARCPP_RIGID_MATERIAL_ALPHA_MASK:0u) |
+            (pbr.foliage_wind.active()?NORTHSTARCPP_RIGID_MATERIAL_FOLIAGE_WIND:0u) |
+            (cutoff<<NORTHSTARCPP_RIGID_MATERIAL_ALPHA_SHIFT);
+        if(resource_path.find("wild_grass_lod")!=std::string::npos)
+            instance.material.reserved|=NORTHSTARCPP_RIGID_MATERIAL_INTERACTIVE_GRASS;
+    }
+    NorthStarRigidFoliageMotion motion{};
+    motion.mesh_key=mesh_key;motion.entity_id=entity_id;motion.first_index=instance.first_index;
+    if(foliage.inverse_height>0.f && pbr.foliage_wind.active()) {
+        motion.bend_anchor[0]=foliage.bend.x;motion.bend_anchor[1]=foliage.bend.y;
+        motion.bend_anchor[2]=foliage.bend.z;motion.bend_anchor[3]=foliage.anchor_y;
+        motion.gradient_height[0]=foliage.height_gradient.x;
+        motion.gradient_height[1]=foliage.height_gradient.y;
+        motion.gradient_height[2]=foliage.height_gradient.z;
+        motion.gradient_height[3]=foliage.inverse_height;
+        motion.response[0]=pbr.foliage_wind.max_bend_m;
+        motion.response[1]=(instance.material.reserved&NORTHSTARCPP_RIGID_MATERIAL_INTERACTIVE_GRASS)?1.f:0.f;
+        motion.response[2]=pbr.foliage_wind.stiffness;
+        motion.response[3]=.55f;
+    }
+    foliage_motion_scratch.push_back(motion);
+    rigid_draw_scratch.push_back(instance);
+    rigid_material_sources.push_back(&pbr);
+    return true;
 }
 
 } // namespace northstarcpp

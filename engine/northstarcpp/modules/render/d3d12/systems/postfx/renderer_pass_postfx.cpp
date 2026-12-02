@@ -13,6 +13,7 @@ void RendererState::record_translucency_pass(FramePassContext& context) {
                                          &readonly_dsv);
         }
         draw_translucent_materials(context.focus,context.camera_forward);
+        record_resident_wetness(context.focus);
         if(timestamp_heap)commands->EndQuery(timestamp_heap.Get(),
             D3D12_QUERY_TYPE_TIMESTAMP,2);
         // Scene post-process (FXAA) runs after all 3D passes and before the
@@ -33,9 +34,11 @@ void RendererState::record_bloom_pass(FramePassContext& context) {
                 (preview_enabled & NORTHSTARCPP_PREVIEW_POSTFX)!=0;
             const bool preview_exposure=
                 (preview_enabled & NORTHSTARCPP_PREVIEW_EXPOSURE)!=0;
-            float const bloom_params[4]{.60f,
+            // Match the native Vulkan linear HDR bloom defaults. Keep
+            // the legacy SDR path unchanged.
+            float const bloom_params[4]{hdr_enabled?.18f:.60f,
                 (bloom_enabled && preview_postfx)?1.f:0.f,
-                hdr_enabled?1.0f:.68f,
+                hdr_enabled?1.05f:.68f,
                 (fxaa_enabled && preview_postfx)?1.f:0.f};
             std::memcpy(fxaa_constant_data+16,bloom_params,sizeof(bloom_params));
             // Time-based eye adaptation instead of frame-count smoothing.
@@ -46,8 +49,10 @@ void RendererState::record_bloom_pass(FramePassContext& context) {
                     now-exposure_frame_clock).count();
             exposure_frame_clock=now;
             exposure_frame_clock_valid=true;
+            const auto* auto_setting=std::getenv("NORTHSTARCPP_HDR_AUTO_EXPOSURE");
+            const bool auto_exposure=!auto_setting || auto_setting[0]!='0';
             float const exposure_params[4]{exposure_history_valid?1.f:0.f,
-                preview_exposure?std::clamp(frame_dt,0.f,.20f):-1.f,
+                preview_exposure&&auto_exposure?std::clamp(frame_dt,0.f,.20f):-1.f,
                 1.4f,.35f};
             std::memcpy(fxaa_constant_data+32,exposure_params,sizeof(exposure_params));
             // One 256-byte CBV allocation shared across FXAA and HDR shaders.

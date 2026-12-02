@@ -6,7 +6,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const api=path.join(__dirname,"../engine/northstarcpp/resources/sharedAssets/api");
-const source=["character/endorphin.js","character/player_visual.js"]
+const source=["character/endorphin.js","character/locomotion_direction.js","character/player_visual.js"]
     .map(file=>fs.readFileSync(path.join(api,file),"utf8")).join("\n");
 
 function wrap(v){return Math.atan2(Math.sin(v),Math.cos(v));}
@@ -117,6 +117,10 @@ for(const hz of [30,60,120]) {
     for(let i=0;i<hz;i++)test.update();
     assert.ok(test.recorded.at(-1).y>.3,
         "Head pitch must follow positive camera pitch");
+    test.camera.pitch=-.4;
+    for(let i=0;i<hz;i++)test.update();
+    assert.ok(test.recorded.at(-1).y<-.3,
+        "Head pitch must follow negative camera pitch");
     test.visual.stop();
     assert.equal(test.recorded.at(-1),null,"Look target must clear on stop");
 }
@@ -178,34 +182,38 @@ assert.ok(missing.rotations.every(a=>Math.abs(a)<1e-8),
     "Missing footwork must not silently rotate the idle mesh");
 missing.setVelocity({x:3,y:0,z:0});
 for(let i=0;i<130;i++)missing.update();
-assert.ok(missing.rotations.every(a=>Math.abs(a)<1e-8),
-    "Absent turn clips must not authorize yaw while moving");
+assert.ok(missing.rotations.some(a=>Math.abs(a)>.05),
+    "Physical movement heading must remain active without turn clips");
 missing.visual.stop();
 
-// Movement reorients using authored stepping, not velocity-driven mesh yaw.
+// Travel owns body yaw; camera owns head yaw and pitch, including motion.
 const moving=create(1/60,true);
 moving.visual.start();
+moving.camera.yaw=0;
+moving.camera.pitch=.4;
 moving.setVelocity({x:3,y:0,z:0});
 for(let i=0;i<155;i++)moving.update();
-assert.ok(moving.playback.some(clip=>clip.includes("turn_move_right_90_run")),
-    "Motion toward +X must start a right-footwork turn");
-assert.ok(Math.abs(wrap(moving.rotations.at(-1)-Math.PI/2))<.02,
-    "After a footwork turn, torso must face movement direction");
-assert.ok(Math.abs(wrap(heading(moving.recorded.at(-1))-Math.PI/2))<.08,
-    "Unarmed head/neck look must converge with actual travel direction");
+assert.ok(Math.abs(wrap(moving.rotations.at(-1)-Math.PI/2))<.04,
+    "The body must face measured physical displacement");
+assert.ok(moving.recorded.at(-1).y>.3,
+    "Moving head must still look UP when camera pitch is positive");
+assert.ok(Math.abs(wrap(heading(moving.recorded.at(-1))-Math.PI/2))>.2,
+    "Moving head yaw must not be reset to travel direction");
+moving.camera.pitch=-.4;
+for(let i=0;i<90;i++)moving.update();
+assert.ok(moving.recorded.at(-1).y<-.3,
+    "Moving head must still look DOWN when camera pitch is negative");
 moving.setArmed(true);
 moving.setMode("first_person");
 moving.setAiming(true);
 moving.camera.yaw=-2.5;
 for(let i=0;i<25;i++)moving.update();
-assert.ok(Math.abs(wrap(moving.rotations.at(-1)-Math.PI/2))<.02,
-    "While moving, ADS camera yaw must not rotate the body");
+assert.ok(Math.abs(wrap(moving.rotations.at(-1)-Math.PI/2))<.04,
+    "ADS camera orbit must not redirect a moving body");
 moving.setVelocity({x:0,y:0,z:-3});
 for(let i=0;i<155;i++)moving.update();
-assert.ok(Math.abs(wrap(moving.rotations.at(-1)-Math.PI))<.04,
-    "Motion reversal should use a second footwork clip to face -Z");
-assert.ok(moving.playback.filter(clip=>clip.includes("turn_move_right_90_run")).length>=2,
-    "Both turns must have real stepping animation");
+assert.ok(Math.abs(wrap(moving.rotations.at(-1)-Math.PI))<.05,
+    "Moving body yaw must continue to follow physical reversal");
 moving.visual.stop();
 
 // A reload interrupts the foot-turn. Body yaw must stay exactly where
@@ -250,4 +258,4 @@ assert.equal(physical.playback.length,clipCount,
     "Physical ragdoll must not receive gait or turn YCD");
 physical.visual.stop();
 
-console.log("PASS head look 30/60/120Hz; only keyed footwork turns; no camera/velocity spin; ADS, strafe, reverse, reload, native refusal");
+console.log("PASS head look 30/60/120Hz; camera-driven four-way gaze while moving; body follows Jolt travel, ADS/reload and ragdoll gates");

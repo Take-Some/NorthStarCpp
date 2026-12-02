@@ -1,6 +1,7 @@
 // D3D11 materials methods; independently compiled provider implementation.
 #include "renderer_private.hpp"
 #include "../../shared/frame_memory_counters.hpp"
+#include "../../../shared/material_texture_fingerprint.hpp"
 #include "../shared/resources/shader_disk_cache.hpp"
 namespace frame_memory = northstarcpp::diagnostics::frame_memory;
 
@@ -11,14 +12,11 @@ std::shared_ptr<CachedTexture> RendererState::upload_material_texture(
            image.width>4096 || image.height>4096 ||
            !image.rgba8 || std::uint64_t(image.width)*image.height*4!=image.data_bytes)
             throw std::invalid_argument("Invalid material texture RGBA8 payload");
-        std::uint64_t hash=14695981039346656037ull;
-        auto feed=[&](std::uint8_t byte){hash=(hash^byte)*1099511628211ull;};
-        for(unsigned i=0;i<4;++i) {
-            feed(std::uint8_t(image.width>>(i*8)));
-            feed(std::uint8_t(image.height>>(i*8)));
-        }
-        feed(is_srgb?1:0);
-        for(std::uint32_t i=0;i<image.data_bytes;++i)feed(image.rgba8[i]);
+        // Hash every byte, but process 32-byte blocks through independent
+        // lanes rather than a serial multiply for every byte. The ABI gives
+        // no stable content ID, so pointer identity alone is not safe.
+        auto const hash=material_texture_fingerprint(image.rgba8,image.data_bytes,
+            image.width,image.height,is_srgb?1u:0u);
         if(auto it=material_texture_cache.find(hash);it!=material_texture_cache.end())
             return it->second;
         // A fixed 96 MiB full-cache purge re-uploads large character
@@ -81,7 +79,7 @@ void RendererState::set_material_batches(NorthStarMaterialBatch const* batches,s
                       std::begin(draw.params.base_color));
             draw.params.factors[0]=input.roughness;
             draw.params.factors[1]=input.metallic;
-            draw.params.factors[2]=input.unlit?1.f:0.f;
+            draw.params.factors[2]=input.unlit?1.f:0.f;draw.params.factors[3]=float(northstar_material_shading_model(input.reserved));
             for(unsigned slot=0;slot<5;++slot) {
                 auto const& tex=input.textures[slot];
                 if(!tex.rgba8 && !tex.width && !tex.height && !tex.data_bytes)
@@ -241,7 +239,7 @@ void RendererState::set_skinned_material_batches(
                       std::begin(base.params.base_color));
             base.params.factors[0]=source.roughness;
             base.params.factors[1]=source.metallic;
-            base.params.factors[2]=source.unlit?1.f:0.f;
+            base.params.factors[2]=source.unlit?1.f:0.f;base.params.factors[3]=float(northstar_material_shading_model(source.reserved));
             for(unsigned slot=0;slot<5;++slot) {
                 auto const& tex=source.textures[slot];
                 if(!tex.rgba8 && !tex.width && !tex.height && !tex.data_bytes)

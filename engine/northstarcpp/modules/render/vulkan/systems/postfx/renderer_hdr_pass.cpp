@@ -207,8 +207,9 @@ void Renderer::record_hdr_compositor(VkCommandBuffer cmd,std::uint32_t image) {
     // derives its first exposure from the meter rendered earlier this frame.
     push.flags[2]=exposure_on && auto_exposure_enabled_ &&
         exposure_last_frame_.time_since_epoch().count()==0 ? 1.f:0.f;
-    push.flags[0]=(format_==VK_FORMAT_B8G8R8A8_SRGB ||
-                    format_==VK_FORMAT_R8G8B8A8_SRGB)?1.f:0.f;
+    push.flags[0]=hdr10_output_?2.f:
+        ((format_==VK_FORMAT_B8G8R8A8_SRGB ||
+          format_==VK_FORMAT_R8G8B8A8_SRGB)?1.f:0.f);
     vkCmdPushConstants(cmd,composite_pipeline_layout_,
                        VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),&push);
     vkCmdDraw(cmd,3,1,0,0);

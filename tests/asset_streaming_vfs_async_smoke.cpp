@@ -106,7 +106,30 @@ int main(int argc,char** argv) {
             district.update({0.f,0.f,0.f});
             check(admitted()==20,"Spatial zone failed to complete admission");
             district.wait();
+            // Nine equally urgent zones compete for eight starts. Give the
+            // nearest asset a name that sorts after all eight distant ones.
+            std::vector<AssetZone> nearby;
+            for(int i=0;i<9;++i) {
+                AssetZone zone;
+                float const x=float(9-i);
+                zone.min={x,0.f,0.f};
+                zone.max={x,1.f,1.f};
+                auto const name="textures/distance_"+std::to_string(i)+".bin";
+                write(base/name,"distance fixture");
+                zone.assets.push_back({AssetZoneKind::bytes,name});
+                nearby.push_back(std::move(zone));
+            }
+            AssetZones approach(assets,std::move(nearby),20.f);
+            approach.update({0.f,0.f,0.f});
+            check(approach.requested(AssetZoneKind::bytes,"textures/distance_8.bin") &&
+                  !approach.requested(AssetZoneKind::bytes,"textures/distance_0.bin"),
+                  "Farther zone displaced a nearer asset in the admission batch");
+            approach.wait();
             assets.mount_directory("",updated,10);
+            check(admitted()==0,"Remounted districts reported stale handles as current");
+            district.update({0.f,0.f,0.f});
+            check(admitted()==8,"Remount did not re-admit the district within its frame budget");
+            district.wait();
             check(a.stale() && !a.try_get() && b.stale(),
                   "VFS remount retained previous-generation handles");
             auto after=assets.request_bytes("textures/zone_a.bin",AssetPriority::critical);

@@ -1,6 +1,7 @@
 #include "window_app_internal.hpp"
 #include "window_script_bindings.hpp"
 #include <northstarcpp/collision_authoring.hpp>
+#include <northstarcpp/physics_surface.hpp>
 namespace northstarcpp::window_app_internal {
 void App::configure_effects_physics_script_bindings(ScriptRuntime& runtime) {
         // Replaceable Engine.VFX domains. The scene has exactly one
@@ -112,6 +113,76 @@ void App::configure_effects_physics_script_bindings(ScriptRuntime& runtime) {
                 return script_weapon_fx->decals().erase(
                     script_index(args[0]))?
                     std::string("true"):std::string("false");
+            });
+        // Drain animation foot-plant events on the simulation thread. A
+        // second physical query verifies the real material and precise point.
+        runtime.bind("engine.vfx.particles","sandContacts",
+            [this](std::string_view json) {
+                const auto args=script_args(json);
+                if((args.size()!=1&&args.size()!=7) || !preview || !graphics)return std::string("[]");
+                const float speed=std::clamp(float(script_number(args[0])),0.f,12.f);
+                auto const actor=preview->controlled_index();
+                auto events=preview->drain_foot_plants();
+                bool estimated=false;
+                if(args.size()==7&&actor&&events.empty()&&*actor<preview->scene().objects.size()) {
+                    const Vector3 p{float(script_number(args[1])),
+                        float(script_number(args[2])),float(script_number(args[3]))};
+                    const Vector3 forward{float(script_number(args[4])),0.f,float(script_number(args[5]))};
+                    const auto origin=preview->scene().objects[*actor].position;
+                    if(p.valid()&&forward.valid()&&forward.magnitude()>.5f&&
+                       (p-origin).magnitude()<.75f) {
+                        events.push_back({*actor,p,{0,1,0},forward,script_number(args[6])!=0});
+                        estimated=true;
+                    }
+                }
+                std::string result="[";
+                unsigned count=0;
+                for(auto const& e:events) {
+                    if(!actor||e.actor!=*actor||speed<.15f)continue;
+                    const auto from=e.position+Vector3{0,estimated?.45f:.22f,0};
+                    const auto to=e.position-Vector3{0,estimated?.55f:.20f,0};
+                    constexpr float radius=.018f;
+                    const auto hit=preview->sweep_sphere(from,to,radius,*actor);
+                    if(!hit||hit->normal.y<.45f||
+                       (hit->material_id!=physics_surface::sand && hit->material_id!=physics_surface::sand_compact))continue;
+                    const auto p=from+(to-from)*hit->fraction-hit->normal*radius;
+                    if(!script_weapon_fx)
+                        script_weapon_fx=std::make_unique<FpsWeaponEffects>();
+                    auto& fx=*script_weapon_fx;
+                    const auto id=fx.decals().add_footprint(p,hit->normal,e.forward,e.left,220.f);
+                    auto& pool=fx.world_vfx().pool();
+                    const bool compact=hit->material_id==physics_surface::sand_compact;
+                    const unsigned dust=unsigned(std::clamp((5.f+speed*2.1f)*(compact?.55f:1.f),3.f,23.f));
+                    const auto forward=e.forward;
+                    for(unsigned i=0;i<dust;++i) {
+                        const auto seed=std::uint32_t(id*2654435761ull+i*7919u);
+                        const float a=(vfx::noise(seed)+1.f)*3.14159265f;
+                        const float power=.25f+.13f*speed;
+                        vfx::Particle part;
+                        const bool grain=i%3==0;
+                        part.kind=vfx::ParticleKind::dust;
+                        part.seed=seed;
+                        part.position=p+hit->normal*.045f;
+                        part.velocity={std::cos(a)*power-forward.x*.15f*speed,
+                            .20f+power*(.5f+.4f*vfx::noise(seed+1)),
+                            std::sin(a)*power-forward.z*.15f*speed};
+                        part.size=grain?.009f:.035f+.04f*power;
+                        part.lifetime=grain?.28f:.65f+.16f*power;
+                        part.gravity=grain?7.0f:.55f;
+                        part.damping=grain?1.7f:3.5f;
+                        part.turbulence=grain?.04f:.18f;
+                        pool.spawn(part);
+                    }
+                    if(count++)result+=",";
+                    result+="{\"x\":"+std::to_string(p.x)+
+                        ",\"y\":"+std::to_string(p.y)+
+                        ",\"z\":"+std::to_string(p.z)+
+                        ",\"left\":"+(e.left?"true":"false")+
+                        ",\"id\":"+std::to_string(id)+
+                        ",\"surface\":\""+std::string(physics_surface::name(hit->material_id))+"\""+
+                        ",\"estimated\":"+(estimated?"true":"false")+"}";
+                }
+                return result+"]";
             });
         runtime.bind("engine.vfx.particles","stats",
             [this](std::string_view json) {

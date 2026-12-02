@@ -24,12 +24,47 @@ inline ViewportStressReport runViewportNavigationStress() {
     render::VisibilityView view{};
     view.vertical_fov_radians=2.85f;
     view.aspect=16.f/9.f;
-    view.near_clip=0.f;
+    // A zero near plane is an invalid camera and deliberately fails open.
+    // Use a valid view here so this fixture actually exercises the planes.
+    view.near_clip=.05f;
     render::VisibilityPass pass(view);
-    if(!pass.visible({0.f,0.f,1.f,2.f}) ||
-       !pass.visible({150.f,0.f,5.f,200.f}) ||
-       pass.visible({10000.f,0.f,10.f,1.f}))
-        throw std::runtime_error("Viewport conservative culling contract failed");
+    const bool nearCrossing=pass.visible({0.f,0.f,1.f,2.f});
+    const bool edgeCrossing=pass.visible({150.f,0.f,5.f,200.f});
+    const bool outside=pass.visible({10000.f,0.f,10.f,1.f});
+    const auto validCounts=pass.counters();
+    auto countsText=[](render::VisibilityCounters const& counts) {
+        return QString("tested=%1 accepted=%2 culled=%3 invalid=%4")
+            .arg(counts.tested).arg(counts.accepted)
+            .arg(counts.culled).arg(counts.invalid);
+    };
+    if(!nearCrossing || !edgeCrossing || outside ||
+       validCounts.tested!=3 || validCounts.accepted!=2 ||
+       validCounts.culled!=1 || validCounts.invalid!=0)
+        throw std::runtime_error(QString(
+            "Viewport conservative culling contract failed: "
+            "near=%1 edge=%2 outside=%3; %4")
+            .arg(int(nearCrossing)).arg(int(edgeCrossing)).arg(int(outside))
+            .arg(countsText(validCounts)).toStdString());
+
+    // Keep the independent production safety contract explicit: unusable
+    // camera data must never remove valid objects from the render set.
+    auto invalidView=view;
+    invalidView.near_clip=0.f;
+    render::VisibilityPass invalidPass(invalidView);
+    const bool invalidNear=invalidPass.visible({0.f,0.f,1.f,2.f});
+    const bool invalidEdge=invalidPass.visible({150.f,0.f,5.f,200.f});
+    const bool invalidOutside=invalidPass.visible({10000.f,0.f,10.f,1.f});
+    const auto invalidCounts=invalidPass.counters();
+    if(!invalidNear || !invalidEdge || !invalidOutside ||
+       invalidCounts.tested!=3 || invalidCounts.accepted!=3 ||
+       invalidCounts.culled!=0 || invalidCounts.invalid!=3)
+        throw std::runtime_error(QString(
+            "Viewport invalid-camera fail-open contract failed: "
+            "near=%1 edge=%2 outside=%3; %4")
+            .arg(int(invalidNear)).arg(int(invalidEdge)).arg(int(invalidOutside))
+            .arg(countsText(invalidCounts)).toStdString());
+    qInfo("Viewport culling contract PASS: valid {%s}; invalid-camera {%s}",
+          qPrintable(countsText(validCounts)),qPrintable(countsText(invalidCounts)));
     Scene dense;
     dense.version=3;
     dense.name="14k actor camera-navigation benchmark";

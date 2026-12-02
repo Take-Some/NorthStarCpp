@@ -4,12 +4,14 @@
 #include "viewport_gpu_submit_stage.hpp"
 #include "viewport_geometry_stage.hpp"
 #include "../render/shared/weather/foliage_wind.hpp"
+#include <northstarcpp/sky_lightning_bolt.hpp>
 #include "viewport_foot_contact_timeline.hpp"
 #include "viewport_native_clip_phase.hpp"
 #include <atomic>
 #include "../shared/console_diagnostics.hpp"
 #include "viewport_weapon_fx_lights.hpp"
 #include "viewport_weapon_fx_projected.hpp"
+#include "viewport_sand_footprints.hpp"
 #include "../render/shared/occlusion/visibility_pass.hpp"
 #include "viewport_native_visibility.hpp"
 #include <cstring>
@@ -19,6 +21,9 @@
 #include <northstarcpp/task_scheduler.hpp>
 #include <future>
 #include <thread>
+
+#include "viewport_terrain_splat.hpp"
+#include "viewport_hlod_fallback.hpp"
 
 namespace northstarcpp {
 #include "viewport_endorphin_bindings.inc"
@@ -116,6 +121,20 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     prepare_animation_frame(scene,first_person_visual);
     auto const& animation_bindings=skeletal_frame.animations;
     auto const& graph_bindings=skeletal_frame.graphs;
+    // Explicit, per-entity opt-in. No global flag or model-name heuristic.
+    std::unordered_set<std::uint64_t> advanced_deformation_entities;
+    std::unordered_set<std::uint64_t> authored_hair_entities;
+    for(auto const& c:scene.components) {
+        if(c.type=="northstar.character.deformation" && c.version==1 &&
+           c.payload=="anatomical_corrective.v1")
+            advanced_deformation_entities.insert(c.entity_id);
+        // hair.v1 is an authored two-column card groom with roots at minimum
+        // UV V. Its detailed dynamics belong to this actor, including NPCs.
+        if(c.type=="northstar.character.secondary_motion" && c.version==1 &&
+           c.payload=="hair.v1")
+            authored_hair_entities.insert(c.entity_id);
+    }
+
     std::optional<CameraPose> owner_safe_camera;
     // CameraDirector has already resolved owner clearance for its final pose.
     // Only legacy cameras submitted without a director need a viewport fallback.
@@ -190,16 +209,22 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             }
         }
     }
-    if(trace_armament && camera_pose) {
+    static const bool qa_camera=std::getenv("NORTHSTARCPP_QA_CAMERA")!=nullptr;
+    if((trace_armament || qa_camera) && camera_pose) {
         static unsigned camera_frames=0;
         if(camera_frames++<18u || camera_frames%40u==0u)
             northstarcpp::diagnostics::console::logf(
                 "[INFO] [engine.viewport] final_render_eye"
                 " pos=(%.3f,%.3f,%.3f) adjusted=%u"
-                " fov=%.1f near=%.3f\n",
+                " fov=%.1f near=%.3f yaw=%.6f pitch=%.6f"
+                " pawn=%llu view_target=%llu mode=%u\n",
                 camera_pose->position.x,camera_pose->position.y,
                 camera_pose->position.z,unsigned(bool(owner_safe_camera)),
-                camera_pose->fov_y_degrees,camera_pose->near_plane);
+                camera_pose->fov_y_degrees,camera_pose->near_plane,
+                camera_pose->yaw,camera_pose->pitch,
+                static_cast<unsigned long long>(physics?physics->controlled_entity():0),
+                static_cast<unsigned long long>(physics?physics->view_target():0),
+                camera_pose->director_mode?unsigned(*camera_pose->director_mode):unsigned(-1));
     }
     for(auto it=state->native_playback.begin();
         it!=state->native_playback.end();) {
@@ -281,9 +306,45 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     }
     auto& skin_batches=state->skin_batches;
     skin_batches.begin_frame();
+    auto const* resident_api=state->module->query_extension<NorthStarRenderDeformationApi>(
+        NORTHSTARCPP_RENDER_DEFORMATION_MODULE_ABI);
+    if(resident_api && (resident_api->abi_version!=NORTHSTARCPP_RENDER_DEFORMATION_ABI ||
+        resident_api->struct_size<sizeof(NorthStarRenderDeformationApi) ||
+        !resident_api->begin_frame || !resident_api->has_mesh ||
+        !resident_api->register_mesh || !resident_api->submit_pose ||
+        !resident_api->stats))resident_api=nullptr;
+    if(resident_api && !resident_api->begin_frame(state->renderer))resident_api=nullptr;
+    if(state->resident_backend_failed)resident_api=nullptr;
+    auto const* resident_skin_api=resident_api?state->module->query_extension<NorthStarRenderResidentSkinApi>(
+        NORTHSTARCPP_RENDER_RESIDENT_SKIN_MODULE_ABI):nullptr;
+    if(resident_skin_api&&(resident_skin_api->abi_version!=NORTHSTARCPP_RENDER_RESIDENT_SKIN_ABI||
+        resident_skin_api->struct_size<sizeof(NorthStarRenderResidentSkinApi)||!resident_skin_api->register_mesh))
+        resident_skin_api=nullptr;
+    if(std::getenv("NORTHSTARCPP_DISABLE_RESIDENT_SKIN"))resident_skin_api=nullptr;
+    // Experimental cloth is deliberately not the default. In particular,
+    // the CPU collision path for focused/possessed actors is preserved.
+    const bool qa_cloth_fixed_dt=std::getenv("NORTHSTARCPP_QA_CLOTH_FIXED_DT")!=nullptr;
+    auto const* gpu_cloth_api=resident_skin_api?state->module->query_extension<NorthStarRenderGpuClothApi>(
+        NORTHSTARCPP_RENDER_GPU_CLOTH_MODULE_ABI):nullptr;
+    auto const* cloth_contact_api=gpu_cloth_api?state->module->query_extension<NorthStarRenderClothContactApi>(
+        NORTHSTARCPP_RENDER_CLOTH_CONTACT_MODULE_ABI):nullptr;
+
+
     auto& rigid_draws=state->rigid_draw_scratch;
     rigid_draws.clear();
     state->rigid_material_sources.clear();
+    state->foliage_motion_scratch.clear();
+    state->foliage_frame={};
+    state->foliage_frame.delta_seconds=delta;
+    state->foliage_frame.simulation_seconds=static_cast<float>(state->world_wind.seconds);
+    if(localPawnIndex && !gizmo) {
+        auto const& pawn=scene.objects[*localPawnIndex];
+        state->foliage_frame.pawn_entity_id=pawn.node.id;
+        state->foliage_frame.foot[0]=pawn.position.x;
+        state->foliage_frame.foot[1]=pawn.position.y; // authoritative scene pawn origin
+        state->foliage_frame.foot[2]=pawn.position.z;
+        state->foliage_frame.contact_enabled=1u;
+    }
     auto material_vertices=[&](std::string const& ref)
         ->std::vector<NorthStarMaterialVertex>& {
         return state->frame_scratch.material_vertices(ref);
@@ -471,8 +532,26 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     unresolved_native_this_frame.reserve(256);
     std::size_t qa_native_unique_checks=0,qa_native_pending_skips=0;
     double qa_native_path_ms=0.;
-    std::size_t secondary_motion_budget=8;
+    // Do not let CPU secondary dynamics of arbitrary crowd actors consume
+    // the entire render budget. Skinning and visibility remain unrestricted.
+    // A focused/possessed actor retains its detailed simulation. For crowd
+    // actors, opt in to CPU dynamics only when its measured cost fits.
+    static const bool crowd_cpu_secondary=[]{
+        auto const* flag=std::getenv("NORTHSTARCPP_ENABLE_CROWD_CPU_SECONDARY");
+        return flag&&flag[0]=='1';
+    }();
+    // Diagnostic reference for the pre-v8 selection policy, used only
+    // in controlled A/B viewport tests.
+    static const bool qa_legacy_secondary=std::getenv("NORTHSTARCPP_QA_LEGACY_CROWD_SECONDARY")!=nullptr;
+    std::size_t qa_legacy_secondary_remaining=8;
+    double secondary_ms_remaining=2.0;
+
+    viewport_detail::HlodOriginalFallback hlod_originals(scene.objects.size());
+    // Reuse the exact actor pipeline for both ordinary visibility and HLOD
+    // recovery: native instances, masked materials, wind, skin and picking.
+    auto draw_actors=[&](bool hlod_fallback_pass) {
     for (auto const i : skeletal_frame.order) {
+        if(hlod_fallback_pass && !hlod_originals.contains(i))continue;
         if(trace_armament &&
            skeletal_frame.attachments.count(scene.objects[i].node.id)) {
             static unsigned trace_count=0;
@@ -494,9 +573,10 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         auto const* view=frame_index.first_person(object.node.id);
         auto const binding=skeletal_frame.attachments.find(object.node.id);
         bool const bone_attached=binding!=skeletal_frame.attachments.end();
-        if (streaming && !view && !bone_attached && i<authored_count &&
-            !scene_world->object_visible(i) &&
-            (selected<0 || i!=static_cast<std::size_t>(selected)))
+        bool const ordinary_draw=!streaming || view || bone_attached ||
+            i>=authored_count || scene_world->object_visible(i) ||
+            (selected>=0 && i==static_cast<std::size_t>(selected));
+        if(!hlod_originals.draw_in_pass(i,ordinary_draw,hlod_fallback_pass))
             continue;
         current_pick_entity=object.node.id;
         if(collect_pick && current_pick_entity &&
@@ -649,6 +729,31 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         auto const equipped=appearance_paths.find(object.node.id);
         std::string appearance_path=equipped==appearance_paths.end()?
             std::string{}:equipped->second;
+        if(appearance_path.empty() && camera_pose) {
+            constexpr char prefix[]="models/wildfrontier/foliage/wild_grass_lod";
+            const auto marker=object.node.asset.find(prefix);
+            if(marker!=std::string::npos && marker+sizeof(prefix)-1<object.node.asset.size()) {
+                const auto digit=object.node.asset[marker+sizeof(prefix)-1];
+                if(digit>='0' && digit<='2') {
+                    const float distance=std::hypot(
+                        object.position.x-camera_pose->position.x,
+                        object.position.z-camera_pose->position.z);
+                    const auto source=static_cast<std::uint8_t>(digit-'0');
+                    auto [it,inserted]=state->grass_lod_state.emplace(object.node.id,source);
+                    auto target=it->second;
+                    if(target==0 && distance>13.f)target=distance>42.f?2u:1u;
+                    else if(target==1) {
+                        if(distance<8.f)target=0;
+                        else if(distance>42.f)target=2;
+                    } else if(target==2 && distance<32.f)target=distance<8.f?0u:1u;
+                    it->second=target;
+                    if(target!=source) {
+                        appearance_path=object.node.asset;
+                        appearance_path[marker+sizeof(prefix)-1]=char('0'+target);
+                    }
+                }
+            }
+        }
         std::string const& resource_path=appearance_path.empty()?
             object.node.asset:appearance_path;
         if(resource_path.empty() && gizmo &&
@@ -659,6 +764,9 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         if(resource_path.empty() && gizmo &&
            character_entities.count(object.node.id) &&
            !native_shape) {
+            // Game View hides the editor helper and its picking geometry,
+            // never an authored mesh, appearance binding or primitive.
+            if(!gizmo->show_actor_markers)continue;
             auto const marker_start=mesh_vertices.size();
             if(state->triangle_api &&
                editor_character_marker::append(mesh_vertices,object,
@@ -781,6 +889,25 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         rig.skeleton=std::move(*native.skeleton);
                         rig.weights=std::move(native.vertex_skin);
                         rig.mesh_to_skeleton=native.mesh_to_skeleton;
+                        try{
+                            const auto ref=resource_path.substr(0,resource_path.find('@'))+".endorphin";
+                            if(state->project_assets->size(ref)>0){
+                                auto bytes=state->project_assets->read(ref);
+                                auto profile=endorphin::parse_profile(std::string(bytes.begin(),bytes.end()),rig.skeleton);
+                                if(!profile.skin_fit_sections.empty()){
+                                    auto fit=endorphin::fit_support_skin(rig.skeleton,profile,native.mesh,
+                                        rig.mesh_to_skeleton,rig.weights);
+                                    if(!fit)throw std::runtime_error("Support skin-fit section mismatch");
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[INFO] [engine.skin.fit] model=%s sections=%zu vertices=%zu corrected=%zu\n",
+                                        resource_path.c_str(),fit->sections,fit->vertices,fit->changed);
+                                }
+                            }
+                        }catch(std::exception const& error){
+                            if(std::string(error.what()).find("Asset not found:")==std::string::npos)
+                                northstarcpp::diagnostics::console::logf("[WARN] [engine.skin.fit] %s: %s\n",
+                                    resource_path.c_str(),error.what());
+                        }
                         rig.presentation_basis=viewport_detail::skeletal_presentation_basis(
                             native.mesh_to_skeleton);
                         // Native rig owns optional authored grip profile data,
@@ -912,7 +1039,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 return &material->second.foliage_wind;
             };
             float foliage_bend_margin=0.f;
-            if(state->world_wind.cloud_speed>0. && !bone_attached) {
+            if(!bone_attached) {
                 if(has_material) {
                     if(auto const* response=foliage_profile_for(*material_ref))
                         foliage_bend_margin=response->max_bend_m;
@@ -921,6 +1048,11 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         if(auto const* response=foliage_profile_for(section.material_reference))
                             foliage_bend_margin=std::max(foliage_bend_margin,response->max_bend_m);
                 }
+            }
+            if(!bone_attached && resource_path.find("wild_grass_lod")!=std::string::npos) {
+                const float scale=std::abs(object.size)*std::max({std::abs(object.node.scale.x),
+                    std::abs(object.node.scale.y),std::abs(object.node.scale.z)});
+                foliage_bend_margin+=.55f*(found->second.maximum.y-found->second.minimum.y)*scale;
             }
             // The original geometry is now decoded/cached. Reject unmoving
             // off-camera sections before animation pose lookup, mesh-specific
@@ -934,7 +1066,9 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     "NORTHSTARCPP_ENABLE_EARLY_MESH_CULL");
                 return flag && flag[0]=='1';
             }();
-            if(enable_early_mesh_cull && visibility_pass && !gizmo &&
+            if((enable_early_mesh_cull || editorCulling) && visibility_pass &&
+               (!gizmo || editorCulling) &&
+               (selected<0 || i!=static_cast<std::size_t>(selected)) &&
                object.mass==0.f && !bone_attached && !view &&
                !state->cached_native_skins.count(resource_path)) {
                 auto sphere=viewport_detail::native_visibility_sphere(
@@ -1043,6 +1177,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             // Only this entity animates; the shared native model is immutable.
             MeshAsset const* selected_mesh=&found->second;
             std::vector<math::float4x4> const* gpu_skin_pose=nullptr;
+            bool resident_skin_drawn=false;
             math::float4x4 mesh_world;
             std::optional<viewport_detail::SkinFrameBatches::Palette> gpu_skin_palette;
             auto const animation=animation_bindings.find(object.node.id);
@@ -1061,6 +1196,12 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 procedural_npc || has_retained_pose) &&
                rig_it!=state->cached_native_skins.end()) {
                 auto& rig=rig_it->second;
+                // Preserve legacy rigs and physical ragdoll paths.
+                const bool advanced_deformation=
+                    advanced_deformation_entities.count(object.node.id)!=0 &&
+                    rig.skeleton.joints.size()>71 &&
+                    !rig.skeleton.secondary_palette_constraints.empty() &&
+                    !fps_skin_mask;
                 const bool wants_grip=camera_pose &&
                     skeletal_frame.wants_hand_grip(object.node.id);
                 viewport_detail::WeaponFingerProfile const* grip_profile=nullptr;
@@ -1143,52 +1284,154 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     auto const* flag=std::getenv("NORTHSTARCPP_DISABLE_SECONDARY_MOTION");
                     return !flag ||flag[0]!='1';
                 }();
+                auto& secondary_playback=state->native_playback[object.node.id];
+                bool const authored_hair=authored_hair_entities.count(object.node.id)!=0;
+                if(authored_hair!=secondary_playback.secondary_authored_hair) {
+                    secondary_playback.secondary_motion.reset();
+                    secondary_playback.secondary_world_valid=false;
+                    secondary_playback.secondary_authored_hair=authored_hair;
+                }
+                bool const focused_secondary=authored_hair||localPawn(object)||static_cast<int>(i)==selected;
+                bool const crowd_secondary=crowd_cpu_secondary&&secondary_ms_remaining>0.&&
+                    secondary_playback.secondary_cost_ms<=secondary_ms_remaining;
                 bool const soft_visible=allow_secondary_motion &&
-                    !fps_arms &&camera_pose &&secondary_motion_budget>0 &&
+                    !fps_arms &&camera_pose &&(focused_secondary||crowd_secondary||(qa_legacy_secondary&&qa_legacy_secondary_remaining>0)) &&
                     character_secondary_motion_candidate(found->second) &&
                     (position-camera_pose->position).magnitude()<12.f;
-                if(soft_visible)--secondary_motion_budget;
-                auto& secondary_playback=state->native_playback[object.node.id];
+                if(soft_visible&&qa_legacy_secondary_remaining)--qa_legacy_secondary_remaining;
+                if(!soft_visible&&secondary_playback.secondary_motion.active()){
+                    secondary_playback.secondary_motion.reset();
+                    secondary_playback.secondary_world_valid=false;
+                }
+
                 auto apply_secondary_motion=[&](float elapsed) {
+                    auto const soft_start=RenderClock::now();
                     auto& soft=secondary_playback.secondary_motion;
                     if(!soft.active()) {
-                        soft.initialize(secondary_playback.cpu_mesh);
+                        CharacterSecondaryMotionConfig soft_config;
+                        if(auto const* flag=std::getenv("NORTHSTARCPP_ENABLE_XPBD_CLOTH"))
+                            soft_config.xpbd=flag[0]=='1';
+                        if(auto const* flag=std::getenv("NORTHSTARCPP_ENABLE_XPBD_BENDING"))
+                            soft_config.bend_distances=flag[0]=='1';
+                        if(auto const* flag=std::getenv("NORTHSTARCPP_ENABLE_XPBD_COLORED"))
+                            soft_config.colored_constraints=soft_config.xpbd&&flag[0]=='1';
+                        if(auto const* flag=std::getenv("NORTHSTARCPP_ENABLE_XPBD_PARALLEL"))
+                            soft_config.parallel_constraints=soft_config.colored_constraints&&flag[0]=='1';
+                        if(auto const* flag=std::getenv("NORTHSTARCPP_ENABLE_CLOTH_SIM_MESH"))
+                            if(soft_config.xpbd&&flag[0]=='1')soft_config.simulation_cell_size=.035f;
+                        if(authored_hair) {
+                            soft_config.cloth=false;
+                            soft_config.hair=true;
+                            soft_config.hair_card_roots=true;
+                            soft_config.gravity=9.81f;
+                            soft_config.damping=.94f;
+                            soft_config.follow=.10f;
+                            soft_config.wind=0.f;
+                            soft_config.max_displacement=.18f;
+                            soft_config.iterations=5;
+                            soft_config.xpbd=true;
+                            soft_config.bend_distances=true;
+                            soft_config.body_collision=true;
+                            soft_config.self_collision=false;
+                            soft_config.colored_constraints=false;
+                            soft_config.parallel_constraints=false;
+                            soft_config.simulation_cell_size=0.f;
+                        }
+                        soft.initialize(secondary_playback.cpu_mesh,soft_config);
                         if(soft.active()) {
                             const auto stats=soft.stats();
                             northstarcpp::diagnostics::console::logf(
-                                "[INFO] [engine.character.softbody] entity=%llu hair=%zu cloth=%zu springs=%zu\n",
+                                "[INFO] [engine.character.softbody] entity=%llu hair=%zu cloth=%zu springs=%zu xpbd=%d bending=%d colors=%zu colored=%d parallel=%d shared=%d sim_vertices=%zu sim_edges=%zu\n",
                                 static_cast<unsigned long long>(object.node.id),
-                                stats.hair_vertices,stats.cloth_vertices,stats.edges);
+                                stats.hair_vertices,stats.cloth_vertices,stats.edges,int(soft_config.xpbd),int(soft_config.bend_distances),stats.stretch_colors,int(soft_config.colored_constraints),int(soft_config.parallel_constraints),int(stats.archetype_reused),stats.simulation_vertices,stats.simulation_edges);
                         }
                     }
                     if(!soft.active())return;
+                    // Particle histories use model space. Rebase them through
+                    // the actual actor frame so translation and turns retain
+                    // world-space inertia. Matrices use row-vector ordering.
+                    math::float4x4 world_to_model,previous_to_current_model;
+                    if(!world_to_model.try_invert(mesh_world)) {
+                        soft.reset();
+                        secondary_playback.secondary_world_valid=false;
+                        return;
+                    }
+                    Vector3 const current_world{mesh_world.elements[3][0],
+                        mesh_world.elements[3][1],mesh_world.elements[3][2]};
                     Vector3 traveled{0.f,0.f,0.f};
-                    if(secondary_playback.secondary_world_valid)
-                        traveled=position-secondary_playback.secondary_previous_world;
+                    float frame_translation=0.f,frame_turn=0.f;
+                    math::float4x4 const* frame_transport=nullptr;
+                    if(secondary_playback.secondary_world_valid) {
+                        auto const world_traveled=current_world-secondary_playback.secondary_previous_world;
+                        frame_translation=world_traveled.magnitude();
+                        auto const local_traveled=world_to_model.transform_direction(
+                            math::float3{world_traveled.x,world_traveled.y,world_traveled.z});
+                        traveled={local_traveled.x,local_traveled.y,local_traveled.z};
+                        previous_to_current_model=secondary_playback.secondary_previous_model_world*world_to_model;
+                        frame_transport=&previous_to_current_model;
+                        float const trace=previous_to_current_model.elements[0][0]+
+                            previous_to_current_model.elements[1][1]+
+                            previous_to_current_model.elements[2][2];
+                        frame_turn=std::acos(std::clamp((trace-1.f)*.5f,-1.f,1.f));
+                    }
                     // Pose-matched body colliders are constructed from the
                     // SAME post-IK mesh-space YCD palette as this garment.
                     // This prevents physical cloth from passing through a
                     // torso after the skeleton bends or turns.
                     auto const capsules=character_animated_body_capsules(
                         rig.skeleton,secondary_playback.mesh_space_palette,
-                        rig.mesh_to_skeleton);
+                        rig.mesh_to_skeleton,authored_hair);
                     soft.step(secondary_playback.cpu_mesh,elapsed,traveled,
-                              capsules);
-                    secondary_playback.secondary_previous_world=position;
+                              capsules,frame_transport);
+                    secondary_playback.secondary_previous_world=current_world;
+                    secondary_playback.secondary_previous_model_world=mesh_world;
                     secondary_playback.secondary_world_valid=true;
+                    double const ms=std::chrono::duration<double,std::milli>(RenderClock::now()-soft_start).count();
+                    secondary_playback.secondary_cost_ms=ms;
+                    secondary_ms_remaining-=ms;
+                    static const bool qa_hair_physics=
+                        std::getenv("NORTHSTARCPP_QA_HAIR_PHYSICS")!=nullptr;
+                    if(qa_hair_physics&&authored_hair) {
+                        auto const stats=soft.stats();
+                        ++secondary_playback.secondary_qa_frames;
+                        secondary_playback.secondary_qa_elapsed+=elapsed;
+                        northstarcpp::diagnostics::console::logf(
+                            "[QA] [engine.character.hair] entity=%llu frame=%zu time=%.6f dt=%.6f hair=%zu cards=%zu roots=%zu tips=%zu fallback=%zu root_error=%.9f max_offset=%.6f tip_max=%.6f tip_rms=%.6f tip_speed=%.6f contacts=%zu penetration=%.9f capsules=%zu motion=%.6f turn=%.6f cost_ms=%.3f card_fallbacks=%zu reset_vertices=%zu orientation_corrections=%zu orientation_fallbacks=%zu strain_guard_hits=%zu max_edge_error=%.6f\n",
+                            static_cast<unsigned long long>(object.node.id),
+                            secondary_playback.secondary_qa_frames,
+                            secondary_playback.secondary_qa_elapsed,elapsed,
+                            stats.hair_vertices,stats.hair_cards,stats.hair_root_vertices,
+                            stats.hair_tip_vertices,stats.hair_fallback_vertices,
+                            stats.hair_root_max_error,stats.hair_max_offset,
+                            stats.hair_tip_max_offset,stats.hair_tip_rms_offset,
+                            stats.hair_tip_max_relative_speed,stats.hair_body_contacts,
+                            stats.hair_max_capsule_penetration,capsules.size(),
+                            frame_translation,frame_turn,ms,
+                            stats.hair_card_fallbacks,stats.hair_reset_vertices,
+                            stats.orientation_corrections,stats.orientation_fallbacks,
+                            stats.strain_guard_hits,stats.max_relative_edge_error);
+                    }
                 };
                 // Shared eligibility predicate for the ordinary and retained
                 // skin paths. Never fall back to unskinned YDD triangles.
                 auto gpu_skin_compatible=[&]() {
-                    if(soft_visible)return false;
+                    if(soft_visible || advanced_deformation)return false;
                     if(std::getenv("NORTHSTARCPP_FORCE_CPU_SKIN"))return false;
                     if(!state->skinned_material_api ||
-                       rig.skeleton.joints.size()>NORTHSTARCPP_SKIN_MAX_JOINTS ||
                        rig.weights.size()!=found->second.vertices.size() ||
                        found->second.sections.empty() ||
                        skin_batches.draw_count()+found->second.sections.size()>
                            NORTHSTARCPP_RENDER_MATERIAL_MAX_BATCHES)
                         return false;
+                    if(rig.skeleton.joints.size()>NORTHSTARCPP_SKIN_MAX_JOINTS) {
+                        if(fps_skin_mask)return false;
+                        if(!rig.compact_skin_attempted) {
+                            rig.compact_skin_sections=deformation::compact_skin_sections(
+                                found->second,rig.weights,rig.skeleton.joints.size());
+                            rig.compact_skin_attempted=true;
+                        }
+                        if(!rig.compact_skin_sections)return false;
+                    }
                     for(auto const& section:found->second.sections) {
                         auto const& ref=has_material ?
                             *material_ref : section.material_reference;
@@ -1202,6 +1445,261 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     return true;
                 };
                 auto& play=state->native_playback[object.node.id];
+                bool qa_skin_attempted_this_frame=false;
+                bool qa_skin_trace_this_frame=false;
+                auto submit_resident=[&]() -> bool {
+                    // Diagnostics only: observe the completed pose without
+                    // calling either eligibility predicate an extra time.
+                    if(qa_render_breakdown && !qa_skin_attempted_this_frame) {
+                        qa_skin_attempted_this_frame=true;
+                        const auto qa_frame=++play.skin_eligibility_qa_frames;
+                        qa_skin_trace_this_frame=qa_frame==1 || qa_frame%120==0;
+                        if(qa_skin_trace_this_frame) {
+                            auto const& source=found->second;
+                            const auto provider=state->module->provider();
+                            std::fprintf(stderr,
+                                "[QA] [render.skin_eligibility] entity=%llu eligible_frame=%llu asset='%s' provider='%s'"
+                                " vertices=%zu indices=%zu sections=%zu weights=%zu joints=%zu palette=%zu"
+                                " skin_api=%u resident_api=%u resident_skin_api=%u backend_failed=%u"
+                                " experimental_resident=%u disable_resident_skin=%u force_cpu=%u"
+                                " advanced=%u soft_visible=%u fps_mask=%u picking=%u ragdoll=%u material_override=%u"
+                                " weights_match=%u palette_match=%u sections_empty=%u"
+                                " skin_batches=%zu batch_overflow=%u joints_exceed=%u compact_attempted=%u compact_ready=%u\n",
+                                static_cast<unsigned long long>(object.node.id),
+                                static_cast<unsigned long long>(qa_frame),resource_path.c_str(),provider.c_str(),
+                                source.vertices.size(),source.indices.size(),source.sections.size(),
+                                rig.weights.size(),rig.skeleton.joints.size(),play.mesh_space_palette.size(),
+                                unsigned(bool(state->skinned_material_api)),unsigned(bool(resident_api)),
+                                unsigned(bool(resident_skin_api)),unsigned(state->resident_backend_failed),
+                                unsigned(std::getenv("NORTHSTARCPP_EXPERIMENTAL_VULKAN_DEFORMATION")!=nullptr),
+                                unsigned(std::getenv("NORTHSTARCPP_DISABLE_RESIDENT_SKIN")!=nullptr),
+                                unsigned(std::getenv("NORTHSTARCPP_FORCE_CPU_SKIN")!=nullptr),
+                                unsigned(advanced_deformation),unsigned(soft_visible),unsigned(bool(fps_skin_mask)),
+                                unsigned(collect_pick),unsigned(play.ragdoll.active()),unsigned(has_material),
+                                unsigned(rig.weights.size()==source.vertices.size()),
+                                unsigned(play.mesh_space_palette.size()==rig.skeleton.joints.size()),
+                                unsigned(source.sections.empty()),static_cast<std::size_t>(skin_batches.draw_count()),
+                                unsigned(skin_batches.draw_count()+source.sections.size()>NORTHSTARCPP_RENDER_MATERIAL_MAX_BATCHES),
+                                unsigned(rig.skeleton.joints.size()>NORTHSTARCPP_SKIN_MAX_JOINTS),
+                                unsigned(rig.compact_skin_attempted),unsigned(bool(rig.compact_skin_sections)));
+                            std::size_t section_index=0,gpu_blocked=0,resident_blocked=0;
+                            for(auto const& section:source.sections) {
+                                auto const& effective_ref=has_material?*material_ref:section.material_reference;
+                                const auto gpu_mat=state->cached_materials.find(effective_ref);
+                                const auto resident_mat=state->cached_materials.find(section.material_reference);
+                                const bool gpu_found=gpu_mat!=state->cached_materials.end();
+                                const bool resident_found=resident_mat!=state->cached_materials.end();
+                                const bool wetness=resident_found && resident_mat->second.shading_model==5u &&
+                                    resident_mat->second.blend_mode==2u && !advanced_deformation &&
+                                    (provider=="Direct3D 11" || provider=="d3d12" || provider=="vulkan");
+                                const bool gpu_block=effective_ref.empty() || !gpu_found ||
+                                    !gpu_mat->second.graph_shader_defines.empty() || gpu_mat->second.blend_mode!=0 ||
+                                    gpu_mat->second.opacity!=1.f;
+                                const bool resident_block=!resident_found ||
+                                    !resident_mat->second.graph_shader_defines.empty() || resident_mat->second.opacity!=1.f ||
+                                    (resident_mat->second.blend_mode>(advanced_deformation?0u:1u) && !wetness);
+                                gpu_blocked+=gpu_block;resident_blocked+=resident_block;
+                                std::fprintf(stderr,
+                                    "[QA] [render.skin_section] entity=%llu section=%zu name='%s' indices=%zu"
+                                    " effective='%s' present=%u blend=%d opacity=%.6f graph=%u gpu_block=%u"
+                                    " source='%s' resident_present=%u resident_blend=%d resident_opacity=%.6f"
+                                    " resident_graph=%u resident_wetness=%u resident_block=%u\n",
+                                    static_cast<unsigned long long>(object.node.id),section_index++,section.name.c_str(),
+                                    static_cast<std::size_t>(section.index_count),effective_ref.c_str(),unsigned(gpu_found),
+                                    gpu_found?int(gpu_mat->second.blend_mode):-1,gpu_found?gpu_mat->second.opacity:-1.f,
+                                    unsigned(gpu_found && !gpu_mat->second.graph_shader_defines.empty()),unsigned(gpu_block),
+                                    section.material_reference.c_str(),unsigned(resident_found),
+                                    resident_found?int(resident_mat->second.blend_mode):-1,
+                                    resident_found?resident_mat->second.opacity:-1.f,
+                                    unsigned(resident_found && !resident_mat->second.graph_shader_defines.empty()),
+                                    unsigned(wetness),unsigned(resident_block));
+                            }
+                            std::fprintf(stderr,
+                                "[QA] [render.skin_material_summary] entity=%llu sections=%zu gpu_blocked=%zu resident_blocked=%zu\n",
+                                static_cast<unsigned long long>(object.node.id),source.sections.size(),gpu_blocked,resident_blocked);
+                        }
+                    }
+                    if(!resident_api || state->resident_backend_failed ||
+                       (!advanced_deformation&&!resident_skin_api) || soft_visible || fps_skin_mask ||
+                       collect_pick || play.ragdoll.active() || has_material ||
+                       std::getenv("NORTHSTARCPP_FORCE_CPU_SKIN"))return false;
+                    auto const& source=found->second;
+                    if(source.sections.empty()||rig.weights.size()!=source.vertices.size()||
+                       play.mesh_space_palette.size()!=rig.skeleton.joints.size())return false;
+                    bool resident_wetness=false;
+                    for(auto const& sec:source.sections){
+                        auto mat=state->cached_materials.find(sec.material_reference);
+                        if(mat==state->cached_materials.end()||
+                           !mat->second.graph_shader_defines.empty()||
+                           mat->second.opacity!=1.f)return false;
+                        const bool wetness=mat->second.shading_model==5u&&mat->second.blend_mode==2u&&
+                            !advanced_deformation&&(state->module->provider()=="Direct3D 11"||
+                            state->module->provider()=="d3d12"||state->module->provider()=="vulkan");
+                        if(mat->second.blend_mode>(advanced_deformation?0u:1u)&&!wetness)return false;
+                        resident_wetness|=wetness;
+                    }
+                    try {
+                        bool gpu_cloth=gpu_cloth_api&&!resident_wetness&&!advanced_deformation&&!rig.resident_cloth_unavailable&&
+                            character_secondary_motion_candidate(source);
+                        CharacterGpuClothTopology cloth_topology;
+                        std::size_t cloth_source_particles=0;
+                        if(gpu_cloth&&(!rig.resident_cloth_mesh_key||
+                           !resident_api->has_mesh(state->renderer,rig.resident_cloth_mesh_key))){
+                            CharacterSecondaryMotion cooker;
+                            CharacterSecondaryMotionConfig config;
+                            config.hair=false;config.xpbd=true;config.simulation_cell_size=.035f;
+                            config.bend_distances=std::getenv("NORTHSTARCPP_EXPERIMENTAL_GPU_CLOTH_BEND")!=nullptr;
+                            cooker.initialize(source,config);
+                            cloth_source_particles=cooker.stats().cloth_vertices;
+                            cloth_topology=cooker.gpu_cloth_topology();
+                            if(cloth_topology.groups.empty()||cloth_topology.edges.empty()){
+                                rig.resident_cloth_unavailable=true;gpu_cloth=false;
+                            }
+                        }
+                        auto& mesh_key=gpu_cloth?rig.resident_cloth_mesh_key:
+                            advanced_deformation?rig.resident_mesh_key:rig.resident_skin_mesh_key;
+                        if(!mesh_key)mesh_key=state->next_resident_mesh_key++;
+                        if(!resident_api->has_mesh(state->renderer,mesh_key)){
+                            std::vector<NorthStarSkinMaterialVertex> vertices(source.vertices.size());
+                            for(size_t j=0;j<vertices.size();++j){
+                                auto const& v=source.vertices[j];auto& o=vertices[j];auto const& w=rig.weights[j];
+                                o={};o.x=v.position.x;o.y=v.position.y;o.z=v.position.z;
+                                o.nx=v.normal.x;o.ny=v.normal.y;o.nz=v.normal.z;o.u=v.u;o.v=v.v;
+                                for(unsigned k=0;k<8;++k){o.joints[k]=w.joints[k];o.weights[k]=w.weights[k];}
+                            }
+                            if(!advanced_deformation){
+                                std::vector<NorthStarResidentSkinSection> sections;
+                                std::size_t masked=0;
+                                for(auto const& sec:source.sections){
+                                    auto const& mat=state->cached_materials.at(sec.material_reference);
+                                    NorthStarResidentSkinSection d{};
+                                    d.first_index=uint32_t(sec.first_index);d.index_count=uint32_t(sec.index_count);
+                                    d.material.material=viewport_detail::material_batch(mat);
+                                    d.material.blend_mode=mat.blend_mode;d.material.alpha_cutoff=mat.alpha_cutoff;
+                                    d.material.opacity=mat.opacity;masked+=mat.blend_mode==1;
+                                    sections.push_back(d);
+                                }
+                                NorthStarResidentSkinMesh mesh{};
+                                mesh.mesh_key=mesh_key;mesh.vertices=vertices.data();mesh.vertex_count=uint32_t(vertices.size());
+                                mesh.joint_count=uint32_t(rig.skeleton.joints.size());mesh.indices=source.indices.data();mesh.index_count=uint32_t(source.indices.size());
+                                mesh.sections=sections.data();mesh.section_count=uint32_t(sections.size());
+                                if(gpu_cloth){
+                                    std::vector<NorthStarDeformSection> plain;
+                                    for(auto const& d:sections)plain.push_back({d.first_index,d.index_count,d.material.material});
+                                    auto const& t=cloth_topology;
+                                    NorthStarGpuClothMesh c{};
+                                    auto& m=c.topology;
+                                    m.mesh_key=mesh_key;m.vertices=mesh.vertices;m.vertex_count=mesh.vertex_count;m.joint_count=mesh.joint_count;
+                                    m.indices=mesh.indices;m.index_count=mesh.index_count;m.sections=plain.data();m.section_count=mesh.section_count;
+                                    m.groups=t.groups.data();m.group_count=uint32_t(t.groups.size());m.members=t.members.data();m.member_count=uint32_t(t.members.size());
+                                    m.edges=t.edges.data();m.edge_count=uint32_t(t.edges.size());m.colors=t.colors.data();m.color_count=uint32_t(t.colors.size());
+                                    m.vertex_group=t.vertex_group.data();m.adjacency=t.adjacency.data();m.faces=t.faces.data();m.face_count=uint32_t(t.faces.size());
+                                    m.triangles=t.triangles.data();m.triangle_count=uint32_t(t.triangles.size());
+                                    c.mobility=t.mobility.data();c.materials=sections.data();
+                                    c.max_offset=.015f;c.compliance=1.e-7f;c.gravity=6.f;c.damping=.94f;c.follow=.13f;c.iterations=4;
+                                    if(!gpu_cloth_api->register_mesh(state->renderer,&c))
+                                        throw state->module->error("Register GPU XPBD");
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[INFO] [engine.character.gpu_cloth] mesh=%llu source_particles=%zu particles=%u edges=%u colors=%u masked=%zu\n",
+                                        static_cast<unsigned long long>(mesh_key),cloth_source_particles,m.group_count,m.edge_count,m.color_count,masked);
+                                }else{
+                                    if(!resident_skin_api->register_mesh(state->renderer,&mesh))
+                                        throw state->module->error("Register indexed GPU skin");
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[INFO] [engine.character.resident_skin] mesh=%llu vertices=%u indices=%u sections=%u masked=%zu\n",
+                                        static_cast<unsigned long long>(mesh.mesh_key),mesh.vertex_count,mesh.index_count,mesh.section_count,masked);
+                                }
+                            }else{
+                            if(!rig.garment_corrective)
+                                rig.garment_corrective=std::make_unique<deformation::GarmentCorrective>(source);
+                            auto topo=rig.garment_corrective->gpu_topology();
+                            if(topo.groups.empty()||topo.edges.empty())return false;
+                            std::vector<NorthStarDeformSection> sections;
+                            for(auto const& sec:source.sections)sections.push_back({
+                                uint32_t(sec.first_index),uint32_t(sec.index_count),
+                                viewport_detail::material_batch(state->cached_materials.at(sec.material_reference))});
+                            std::vector<NorthStarDeformRange> groups,colors,adj;
+                            for(auto v:topo.groups)groups.push_back({v.start,v.count});
+                            for(auto v:topo.colors)colors.push_back({v.start,v.count});
+                            for(auto v:topo.adjacency)adj.push_back({v.start,v.count});
+                            std::vector<NorthStarDeformEdge> edges;for(auto v:topo.edges)edges.push_back({v.a,v.b,v.rest,0});
+                            std::vector<NorthStarDeformTriangle> triangles;for(auto v:topo.triangles)triangles.push_back({v[0],v[1],v[2],0});
+                            NorthStarDeformMesh mesh{};
+                            mesh.mesh_key=mesh_key;mesh.vertices=vertices.data();mesh.vertex_count=uint32_t(vertices.size());
+                            mesh.joint_count=uint32_t(rig.skeleton.joints.size());
+                            mesh.indices=source.indices.data();mesh.index_count=uint32_t(source.indices.size());
+                            mesh.sections=sections.data();mesh.section_count=uint32_t(sections.size());
+                            mesh.groups=groups.data();mesh.group_count=uint32_t(groups.size());
+                            mesh.members=topo.members.data();mesh.member_count=uint32_t(topo.members.size());
+                            mesh.edges=edges.data();mesh.edge_count=uint32_t(edges.size());
+                            mesh.colors=colors.data();mesh.color_count=uint32_t(colors.size());
+                            mesh.vertex_group=topo.vertex_group.data();mesh.adjacency=adj.data();
+                            mesh.faces=topo.faces.data();mesh.face_count=uint32_t(topo.faces.size());
+                            mesh.triangles=triangles.data();mesh.triangle_count=uint32_t(triangles.size());
+                            if(!resident_api->register_mesh(state->renderer,&mesh))
+                                throw state->module->error("Register resident character");
+                            }
+                        }
+                        auto& palette=play.resident_palette_scratch;palette.clear();palette.reserve(play.mesh_space_palette.size()*16);
+                        for(auto const& m:play.mesh_space_palette)for(auto const& row:m.elements)palette.insert(palette.end(),row,row+4);
+                        NorthStarDeformPose pose{};
+                        pose.mesh_key=mesh_key;pose.entity_id=object.node.id;
+                        pose.palette=palette.data();pose.joint_count=uint32_t(play.mesh_space_palette.size());
+                        for(unsigned row=0;row<4;++row)std::copy_n(mesh_world.elements[row],4,pose.world+row*4);
+                        if(gpu_cloth){
+                            NorthStarGpuClothPose cp{};cp.skin=pose;cp.dt=qa_cloth_fixed_dt?1.f/60.f:delta;
+                            if(cloth_contact_api){
+                                auto body=character_animated_body_capsules(rig.skeleton,play.mesh_space_palette,rig.mesh_to_skeleton);
+                                std::array<NorthStarGpuClothCapsule,NORTHSTARCPP_GPU_CLOTH_MAX_CAPSULES> caps{};
+                                if(body.size()>caps.size())throw std::length_error("Cloth capsule capacity");
+                                for(size_t i=0;i<body.size();++i){
+                                    auto const& b=body[i];caps[i]={{b.start.x,b.start.y,b.start.z},b.radius,{b.end.x,b.end.y,b.end.z},.006f};
+                                }
+                                NorthStarGpuClothContactPose contact{cp,caps.data(),uint32_t(body.size())};
+                                if(!cloth_contact_api->submit_pose(state->renderer,&contact))
+                                    throw state->module->error("Submit GPU XPBD capsule pose");
+                            }else if(!gpu_cloth_api->submit_pose(state->renderer,&cp))
+                                throw state->module->error("Submit GPU XPBD pose");
+                        }else if(!resident_api->submit_pose(state->renderer,&pose))
+                            throw state->module->error("Submit resident character pose");
+                        if(!play.advanced_deformation_reported){
+                            northstarcpp::diagnostics::console::logf(
+                                "[INFO] [engine.character.deformation] entity=%llu path=%s\n",
+                                static_cast<unsigned long long>(object.node.id),gpu_cloth?"GPU_XPBD":"GPU_RESIDENT");
+                            play.advanced_deformation_reported=true;
+                        }
+                        return true;
+                    }catch(std::exception const& e){
+                        state->resident_backend_failed=true;
+                        northstarcpp::diagnostics::console::logf(
+                            "[WARN] [engine.character.deformation] GPU resident fallback: %s\n",e.what());
+                        return false;
+                    }
+                };
+
+                auto update_cpu_skin=[&] {
+                    skin_native_mesh_cpu_into(play.cpu_mesh,found->second,
+                        rig.skeleton,rig.weights,play.mesh_space_palette,
+                        fps_skin_mask);
+                    if(advanced_deformation && !play.ragdoll.active()) {
+                        if(!rig.garment_corrective)
+                            rig.garment_corrective=std::make_unique<deformation::GarmentCorrective>(found->second);
+                        auto const stats=rig.garment_corrective->apply(play.cpu_mesh);
+                        if(!play.advanced_deformation_reported) {
+                            northstarcpp::diagnostics::console::logf(
+                                "[INFO] [engine.character.deformation] entity=%llu path=CPU_REFERENCE moved=%zu max_offset_m=%.6f\n",
+                                static_cast<unsigned long long>(object.node.id),
+                                stats.moved_vertices,stats.max_displacement);
+                            play.advanced_deformation_reported=true;
+                        }
+                    }
+                    if(soft_visible)apply_secondary_motion(delta);
+                    else {
+                        play.secondary_motion.reset();
+                        play.secondary_world_valid=false;
+                    }
+                    selected_mesh=&play.cpu_mesh;
+                };
                 if(play.mesh_source!=resource_path) {
                     // Two appearances sharing the native rig retain the
                     // same YCD time, AnimationGraph state and IK pose.
@@ -1220,6 +1718,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     play.secondary_motion.reset();
                     play.secondary_world_valid=false;
                     play.cpu_mesh=MeshAsset{};
+                    play.deformation_palette.clear();
+                    play.advanced_deformation_reported=false;
                     play.mesh_space_palette.clear();
                     if(!same_rig_appearance) {
                     play.npc_position_valid=false;
@@ -1408,6 +1908,11 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         }
                         play.phase_match_source.clear();
                     }
+                    // Fixed direct-YCD time only in the explicit photometric QA fixture.
+                    if(!graph_mode && !procedural_npc && selected_clip &&
+                       std::getenv("NORTHSTARCPP_QA_CHARACTER_SHADING") &&
+                       std::getenv("NORTHSTARCPP_QA_FIXED_CHARACTER_POSE"))
+                        play.seconds=.25f;
                     if(graph_mode || selected_clip || procedural_npc) {
                         if(selected_clip && selected_clip->joints.empty())
                             throw std::runtime_error(
@@ -1714,6 +2219,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 play.ragdoll=endorphin::RagdollPoseBridge{};
                                 play.ragdoll_recovery=endorphin::RecoveryController{};
                                 play.ragdoll_skinned_frames=0;
+                                play.ragdoll_muscles_on=false;
+                                play.ragdoll_active_elapsed=0.f;
                                 play.ragdoll_missing_getup_reported=false;
                                 play.getup_reference.clear();
                                 play.getup_from_pose.clear();
@@ -1744,7 +2251,9 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 // Initial physical pose remains world-stationary
                                 // when visual get-up origin shifts to Jolt floor.
                                 math::float4x4 inverse;
-                                auto const root=rig.skeleton.joint_index("root");
+                                auto root=static_cast<std::size_t>(play.ragdoll_profile.bodies.front().joint);
+                                while(root<rig.skeleton.joints.size()&&rig.skeleton.joints[root].parent>=0)
+                                    root=static_cast<std::size_t>(rig.skeleton.joints[root].parent);
                                 if(root<play.getup_from_pose.size() &&
                                    inverse.try_invert(rig_to_world)) {
                                     auto const shift=math::float3{
@@ -1767,24 +2276,70 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 physics->controlled_entity():0u;
                             const auto ragdoll_pawn_index=physics?
                                 physics->controlled_index():std::nullopt;
+                            if(ragdoll_actor && ragdoll_pawn_index)
+                                play.grounded_ignore_index=*ragdoll_pawn_index;
                             bool const can_ragdoll=physics &&valid_basis &&
                                 ragdoll_actor!=0 &&
                                 ragdoll_pawn_index.has_value();
                             if(can_ragdoll &&physics->ragdoll_requested(ragdoll_actor)
                                &&!play.ragdoll.active()) {
-                                auto bones=endorphin_humanoid(rig.skeleton);
-                                if(bones.empty()) {
+                                auto profile=endorphin_load_profile(*state->project_assets,resource_path,rig.skeleton);
+                                if(!profile) {
                                     northstarcpp::diagnostics::console::logf(
                                         "[WARN] [engine.endorphin] entity=%llu"
-                                        " ragdoll rejected: rig lacks validated humanoid bones\n",
+                                        " ragdoll rejected: missing or invalid Endorphin profile\n",
                                         static_cast<unsigned long long>(object.node.id));
                                     physics->clear_ragdoll_request(ragdoll_actor);
                                 } else {
                                     try {
+                                        std::optional<endorphin::MeshFitResult> calibrated;
+                                        const auto calibration_option=std::getenv("NORTHSTARCPP_ENDORPHIN_EXPERIMENTAL_STEP");
+                                        if(calibration_option&&std::strcmp(calibration_option,"1")==0&&profile->fit_geometry){
+                                            calibrated=endorphin::fit_support_mesh(rig.skeleton,*profile,found->second,
+                                                rig.weights,rig.mesh_to_skeleton);
+                                            if(calibrated&&!profile->muscles.empty()){
+                                                endorphin::calibrate_support_muscles(*profile,calibrated->segments);
+                                                for(auto l:profile->support_limbs){
+                                                    auto i=l.terminal;auto const& f=calibrated->segments[i];
+                                                    northstarcpp::diagnostics::console::logf(
+                                                        "[INFO] [engine.endorphin.calibration] limb=%u vertices=%u radius=%.3f half=%.3f torque=%.1f axis=(%.3f,%.3f,%.3f)\n",
+                                                        i,calibrated->samples[i],calibrated->radii[i],f.half_length,
+                                                        profile->muscles[i].torque_nm,f.axis.x,f.axis.y,f.axis.z);
+                                                }
+                                            }
+                                        }
                                         if(play.ragdoll.start(*physics,ragdoll_actor,
-                                                rig.skeleton,pose,rig_to_world,bones) &&
+                                                rig.skeleton,pose,rig_to_world,profile->bodies,profile->fit_geometry,
+                                                calibrated?&*calibrated:nullptr,&*profile) &&
+                                           (profile->muscles.empty()||
+                                            physics->configure_ragdoll_muscles(ragdoll_actor,profile->muscles)) &&
                                            physics->suspend_ragdoll_motor(
                                                 ragdoll_actor,*ragdoll_pawn_index)) {
+                                            play.ragdoll_profile=*profile;
+                                            play.ragdoll_active_elapsed=0.f;
+                                            play.ragdoll_balance_gain=1.f;
+                                            play.ragdoll_has_solver_support=false;
+                                            play.ragdoll_step_candidate_reported=false;
+                                            play.ragdoll_step={};
+                                            play.ragdoll_fixed_started=false;
+                                            play.ragdoll_muscles_on=profile->active_seconds>0.f;
+                                            if(play.ragdoll_muscles_on)
+                                                northstarcpp::diagnostics::console::logf(
+                                                    "[INFO] [engine.endorphin] phase=active_muscles seconds=%.3f segments=%zu\n",
+                                                    profile->active_seconds,profile->bodies.size());
+                                            if(profile->camera!=endorphin::no_segment)
+                                                (void)physics->set_ragdoll_camera_part(ragdoll_actor,profile->camera);
+                                            if(profile->orientation!=endorphin::no_segment) {
+                                                const auto& joint=pose.joints_world()[profile->bodies[profile->orientation].joint];
+                                                auto body=joint*rig_to_world;
+                                                math::float4x4 inv;
+                                                if(inv.try_invert(body)) {
+                                                    play.ragdoll_forward=math::normalize(inv.transform_direction(
+                                                        rig_to_world.transform_direction(profile->forward)));
+                                                    play.ragdoll_right=math::normalize(inv.transform_direction(
+                                                        rig_to_world.transform_direction(profile->right)));
+                                                }
+                                            }
                                             play.ragdoll_recovery.begin_ragdoll();
                                             play.ragdoll_missing_getup_reported=false;
                                             if(play.grounded)play.grounded->reset();
@@ -1793,7 +2348,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                                 "[INFO] [engine.endorphin] entity=%llu"
                                                 " phase=ragdoll bodies=%zu physics=Jolt\n",
                                                 static_cast<unsigned long long>(object.node.id),
-                                                bones.size());
+                                                profile->bodies.size());
                                         } else {
                                             if(play.ragdoll.active())
                                                 play.ragdoll.stop(*physics);
@@ -1815,6 +2370,32 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                             const bool physical_ragdoll=can_ragdoll &&
                                 play.ragdoll.active() &&
                                 physics->ragdoll_motor_suspended(ragdoll_actor);
+                            if(physical_ragdoll&&play.ragdoll_muscles_on&&!play.getup_active) {
+                                if(!play.ragdoll_fixed_started){
+                                    auto physical=physics->ragdoll_pose(ragdoll_actor,play.ragdoll.part_count());
+                                    std::vector<NorthStarRagdollMotorTarget> targets;
+                                    if(physical){
+                                        targets.resize(physical->size());
+                                        targets[0]={{0,0,0,1},0};
+                                        for(std::size_t i=1;i<physical->size();++i){
+                                            auto parent=play.ragdoll_profile.bodies[i].parent;
+                                            auto q=endorphin::step_rot((*physical)[parent]);q.conjugate();
+                                            q=(q*endorphin::step_rot((*physical)[i])).normalize();
+                                            targets[i]={{q.x,q.y,q.z,q.w},1};
+                                        }
+                                    }
+                                    auto option=std::getenv("NORTHSTARCPP_ENDORPHIN_EXPERIMENTAL_STEP");
+                                    play.ragdoll_fixed_started=physics->start_ragdoll_fixed_control(
+                                        ragdoll_actor,play.ragdoll_profile,targets,option&&std::strcmp(option,"1")==0);
+                                    if(play.ragdoll_fixed_started)
+                                        northstarcpp::diagnostics::console::logf(
+                                            "[INFO] [engine.endorphin] phase=muscle_target_submitted fixed=120 segments=%zu\n",
+                                            targets.size());
+                                    else (void)physics->disable_ragdoll_muscles(ragdoll_actor);
+                                }
+                                play.ragdoll_muscles_on=play.ragdoll_fixed_started&&
+                                    physics->ragdoll_fixed_control_active(ragdoll_actor);
+                            }
                             #include "viewport_endorphin_lifecycle.inc"
                             // Graph + direct clip foot markers are dispatched
                             // in apply_procedural_ik, after controller creation.
@@ -1945,10 +2526,20 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 // The final physical skeleton pose bypasses
                                 // animator IK, ADS grip and camera look-at.
                                 if(!play.ragdoll.sample(*physics,rig.skeleton,
-                                        pose,rig_to_world,1.f))
-                                    throw std::runtime_error(
-                                        "Endorphin Jolt ragdoll pose unavailable");
+                                        pose,rig_to_world,1.f)){
+                                    auto a=play.ragdoll.pose_audit();
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[ERROR] [engine.endorphin.pose_audit] mapped=%u position_m=%.6f angle_rad=%.6f local_m=%.6f world_m=%.6f scale=%.6f\n",
+                                        a.mapped,a.position_error,a.angle_error,a.bone_length_error,a.world_length_error,a.scale_error);
+                                    throw std::runtime_error("Endorphin Jolt ragdoll pose unavailable");
+                                }
                                 ++play.ragdoll_skinned_frames;
+                                if(play.ragdoll_skinned_frames==1||play.ragdoll_skinned_frames%30==0){
+                                    auto a=play.ragdoll.pose_audit();
+                                    northstarcpp::diagnostics::console::logf(
+                                        "[INFO] [engine.endorphin.pose_audit] mapped=%u position_m=%.6f angle_rad=%.6f frame=%u bone_length_m=%.6f world_length_m=%.6f scale_error=%.6f\n",
+                                        a.mapped,a.position_error,a.angle_error,play.ragdoll_skinned_frames,a.bone_length_error,a.world_length_error,a.scale_error);
+                                }
                                 if(play.ragdoll_skinned_frames==1)
                                     northstarcpp::diagnostics::console::logf(
                                         "[INFO] [engine.endorphin] entity=%llu"
@@ -1982,24 +2573,56 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         // but the Scene V3 CPU path skipped it. Consequently
                         // the vertices of hands rendered far from wrist sockets
                         // even when IK targets were correct.
+                        auto const* final_palette=&pose.palette();
+                        if(advanced_deformation && !play.ragdoll.active()) {
+                            play.deformation_palette=pose.palette();
+                            deformation::solve_rigid_helpers(rig.skeleton,
+                                play.deformation_palette,71,true);
+                            final_palette=&play.deformation_palette;
+                        }
                         remap_skin_palette_to_mesh(play.mesh_space_palette,
-                            pose.palette(),rig.mesh_to_skeleton);
+                            *final_palette,rig.mesh_to_skeleton);
                         // GPU only for opaque materials supported by v1.
                         // The CPU path remains mandatory for custom graphs,
                         // transparent assets or external render providers.
-                        bool compatible=gpu_skin_compatible();
-                        if(compatible) {
+                        // Explicit QA only: inspect the actual CPU-reference
+                        // skin before any independent cloth simulation.
+                        if(auto option=std::getenv("NORTHSTARCPP_QA_SKIN_STRAIN");
+                           option&&option[0]=='1'&&play.ragdoll.active()&&
+                           (play.getup_active||play.ragdoll_skinned_frames%15==1)){
+                            auto deformed=skin_native_mesh_cpu(found->second,rig.skeleton,
+                                rig.weights,play.mesh_space_palette);
+                            for(auto const& section:found->second.sections){
+                                if(section.first_index+section.index_count>found->second.indices.size())continue;
+                                unsigned stretched=0,edges=0;float max_ratio=0,max_delta=0;
+                                for(std::size_t k=section.first_index;k+2<section.first_index+section.index_count;k+=3)
+                                    for(unsigned e=0;e<3;++e){
+                                        auto a=found->second.indices[k+e],b=found->second.indices[k+(e+1)%3];
+                                        auto const& v=found->second.vertices;
+                                        auto const& w=deformed.vertices;
+                                        float rest=(v[a].position-v[b].position).magnitude();
+                                        float posed=(w[a].position-w[b].position).magnitude();
+                                        if(rest<.005f)continue;
+                                        ++edges;
+                                        float ratio=posed/rest;
+                                        max_ratio=std::max(max_ratio,ratio);
+                                        max_delta=std::max(max_delta,posed-rest);
+                                        if(ratio>2.f&&posed-rest>.01f)++stretched;
+                                    }
+                                northstarcpp::diagnostics::console::logf(
+                                    "[QA] [engine.skin.strain] frame=%u section=%s edges=%u stretched=%u ratio=%.3f delta_m=%.6f recovery=%u seconds=%.3f\n",
+                                    play.ragdoll_skinned_frames,section.name.c_str(),edges,stretched,max_ratio,max_delta,
+                                    unsigned(play.getup_active),play.getup_seconds);
+                            }
+                        }
+                        resident_skin_drawn=submit_resident();
+                        bool compatible=resident_skin_drawn||gpu_skin_compatible();
+                        if(resident_skin_drawn) {
+                            // The provider owns indexed geometry for this entity.
+                        } else if(compatible) {
                             gpu_skin_pose=&play.mesh_space_palette;
                         } else {
-                            skin_native_mesh_cpu_into(play.cpu_mesh,found->second,
-                                rig.skeleton,rig.weights,play.mesh_space_palette,
-                                fps_skin_mask);
-                            if(soft_visible)apply_secondary_motion(delta);
-                            else {
-                                play.secondary_motion.reset();
-                                play.secondary_world_valid=false;
-                            }
-                            selected_mesh=&play.cpu_mesh;
+                            update_cpu_skin();
                         }
                         if(selected_clip && std::getenv("NORTHSTARCPP_TRACE_NPC_POSE")) {
                             static std::size_t inspected=0;
@@ -2041,7 +2664,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     if(rig.invalid_clips.insert(graph_mode?std::string(graph_binding->second):play.clip_reference).second)
                         state->warn_asset(graph_mode?"Animation Graph":"YCD animation",graph_mode?std::string(graph_binding->second):play.clip_reference,error);
                 }
-                if(!gpu_skin_pose && selected_mesh==&found->second) {
+                if(!resident_skin_drawn && !gpu_skin_pose && selected_mesh==&found->second) {
                     // A missing/broken incoming clip must NOT expose the raw
                     // bind-pose model. Hold the last known good *skin* while
                     // retaining the current entity transform and camera yaw.
@@ -2072,25 +2695,30 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                     resource_path,error);
                         }
                     }
-                    if(gpu_skin_compatible())
+                    resident_skin_drawn=submit_resident();
+                    if(resident_skin_drawn) {
+                        // Retained pose is also consumed by the provider.
+                    } else if(gpu_skin_compatible())
                         gpu_skin_pose=&play.mesh_space_palette;
                     else {
                         try {
-                            skin_native_mesh_cpu_into(play.cpu_mesh,found->second,
-                                rig.skeleton,rig.weights,play.mesh_space_palette,
-                                fps_skin_mask);
-                            if(soft_visible)apply_secondary_motion(delta);
-                            else {
-                                play.secondary_motion.reset();
-                                play.secondary_world_valid=false;
-                            }
-                            selected_mesh=&play.cpu_mesh;
+                            update_cpu_skin();
                         } catch(std::exception const& error) {
                             if(rig.invalid_clips.insert(resource_path+"#skin-fallback").second)
                                 state->warn_asset("retained skin",resource_path,error);
                             continue; // Never draw original, unskinned YDD.
                         }
                     }
+                }
+                if(qa_skin_trace_this_frame) {
+                    const char* path=resident_skin_drawn?"GPU_RESIDENT":gpu_skin_pose?"GPU_SKIN":
+                        selected_mesh==&play.cpu_mesh?"CPU_SKIN":"UNRESOLVED";
+                    std::fprintf(stderr,
+                        "[QA] [render.skin_selected] entity=%llu path=%s cpu_vertices=%zu cpu_indices=%zu"
+                        " palette=%zu compact_attempted=%u compact_ready=%u\n",
+                        static_cast<unsigned long long>(object.node.id),path,play.cpu_mesh.vertices.size(),
+                        play.cpu_mesh.indices.size(),play.mesh_space_palette.size(),
+                        unsigned(rig.compact_skin_attempted),unsigned(bool(rig.compact_skin_sections)));
                 }
             }
             // An animated native model must NEVER be drawn in its raw
@@ -2100,6 +2728,10 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 has_retained_pose) &&
                rig_it==state->cached_native_skins.end())
                 continue;
+            if(resident_skin_drawn){
+                if(static_cast<int>(i)==selected || (selected==-2 && localPawn(object)))focus=position;
+                continue;
+            }
             auto const& mesh=*selected_mesh;
             // Native static YDR/YDD: reject only if the COMPLETE transformed
             // local AABB sphere lies outside the conservative view. Hardware
@@ -2109,7 +2741,9 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     "NORTHSTARCPP_DISABLE_NATIVE_FRUSTUM_CULL");
                 return flag && flag[0]=='1';
             }();
-            if(!disable_native_frustum && visibility_pass && !gizmo &&
+            if(!disable_native_frustum && visibility_pass &&
+               (!gizmo || editorCulling) &&
+               (selected<0 || i!=static_cast<std::size_t>(selected)) &&
                object.mass==0.f && !bone_attached && !view &&
                !gpu_skin_pose && selected_mesh==&found->second &&
                !state->cached_native_skins.count(resource_path)) {
@@ -2141,7 +2775,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     auto& cached=first_person_arm_mesh?
                         rig.gpu_arm_sections:
                         rig.gpu_sections;
-                    if(!cached) {
+                    const bool compact=gpu_skin_pose->size()>NORTHSTARCPP_SKIN_MAX_JOINTS;
+                    if(!compact && !cached) {
                         const auto provider=state->module->provider();
                         const auto version=state->module->version();
                         diagnostics::FrameProfileScope::measure_current(
@@ -2156,16 +2791,26 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 cached=std::move(prepared.sections);
                             });
                     }
-                    auto const& vertices=cached->at(section_index);
-                    if(vertices.empty())return; // no arm triangles in this section
-                    if(!gpu_skin_palette)
-                        gpu_skin_palette=skin_batches.append_palette(
-                            *gpu_skin_pose,mesh_world);
+                    auto const& vertices=compact?
+                        rig.compact_skin_sections->at(section_index).vertices:
+                        cached->at(section_index);
+                    if(vertices.empty())return;
+                    std::optional<viewport_detail::SkinFrameBatches::Palette> section_palette;
+                    if(compact) {
+                        std::vector<math::float4x4> local;
+                        deformation::gather_section_palette(local,*gpu_skin_pose,
+                            rig.compact_skin_sections->at(section_index));
+                        section_palette=skin_batches.append_palette(local,mesh_world);
+                    } else {
+                        if(!gpu_skin_palette)
+                            gpu_skin_palette=skin_batches.append_palette(*gpu_skin_pose,mesh_world);
+                        section_palette=gpu_skin_palette;
+                    }
                     // GPU picking has a hard budget. Never do the expensive
                     // eight-weight CPU skin projection once that budget is
                     // exceeded; preserve visible GPU geometry in full.
                     if(collect_pick && pick_complete) {
-                        auto const* palette=skin_batches.palette_data(*gpu_skin_palette);
+                        auto const* palette=skin_batches.palette_data(*section_palette);
                         for(auto const& point:vertices) {
                             if(pick_triangles.size()>=180000u) {
                                 pick_complete=false;
@@ -2180,7 +2825,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                                 float const w=point.weights[joint];
                                 if(w<=0.f)continue;
                                 auto const index=point.joints[joint];
-                                if(index>=gpu_skin_palette->joint_count) {
+                                if(index>=section_palette->joint_count) {
                                     pick_complete=false;break;
                                 }
                                 auto const* m=palette+std::size_t(index)*16;
@@ -2194,7 +2839,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         }
                     }
                     skin_batches.add_draw(state->cached_materials.at(material),
-                                          vertices,*gpu_skin_palette);
+                                          vertices,*section_palette);
                     return;
                 }
                 // Only original opaque static mesh sections can use the
@@ -2206,19 +2851,19 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 // geometry: doing so freezes the first sampled pose, making
                 // locomoting NPCs slide even though YCD advances correctly.
                 render::weather::FoliageWindDeformer foliage;
-                if(state->world_wind.cloud_speed>0. && !bone_attached &&
-                   rig_it==state->cached_native_skins.end()) {
+                if(!bone_attached && rig_it==state->cached_native_skins.end()) {
                     if(auto const* response=foliage_profile_for(material)) {
                         if(!foliage_wind)foliage_wind=state->world_wind.at(position.x,position.y,position.z);
                         foliage=render::weather::make_foliage_wind_deformer(
                             *response,*foliage_wind,state->world_wind.seconds,mesh,cube,position);
                     }
                 }
-                const bool moving_foliage=foliage.inverse_height>0.f;
-                if(!moving_foliage && selected_mesh==&found->second &&
+                const bool moving_foliage=foliage.inverse_height>0.f &&
+                    std::hypot(foliage.bend.x,foliage.bend.y,foliage.bend.z)>.00001f;
+                if(selected_mesh==&found->second &&
                    !gpu_skin_pose && !fps_skin_mask && !collect_pick && !gizmo &&
                    state->try_stage_rigid_section(resource_path,mesh,material,begin,count,
-                       object.node.id,cube,position,object.size))
+                       object.node.id,cube,position,object.size,foliage))
                     return;
                 if(!material.empty()) {
                     if(!state->material_api && !state->material_api_v2)
@@ -2404,6 +3049,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         if(collect_pick)pick_cube_entities.push_back(current_pick_entity);
         ++state->asset_stats.cube_proxies;
     }
+    };
+    draw_actors(false);
 
     const auto qa_r2=qa_render_breakdown?RenderClock::now():qa_r1;
     if (fps) focus = fps->eye(scene);
@@ -2414,12 +3061,25 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         RenderClock::now():qa_r2;
     diagnostics::FrameProfileScope::record_hlod_current(
         hlod_preload.started,hlod_preload.deferred);
-    // Two-level runtime HLOD prefers cached merged static geometry; unresolved
-    // source assets retain the old conservative AABB. ECS/physics stay intact.
+    // HLOD substitutes geometry only when a complete supported mesh fits the
+    // current frame. Failed proxies restore their original actors below;
+    // their aggregate bounds must never become opaque world geometry.
+    std::size_t hlod_fallback_clusters=0,hlod_shading_fallbacks=0;
+    std::size_t hlod_unbakeable_fallbacks=0,hlod_budget_fallbacks=0;
     if (streaming) {
         for (auto const& proxy:scene_world->hlod_proxies()) {
-            // Build one true material-aware mesh per static cluster, cached
-            // across camera-only frames. Absent source/skinning = old AABB.
+            bool original_shading=false;
+            auto needs_original_material=[&](std::string const& material) {
+                if(material.empty())return false;
+                auto const found=state->cached_materials.find(material);
+                // A cold material must first resolve through the original
+                // actor path; guessing opaque would bypass alpha/wind rules.
+                if(found==state->cached_materials.end())return true;
+                bool const preserve=viewport_detail::hlod_needs_original_shading(
+                    found->second.blend_mode,found->second.foliage_wind.active());
+                original_shading|=preserve;
+                return preserve;
+            };
             auto const* baked=viewport_detail::resolve_hlod_mesh(
                 scene,proxy,state->cached_meshes,state->cached_hlod_meshes,
                 [&](std::uint64_t id) -> std::string {
@@ -2427,9 +3087,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     return value?*value:std::string{};
                 },
                 [&](std::string const& ref,std::uint64_t id) {
-                    return state->cached_native_skins.count(ref)>0 ||
-                           state->hlod_unbakeable_assets.count(ref)>0 ||
-                           skeletal_frame.attachments.count(id)>0;
+                    if(state->cached_native_skins.count(ref)>0 ||
+                       state->hlod_unbakeable_assets.count(ref)>0 ||
+                       skeletal_frame.attachments.count(id)>0)return true;
+                    if(auto const* material=frame_index.material(id))
+                        return needs_original_material(*material);
+                    auto const source=state->cached_meshes.find(ref);
+                    if(source==state->cached_meshes.end())return true;
+                    for(auto const& section:source->second.sections)
+                        if(needs_original_material(section.material_reference))return true;
+                    return false;
                 },reinterpret_cast<std::uintptr_t>(scene_world));
             if(baked && (state->triangle_api || state->material_api ||
                          state->material_api_v2)) {
@@ -2470,18 +3137,22 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     continue;
                 }
             }
-            if (cubes.size()>=max_scene_objects) break;
-            NorthStarRenderCube lod{};
-            lod.x=proxy.center.x;
-            lod.y=proxy.center.y-0.5f; // provider adds size*0.5 to Y
-            lod.z=proxy.center.z;
-            lod.size=1.f;
-            lod.rgb=proxy.color;
-            lod.rotation[0]=std::max(0.04f,proxy.half_extent.x*2.f);
-            lod.rotation[4]=std::max(0.04f,proxy.half_extent.y*2.f);
-            lod.rotation[8]=std::max(0.04f,proxy.half_extent.z*2.f);
-            cubes.push_back(lod);
+            hlod_originals.restore(proxy.members);
+            ++hlod_fallback_clusters;
+            if(original_shading)++hlod_shading_fallbacks;
+            else if(!baked)++hlod_unbakeable_fallbacks;
+            else ++hlod_budget_fallbacks;
         }
+    }
+    if(hlod_originals.size())draw_actors(true);
+    if(hlod_fallback_clusters) {
+        static unsigned fallback_reports=0;
+        if(fallback_reports++<3u || fallback_reports%120u==0u)
+            northstarcpp::diagnostics::console::logf(
+                "[INFO] [engine.hlod] original_fallback clusters=%zu members=%zu"
+                " shading=%zu unbakeable=%zu frame_budget=%zu opaque_aabb=0\n",
+                hlod_fallback_clusters,hlod_originals.size(),hlod_shading_fallbacks,
+                hlod_unbakeable_fallbacks,hlod_budget_fallbacks);
     }
     const auto qa_hlod_complete=qa_render_breakdown?RenderClock::now():qa_r2;
     // In-editor streaming visualization. Render 3D cell AABB edges through
@@ -2732,6 +3403,10 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         // The bounded projector uses the same provider-neutral blended
         // materials as weapon sprites; unsupported geometry retains its
         // existing transient contact-mark fallback.
+        if(viewport_detail::append_sand_footprints(*weapon_fx,
+            camera_pose?*camera_pose:weather_camera,terrain_chunks,
+            state->frame_scratch,gpu_materials,gpu_materials_v2,material_keys)>0)
+            needs_material_v2=true;
         if(viewport_detail::append_projected_impact_decals(
             *weapon_fx,state->frame_scratch,gpu_materials,
             gpu_materials_v2,material_keys)>0)
@@ -2828,6 +3503,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             nullptr:&state->light_decode_cache);
     const auto qa_after_light_decode=qa_render_breakdown?
         RenderClock::now():qa_pre_lights;
+    if(state->triangle_api && state->sky_environment.settings().enabled)
+      for(auto const& strike:state->sky_environment.lightning_strikes()) {
+        auto const bolt=build_sky_lightning_bolt(strike,
+            {focus.x,focus.y,focus.z},
+            state->sky_environment.wind_frame().seconds);
+        if(bolt.visible && mesh_vertices.size()<=300000u &&
+           bolt.triangles.size()<=300000u-mesh_vertices.size())
+            for(auto const& v:bolt.triangles)
+                mesh_vertices.push_back({v.x,v.y,v.z,v.rgb});
+    }
     // The common engine.sky clock controls world illumination as well as
     // celestial texture placement. Shader providers see the same directional
     // sun and ambient sky tags; individual games may still author local lights.
@@ -2877,6 +3562,21 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             flash.direction_cone[2]=-.20f;
             flash.direction_cone[3]=NORTHSTARCPP_LIGHT_DIRECTIONAL_TAG;
             scene_lights.push_back(flash);
+        }
+        for(auto const& strike:state->sky_environment.lightning_strikes()) {
+            const auto age=state->sky_environment.wind_frame().seconds-strike.time_seconds;
+            if(!strike.id || !strike.resolved || age<0. || age>=.38)continue;
+            NorthStarRenderLight impact{};
+            impact.position_range[0]=float(strike.position.x);
+            impact.position_range[1]=float(strike.position.y+1.);
+            impact.position_range[2]=float(strike.position.z);
+            impact.position_range[3]=75.f;
+            impact.color_intensity[0]=.73f;
+            impact.color_intensity[1]=.86f;
+            impact.color_intensity[2]=1.f;
+            impact.color_intensity[3]=float(22.*(1.-age/.38));
+            impact.direction_cone[3]=NORTHSTARCPP_LIGHT_POINT_TAG;
+            scene_lights.push_back(impact);
         }
         NorthStarRenderLight ambient{};
         ambient.position_range[3]=1.f;

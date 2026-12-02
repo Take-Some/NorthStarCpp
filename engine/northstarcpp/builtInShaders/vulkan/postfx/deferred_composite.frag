@@ -72,19 +72,37 @@ void main() {
         centered.x*=params.viewport.x/max(1.,params.viewport.y);
         mapped*=1.-params.film.x*smoothstep(.03,.55,dot(centered,centered));
     }
-    // Store display-linear when swapchain is SRGB (hardware encodes);
-    // otherwise encode the UNORM swapchain explicitly.
-    mapped=clamp(mapped,0.,1.);
-    if(params.flags.x<.5) {
-        // Match D3D12's exact IEC 61966-2-1 display encoding, not an
-        // approximate gamma 2.2. SRGB swapchains encode in hardware.
-        mapped=mix(mapped*12.92,
-            1.055*pow(mapped,vec3(1./2.4))-.055,
-            step(vec3(.0031308),mapped));
-    }
-    if(params.film.y>0.) {
-        float noise=film_noise(uvec2(gl_FragCoord.xy),uint(params.film.w));
-        mapped+=params.film.y*noise;
+    if(params.flags.x>1.5) {
+        // HDR10: linear Rec.709 -> Rec.2020, 203-nit paper white,
+        // 1000-nit soft shoulder, then SMPTE ST 2084 PQ (10,000-nit domain).
+        if(params.film.y>0.) {
+            float noise=film_noise(uvec2(gl_FragCoord.xy),uint(params.film.w));
+            mapped=max(mapped+params.film.y*noise,vec3(0.));
+        }
+        vec3 nits=mapped*(678.0+322.0*mapped);
+        vec3 rec2020=mat3(
+            .627404,.069097,.0163916,
+            .329283,.919540,.0880132,
+            .0433136,.011362,.895595
+        )*nits;
+        vec3 L=clamp(rec2020/10000.0,0.0,1.0);
+        const float m1=2610.0/16384.0,m2=2523.0/32.0;
+        const float c1=3424.0/4096.0,c2=2413.0/128.0,c3=2392.0/128.0;
+        vec3 p=pow(L,vec3(m1));
+        mapped=pow((c1+c2*p)/(1.0+c3*p),vec3(m2));
+    } else {
+        // Store display-linear when swapchain is SRGB (hardware encodes);
+        // otherwise encode the UNORM swapchain explicitly.
+        mapped=clamp(mapped,0.,1.);
+        if(params.flags.x<.5) {
+            mapped=mix(mapped*12.92,
+                1.055*pow(mapped,vec3(1./2.4))-.055,
+                step(vec3(.0031308),mapped));
+        }
+        if(params.film.y>0.) {
+            float noise=film_noise(uvec2(gl_FragCoord.xy),uint(params.film.w));
+            mapped+=params.film.y*noise;
+        }
     }
     output_color=vec4(clamp(mapped,0.,1.),1.);
 }

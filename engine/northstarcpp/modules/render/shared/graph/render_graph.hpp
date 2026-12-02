@@ -16,7 +16,7 @@ using PassId = std::uint32_t;
 // states or Vulkan stage/access masks and image layouts.
 enum class ResourceAccess : std::uint8_t {
     Undefined, ShaderRead, ColorAttachment, DepthWrite, DepthRead,
-    CopySource, CopyDestination, Present, StorageRead, StorageWrite
+    CopySource, CopyDestination, Present, StorageRead, StorageWrite, VertexRead
 };
 enum class ResourceKind : std::uint8_t {Image,Buffer};
 struct Resource {
@@ -88,6 +88,9 @@ public:
                 usage.access==ResourceAccess::DepthWrite||
                 usage.access==ResourceAccess::CopyDestination||
                 usage.access==ResourceAccess::StorageWrite;
+            if (usage.access==ResourceAccess::VertexRead &&
+                resources_[usage.resource].kind!=ResourceKind::Buffer)
+                throw std::invalid_argument("Vertex access requires a buffer");
             if (resources_[usage.resource].kind==ResourceKind::Buffer &&
                 (usage.access==ResourceAccess::ColorAttachment||
                  usage.access==ResourceAccess::DepthRead||

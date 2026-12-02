@@ -24,8 +24,9 @@ typedef struct NorthStarRenderTimingStats {
 
 typedef struct NorthStarRenderTimingApi {
     uint32_t abi_version;
-    // This debug/profiling read waits for completion of the latest frame.
-    // Do NOT call it from every production frame without budgeting the stall.
+    // Read the most recent completed frame; check valid before using values.
+    // Providers may poll without waiting and return the same completed sample
+    // while a newer GPU submission is pending. Other providers may synchronize.
     int (*read)(void* renderer, NorthStarRenderTimingStats* result);
 } NorthStarRenderTimingApi;
 

@@ -159,6 +159,90 @@ float weather_cloud_visibility(float3 world,float3 sun) {
     return exp(-optical_depth);
 }
 
+// Character shading v1: local dielectric lobes; no screen-space diffusion.
+float3 ns_char_basis(float3 n){
+    return normalize(cross(abs(n.z)<.9?float3(0,0,1):float3(0,1,0),n));
+}
+float3 ns_char_lobe(float3 n,float3 v,float3 l,float3 h,float r,float f0){
+    float nv=max(.001,dot(n,v)),nl=max(.001,dot(n,l)),nh=saturate(dot(n,h));
+    float vh=saturate(dot(v,h)),a=r*r,a2=a*a,d=nh*nh*(a2-1)+1;
+    float k=(r+1)*(r+1)*.125;
+    float g=(nv/(nv*(1-k)+k))*(nl/(nl*(1-k)+k));
+    float f=f0+(1-f0)*pow(1-vh,5);
+    return a2*g*f/max(3.14159265*d*d*4*nv*nl,1.e-6);
+}
+float3 ns_character_direct(float3 base,float3 n,float3 v,float3 l,float rough,float metal,
+                           float code,float3 diffuse,float3 spec,float spec_scale){
+    float nl=saturate(dot(n,l));
+    int model=int(code*255+.5);
+    if(model==0||nl<=0)return (diffuse+spec)*nl;
+    float3 hv=l+v;
+    if(dot(hv,hv)<1.e-10)return diffuse*nl;
+    float3 h=normalize(hv);
+    if(model==1||model==3){
+        // Local wrapped/tinted diffuse and two dielectric lobes. No backface
+        // illumination, so the existing shadow receiver remains authoritative.
+        float3 spread=diffuse*nl*(1+float3(.20,.10,.045)*(1-nl));
+        float3 gloss=.78*ns_char_lobe(n,v,l,h,max(.16,rough),.028)
+                    +.22*ns_char_lobe(n,v,l,h,max(.10,rough*.52),.04);
+        return spread+gloss*(nl*spec_scale);
+    }
+    if(model==2){
+        float3 gloss=.65*ns_char_lobe(n,v,l,h,max(.09,rough*.70),.025)
+                    +.35*ns_char_lobe(n,v,l,h,max(.045,rough*.35),.025);
+        return diffuse*nl+gloss*(nl*spec_scale);
+    }
+    if(model>=16){
+        float phi=float(model-16)*3.14159265/239.;
+        float3 axis=ns_char_basis(n),other=cross(n,axis);
+        float3 t=axis*cos(phi)+other*sin(phi),b=cross(n,t);
+        float ax=max(.035,rough*rough*.45),ay=max(.07,rough*rough*2.2);
+        float nh=max(.001,dot(n,h)),nv=max(.001,dot(n,v));
+        float x=dot(t,h)/ax,y=dot(b,h)/ay;
+        float den=x*x+y*y+nh*nh;
+        float D=1/max(3.14159265*ax*ay*den*den,1.e-6);
+        float vl=length(float2(ax*dot(t,v),ay*dot(b,v)))/nv;
+        float ll=length(float2(ax*dot(t,l),ay*dot(b,l)))/max(nl,.001);
+        float G=2/(sqrt(1+vl*vl)+sqrt(1+ll*ll));
+        float F=.04+.96*pow(1-saturate(dot(v,h)),5);
+        return diffuse*nl+float3(1,1,1)*(D*G*F/max(4*nv,.004))*spec_scale;
+    }
+    return (diffuse+spec)*nl;
+}
+
+// Bounded screen-space diffusion of directional diffuse irradiance.
+float3 ns_skin_reconstruct(float depth,float2 pixel){
+    float2 ndc=float2(pixel.x*viewport_size.z*2-1,1-pixel.y*viewport_size.w*2);
+    float4 h=mul(float4(ndc,depth,1),inverse_vp);
+    return h.xyz/max(abs(h.w),1.e-6)*(h.w<0?-1:1);
+}
+float3 ns_skin_diffusion(int2 pixel,float depth,float3 world,float3 n,float3 l){
+    float nl=saturate(dot(n,l));
+    float3 sum=nl.xxx,weight=float3(1,1,1);
+    float pixel_m=max(length(ns_skin_reconstruct(depth,float2(pixel)+float2(1.5,.5))-world),.0001);
+    int radius=int(clamp(.004/pixel_m,1.,8.)+.5);
+    const int2 offsets[8]={int2(1,0),int2(-1,0),int2(0,1),int2(0,-1),
+                           int2(1,1),int2(-1,1),int2(1,-1),int2(-1,-1)};
+    [unroll]for(int i=0;i<8;++i){
+        int2 q=pixel+offsets[i]*radius;
+        if(any(q<0)||any(q>=int2(viewport_size.xy)))continue;
+        if(int(g_auxiliary.Load(int3(q,0)).w*255+.5)!=3)continue;
+        if(g_albedo.Load(int3(q,0)).a<.5)continue;
+        float4 nr=g_normal.Load(int3(q,0));
+        if(nr.w<=0||dot(nr.xyz,nr.xyz)<.1)continue;
+        float3 nn=normalize(nr.xyz);
+        float similarity=dot(nn,n);
+        if(similarity<.65)continue;
+        float d=g_depth.Load(int3(q,0));
+        float3 delta=ns_skin_reconstruct(d,float2(q)+.5)-world;
+        float dist2=dot(delta,delta);
+        if(dist2>.0001||abs(dot(delta,n))>.003)continue;
+        float3 w=exp(-dist2*float3(40816.33,173010.38,781250.0))*smoothstep(.65,.95,similarity);
+        sum+=w*saturate(dot(nn,l));weight+=w;
+    }
+    return sum/weight;
+}
+
 float4 deferred_ps(FSOut input) : SV_Target {
     int2 pixel = int2(input.position.xy);
     float4 base = g_albedo.Load(int3(pixel, 0));
@@ -310,9 +394,15 @@ float4 deferred_ps(FSOut input) : SV_Target {
     // emissive sources independent. No screen-space UV swimming.
     if(NoL>0.001 && sun_light_direction.w>0.0)
         sun_visibility*=weather_cloud_visibility(world,light);
-    float3 lit = (diffuse + spec) * NoL *
+    float3 lit = ns_character_direct(albedo,normal,view,light,rough,metal,aux.w,diffuse,spec,height_fog_parameters.z) *
         (3.0*sun_visibility*sun_light_direction.w) +
         albedo * (.16*ao*saturate(aux.r)*height_fog_parameters.w) + emissive;
+    // Diffuse-only correction, center shadow visibility preserved.
+    if(int(aux.w*255+.5)==3 && NoL>.001 && sun_visibility>0 && sun_light_direction.w>0){
+        float3 filtered=ns_skin_diffusion(pixel,depth,world,normal,light);
+        lit+=diffuse*(filtered-NoL)*(1+float3(.20,.10,.045)*(1-NoL))*
+             (3.*sun_visibility*sun_light_direction.w);
+    }
     // Independent low-cost clearcoat/sheen terms from optional GBuffer v2;
     // legacy materials resolve with aux=(1,0,0,0).
     lit += height_fog_parameters.z*saturate(aux.g)*0.08*NoL*sun_visibility*pow(1-NoV,5);
@@ -373,7 +463,7 @@ float4 deferred_ps(FSOut input) : SV_Target {
                 max(4*NoV*local_NoL,0.001);
             local_spec*=height_fog_parameters.z;
             float3 local_diffuse=(1-local_fresnel)*(1-metal)*albedo/3.14159265;
-            lit += (local_diffuse+local_spec)*local_NoL*attenuation*
+            lit += ns_character_direct(albedo,normal,view,local_light,rough,metal,aux.w,local_diffuse,local_spec,height_fog_parameters.z)*attenuation*
                 source.color_intensity.rgb*source.color_intensity.a;
         }
     }

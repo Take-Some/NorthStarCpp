@@ -1,9 +1,10 @@
-    // OOP execution lifetime shared by player, entity, and project scripts.
-    // Engine callbacks never retain disposed scripts; owned resources are
-    // released in reverse registration order on stop/uninstall/failure.
+    // One execution lifetime shared by player, entity, and project scripts.
+    // Owned resources are released on stop/uninstall/failure. Callbacks from
+    // an old installation never run against a replacement script context.
     class Script {
         #scope=null;
         #context=null;
+        #releaseTime=null;
         #options;
         #uninstalling=false;
 
@@ -15,7 +16,11 @@
         get entity() { return this.#context?.entity??null; }
         listen(name,handler) {
             if(!this.#context)throw new Error("Install script before subscribing");
-            return this.#context.listen(name,handler);
+            if(typeof handler!=="function")throw new TypeError("Event handler must be callable");
+            const script=this, context=this.#context;
+            return context.listen(name,function(...args) {
+                return script.#invoke("event "+name,context,()=>handler.apply(this,args));
+            });
         }
         own(resource) {
             if(!this.#context)throw new Error("Install script before owning resources");
@@ -30,43 +35,72 @@
             return this.#context.every(seconds,callback);
         }
 
-        #invoke(phase,callback) {
-            try { callback(); }
+        #owns(context) {
+            return this.#context===context && !this.#uninstalling;
+        }
+        #current(context) { return this.#owns(context) && context.active; }
+        #report(phase,error) {
+            try {
+                Logger.warn("[engine.script] "+this.constructor.name+
+                    "."+phase+": "+String(error?.stack??error));
+            } catch(_) {}
+        }
+        #uninstallContext(context) {
+            if(!this.#owns(context))return;
+            try { this.uninstall(); }
+            catch(error) { this.#report("cleanup",error); }
+        }
+        #invoke(phase,context,callback) {
+            if(!this.#owns(context))return;
+            if(!context.active) { this.#uninstallContext(context); return; }
+            try {
+                callback();
+                if(!context.active)this.#uninstallContext(context);
+            }
             catch(error) {
-                try {
-                    Logger.warn("[engine.script] "+this.constructor.name+
-                        "."+phase+": "+String(error?.stack??error));
-                } catch(_) {}
-                this.uninstall();
+                this.#report(phase,error);
+                // A callback may have uninstalled and reinstalled this instance.
+                // Its error belongs to the old lifetime, not the new one.
+                this.#uninstallContext(context);
             }
         }
 
         install() {
             if(this.installed)throw new Error("Root script already installed");
-            Time.attach();
+            const releaseTime=Time.attach();
             let scope, context;
             try {
                 scope=Events.scope();
                 context=new ScriptContext(this.#options);
             } catch(error) {
-                scope?.dispose();
-                Time.release();
+                for(const cleanup of [
+                    ()=>scope?.dispose(),()=>context?.dispose(),releaseTime
+                ]) {
+                    try { cleanup(); }
+                    catch(cleanupError) { this.#report("rollback",cleanupError); }
+                }
                 throw error;
             }
             this.#scope=scope;
             this.#context=context;
+            this.#releaseTime=releaseTime;
             try {
-                scope.on("start",()=>this.#invoke("start",()=>this.start()));
-                scope.on("update",dt=>this.#invoke("update",()=>{
+                scope.on("start",()=>this.#invoke("start",context,()=>this.start()));
+                if(!this.#current(context)) { this.#uninstallContext(context); return this; }
+                scope.on("update",dt=>this.#invoke("update",context,()=>{
                     context.tick(dt);
-                    this.update(dt);
+                    if(this.#current(context))this.update(dt);
                 }));
+                if(!this.#current(context)) { this.#uninstallContext(context); return this; }
                 scope.on("stop",()=>{
-                    this.#invoke("stop",()=>this.stop());
-                    this.uninstall();
+                    this.#invoke("stop",context,()=>this.stop());
+                    this.#invoke("uninstall",context,()=>this.uninstall());
                 });
             } catch(error) {
-                this.uninstall();
+                if(this.#context===context) {
+                    try { this.uninstall(); }
+                    catch(cleanupError) { this.#report("rollback",cleanupError); }
+                }
                 throw error;
             }
             return this;
@@ -75,22 +109,30 @@
         uninstall() {
             if(!this.#scope || this.#uninstalling)return false;
             this.#uninstalling=true;
-            const scope=this.#scope, context=this.#context;
-            try {
-                scope.dispose();
-                // onDestroy runs while context is still readable.
-                try { this.onDestroy(); }
+            const scope=this.#scope, context=this.#context, releaseTime=this.#releaseTime;
+            let failed=false, firstError;
+            const cleanup=action=>{
+                try { action(); }
                 catch(error) {
-                    try { Logger.warn("[engine.script] onDestroy: "+String(error)); }
-                    catch(_) {}
+                    if(!failed) { failed=true; firstError=error; }
                 }
-                context?.dispose();
-                Time.release();
+            };
+            try {
+                cleanup(()=>scope.dispose());
+                // onDestroy runs while context is still readable and can own
+                // final resources that are released in the same teardown.
+                try { this.onDestroy(); }
+                catch(error) { this.#report("onDestroy",error); }
+                cleanup(()=>context?.dispose());
+                cleanup(releaseTime);
             } finally {
                 this.#scope=null;
                 this.#context=null;
+                this.#releaseTime=null;
                 this.#uninstalling=false;
             }
+            // Preserve explicit cleanup failures, after every stage has run.
+            if(failed)throw firstError;
             return true;
         }
         start() {}

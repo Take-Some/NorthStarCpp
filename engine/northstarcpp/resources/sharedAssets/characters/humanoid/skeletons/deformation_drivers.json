@@ -1,0 +1,3266 @@
+{
+  "male_base": {
+    "source": "TMP\\CP77MalePopulation\\base\\characters\\base_entities\\man_base\\deformations_rigs\\man_base_deformations.rig.json",
+    "source_sha256": "4af1f973a48eadaec5a587befbd85179311577eb804101250a92b08bd88366e6",
+    "primary_sha256": "04fdd8bbad8ab1c9292d6c18d7d2d60d509eaaf8a3abe97cf761b939e33c7dab",
+    "native_sha256": "36c733d60c7798501437709fa76bffdcc4c9f8e635d2069ed0014843b7de38f8",
+    "primary_joints": 71,
+    "total_joints": 187,
+    "source_parent_preserved": true,
+    "shared_bind_max_delta_m": 6.519463902366661e-05,
+    "helpers": [
+      {
+        "name": "l_thigh_0_JNT",
+        "index": 71,
+        "parent": "LeftUpLeg",
+        "source_index": 23,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_thigh_1_JNT",
+        "index": 72,
+        "parent": "LeftUpLeg",
+        "source_index": 24,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_thigh_0_JNT",
+        "index": 73,
+        "parent": "RightUpLeg",
+        "source_index": 25,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_thigh_1_JNT",
+        "index": 74,
+        "parent": "RightUpLeg",
+        "source_index": 26,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_calf_0_JNT",
+        "index": 75,
+        "parent": "LeftLeg",
+        "source_index": 27,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_calf_0_JNT",
+        "index": 76,
+        "parent": "RightLeg",
+        "source_index": 28,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_SHL_0_JNT",
+        "index": 77,
+        "parent": "LeftArm",
+        "source_index": 31,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.12
+        }
+      },
+      {
+        "name": "l_SHL_1_JNT",
+        "index": 78,
+        "parent": "LeftArm",
+        "source_index": 32,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.3
+        }
+      },
+      {
+        "name": "r_SHL_0_JNT",
+        "index": 79,
+        "parent": "RightArm",
+        "source_index": 33,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.12
+        }
+      },
+      {
+        "name": "r_SHL_1_JNT",
+        "index": 80,
+        "parent": "RightArm",
+        "source_index": 34,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.3
+        }
+      },
+      {
+        "name": "l_Wrist_0_JNT",
+        "index": 81,
+        "parent": "LeftForeArm",
+        "source_index": 35,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_Wrist_1_JNT",
+        "index": 82,
+        "parent": "LeftForeArm",
+        "source_index": 36,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.7
+        }
+      },
+      {
+        "name": "l_Wrist_2_JNT",
+        "index": 83,
+        "parent": "LeftForeArm",
+        "source_index": 37,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_Wrist_0_JNT",
+        "index": 84,
+        "parent": "RightForeArm",
+        "source_index": 38,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_Wrist_1_JNT",
+        "index": 85,
+        "parent": "RightForeArm",
+        "source_index": 39,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.7
+        }
+      },
+      {
+        "name": "r_Wrist_2_JNT",
+        "index": 86,
+        "parent": "RightForeArm",
+        "source_index": 40,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_leg_buttock_mscl_JNT",
+        "index": 87,
+        "parent": "Hips",
+        "source_index": 81,
+        "driver": {
+          "a": "Hips",
+          "b": "LeftUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_leg_buttock_mscl_JNT",
+        "index": 88,
+        "parent": "Hips",
+        "source_index": 82,
+        "driver": {
+          "a": "Hips",
+          "b": "RightUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_leg_groin_mscl_JNT",
+        "index": 89,
+        "parent": "LeftUpLeg",
+        "source_index": 83,
+        "driver": {
+          "a": "Hips",
+          "b": "LeftUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_leg_groin_mscl_JNT",
+        "index": 90,
+        "parent": "RightUpLeg",
+        "source_index": 84,
+        "driver": {
+          "a": "Hips",
+          "b": "RightUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_lowLeg_back_B_mscl_JNT",
+        "index": 91,
+        "parent": "LeftLeg",
+        "source_index": 85,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_lowLeg_back_A_mscl_JNT",
+        "index": 92,
+        "parent": "LeftLeg",
+        "source_index": 86,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_knee_mscl_JNT",
+        "index": 93,
+        "parent": "LeftLeg",
+        "source_index": 87,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_lowLeg_back_A_mscl_JNT",
+        "index": 94,
+        "parent": "RightLeg",
+        "source_index": 88,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_lowLeg_back_B_mscl_JNT",
+        "index": 95,
+        "parent": "RightLeg",
+        "source_index": 89,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_knee_mscl_JNT",
+        "index": 96,
+        "parent": "RightLeg",
+        "source_index": 90,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_latissimusDorsi_mscl_JNT",
+        "index": 97,
+        "parent": "Spine3",
+        "source_index": 91,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_latissimusDorsi_mscl_JNT",
+        "index": 98,
+        "parent": "Spine3",
+        "source_index": 92,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_trapezius_top_mscl_JNT",
+        "index": 99,
+        "parent": "Spine3",
+        "source_index": 93
+      },
+      {
+        "name": "r_trapezius_top_mscl_JNT",
+        "index": 100,
+        "parent": "Spine3",
+        "source_index": 94
+      },
+      {
+        "name": "l_chest_front_A_bot_out_JNT",
+        "index": 101,
+        "parent": "Spine3",
+        "source_index": 95,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_B_top_out_JNT",
+        "index": 102,
+        "parent": "Spine3",
+        "source_index": 96,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_B_bot_out_JNT",
+        "index": 103,
+        "parent": "Spine3",
+        "source_index": 97,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_C_top_out_JNT",
+        "index": 104,
+        "parent": "Spine3",
+        "source_index": 98,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_C_bot_out_JNT",
+        "index": 105,
+        "parent": "Spine3",
+        "source_index": 99,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_scapula_A_top_out_JNT",
+        "index": 106,
+        "parent": "Spine3",
+        "source_index": 100,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_scapula_A_bot_out_JNT",
+        "index": 107,
+        "parent": "Spine3",
+        "source_index": 101,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_A_bot_out_JNT",
+        "index": 108,
+        "parent": "Spine3",
+        "source_index": 102,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_B_top_out_JNT",
+        "index": 109,
+        "parent": "Spine3",
+        "source_index": 103,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_B_bot_out_JNT",
+        "index": 110,
+        "parent": "Spine3",
+        "source_index": 104,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_C_top_out_JNT",
+        "index": 111,
+        "parent": "Spine3",
+        "source_index": 105,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_C_bot_out_JNT",
+        "index": 112,
+        "parent": "Spine3",
+        "source_index": 106,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_scapula_A_top_out_JNT",
+        "index": 113,
+        "parent": "Spine3",
+        "source_index": 107,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_scapula_A_bot_out_JNT",
+        "index": 114,
+        "parent": "Spine3",
+        "source_index": 108,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_butterfly_top_CRV_bot_out_JNT",
+        "index": 115,
+        "parent": "LeftShoulder",
+        "source_index": 109,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftShoulder",
+          "weight": 0.5
+        }
+      },
+      {
+        "name": "r_butterfly_top_CRV_top_out_JNT",
+        "index": 116,
+        "parent": "RightShoulder",
+        "source_index": 110,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightShoulder",
+          "weight": 0.5
+        }
+      },
+      {
+        "name": "l_sternocleidomastoid_bot_mscl_JNT",
+        "index": 117,
+        "parent": "Neck",
+        "source_index": 111
+      },
+      {
+        "name": "r_sternocleidomastoid_bot_mscl_JNT",
+        "index": 118,
+        "parent": "Neck",
+        "source_index": 112
+      },
+      {
+        "name": "l_sternocleidomastoid_top_mscl_Offset_GRP",
+        "index": 119,
+        "parent": "Neck1",
+        "source_index": 113
+      },
+      {
+        "name": "r_sternocleidomastoid_top_mscl_Offset_GRP",
+        "index": 120,
+        "parent": "Neck1",
+        "source_index": 114
+      },
+      {
+        "name": "l_elbow_bend_A_mscl_JNT",
+        "index": 121,
+        "parent": "LeftForeArm",
+        "source_index": 115,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_elbow_bend_B_mscl_JNT",
+        "index": 122,
+        "parent": "LeftForeArm",
+        "source_index": 116,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_elbow_back_mscl_JNT",
+        "index": 123,
+        "parent": "LeftForeArm",
+        "source_index": 117,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_bend_A_mscl_JNT",
+        "index": 124,
+        "parent": "RightForeArm",
+        "source_index": 118,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_bend_B_mscl_JNT",
+        "index": 125,
+        "parent": "RightForeArm",
+        "source_index": 119,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_back_mscl_JNT",
+        "index": 126,
+        "parent": "RightForeArm",
+        "source_index": 120,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_leg_back_B_mscl_JNT",
+        "index": 127,
+        "parent": "l_thigh_1_JNT",
+        "source_index": 121,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_leg_back_A_mscl_JNT",
+        "index": 128,
+        "parent": "l_thigh_1_JNT",
+        "source_index": 122,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_leg_back_B_mscl_JNT",
+        "index": 129,
+        "parent": "r_thigh_1_JNT",
+        "source_index": 123,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_leg_back_A_mscl_JNT",
+        "index": 130,
+        "parent": "r_thigh_1_JNT",
+        "source_index": 124,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_deltoid_top_top_out_JNT",
+        "index": 131,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 125,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_top_bot_out_JNT",
+        "index": 132,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 126,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_front_top_out_JNT",
+        "index": 133,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 127,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_front_bot_out_JNT",
+        "index": 134,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 128,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_back_top_out_JNT",
+        "index": 135,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 129,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_back_bot_out_JNT",
+        "index": 136,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 130,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_triceps_mscl_JNT",
+        "index": 137,
+        "parent": "l_SHL_1_JNT",
+        "source_index": 131,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "l_biceps_A_mscl_JNT",
+        "index": 138,
+        "parent": "l_SHL_1_JNT",
+        "source_index": 132,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "r_deltoid_top_top_out_JNT",
+        "index": 139,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 133,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_top_bot_out_JNT",
+        "index": 140,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 134,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_front_top_out_JNT",
+        "index": 141,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 135,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_front_bot_out_JNT",
+        "index": 142,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 136,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_back_top_out_JNT",
+        "index": 143,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 137,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_back_bot_out_JNT",
+        "index": 144,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 138,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_triceps_mscl_JNT",
+        "index": 145,
+        "parent": "r_SHL_1_JNT",
+        "source_index": 139,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "r_biceps_A_mscl_JNT",
+        "index": 146,
+        "parent": "r_SHL_1_JNT",
+        "source_index": 140,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "l_wrist_A_mscl_JNT",
+        "index": 147,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 141,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_wrist_B_mscl_JNT",
+        "index": 148,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 142,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_wrist_C_mscl_JNT",
+        "index": 149,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 143,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_A_mscl_JNT",
+        "index": 150,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 144,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_B_mscl_JNT",
+        "index": 151,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 145,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_C_mscl_JNT",
+        "index": 152,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 146,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_thumb_side_mscl_JNT",
+        "index": 153,
+        "parent": "LeftInHandThumb",
+        "source_index": 147
+      },
+      {
+        "name": "l_thumb_thumb_A_bot_mscl_JNT",
+        "index": 154,
+        "parent": "LeftInHandIndex",
+        "source_index": 148
+      },
+      {
+        "name": "l_thumb_thumb_A_top_mscl_JNT",
+        "index": 155,
+        "parent": "LeftInHandIndex",
+        "source_index": 149
+      },
+      {
+        "name": "l_pinkyBase_A_bot_mscl_JNT",
+        "index": 156,
+        "parent": "LeftInHandPinky",
+        "source_index": 150
+      },
+      {
+        "name": "r_thumb_side_mscl_JNT",
+        "index": 157,
+        "parent": "RightInHandThumb",
+        "source_index": 151
+      },
+      {
+        "name": "r_thumb_thumb_A_bot_mscl_JNT",
+        "index": 158,
+        "parent": "RightInHandIndex",
+        "source_index": 152
+      },
+      {
+        "name": "r_thumb_thumb_A_top_mscl_JNT",
+        "index": 159,
+        "parent": "RightInHandIndex",
+        "source_index": 153
+      },
+      {
+        "name": "r_pinkyBase_A_bot_mscl_JNT",
+        "index": 160,
+        "parent": "RightInHandPinky",
+        "source_index": 154
+      },
+      {
+        "name": "l_ind_knuckle_top_mscl_JNT",
+        "index": 161,
+        "parent": "LeftHandIndex1",
+        "source_index": 155
+      },
+      {
+        "name": "l_ind_knuckle_bot_mscl_JNT",
+        "index": 162,
+        "parent": "LeftHandIndex1",
+        "source_index": 156
+      },
+      {
+        "name": "l_mid_knuckle_top_mscl_JNT",
+        "index": 163,
+        "parent": "LeftHandMiddle1",
+        "source_index": 157
+      },
+      {
+        "name": "l_mid_knuckle_bot_mscl_JNT",
+        "index": 164,
+        "parent": "LeftHandMiddle1",
+        "source_index": 158
+      },
+      {
+        "name": "l_ring_knuckle_top_mscl_JNT",
+        "index": 165,
+        "parent": "LeftHandRing1",
+        "source_index": 159
+      },
+      {
+        "name": "l_ring_knuckle_bot_mscl_JNT",
+        "index": 166,
+        "parent": "LeftHandRing1",
+        "source_index": 160
+      },
+      {
+        "name": "l_pinky_knuckle_top_mscl_JNT",
+        "index": 167,
+        "parent": "LeftHandPinky1",
+        "source_index": 161
+      },
+      {
+        "name": "l_pinky_knuckle_bot_mscl_JNT",
+        "index": 168,
+        "parent": "LeftHandPinky1",
+        "source_index": 162
+      },
+      {
+        "name": "r_ind_knuckle_top_mscl_JNT",
+        "index": 169,
+        "parent": "RightHandIndex1",
+        "source_index": 163
+      },
+      {
+        "name": "r_ind_knuckle_bot_mscl_JNT",
+        "index": 170,
+        "parent": "RightHandIndex1",
+        "source_index": 164
+      },
+      {
+        "name": "r_mid_knuckle_top_mscl_JNT",
+        "index": 171,
+        "parent": "RightHandMiddle1",
+        "source_index": 165
+      },
+      {
+        "name": "r_mid_knuckle_bot_mscl_JNT",
+        "index": 172,
+        "parent": "RightHandMiddle1",
+        "source_index": 166
+      },
+      {
+        "name": "r_ring_knuckle_top_mscl_JNT",
+        "index": 173,
+        "parent": "RightHandRing1",
+        "source_index": 167
+      },
+      {
+        "name": "r_ring_knuckle_bot_mscl_JNT",
+        "index": 174,
+        "parent": "RightHandRing1",
+        "source_index": 168
+      },
+      {
+        "name": "r_pinky_knuckle_top_mscl_JNT",
+        "index": 175,
+        "parent": "RightHandPinky1",
+        "source_index": 169
+      },
+      {
+        "name": "r_pinky_knuckle_bot_mscl_JNT",
+        "index": 176,
+        "parent": "RightHandPinky1",
+        "source_index": 170
+      },
+      {
+        "name": "l_ind_knuckle_B_top_mscl_JNT",
+        "index": 177,
+        "parent": "LeftHandIndex2",
+        "source_index": 171
+      },
+      {
+        "name": "l_mid_knuckle_B_top_mscl_JNT",
+        "index": 178,
+        "parent": "LeftHandMiddle2",
+        "source_index": 172
+      },
+      {
+        "name": "l_ring_knuckle_B_top_mscl_JNT",
+        "index": 179,
+        "parent": "LeftHandRing2",
+        "source_index": 173
+      },
+      {
+        "name": "l_pinky_knuckle_B_top_mscl_JNT",
+        "index": 180,
+        "parent": "LeftHandPinky2",
+        "source_index": 174
+      },
+      {
+        "name": "r_ind_knuckle_B_top_mscl_JNT",
+        "index": 181,
+        "parent": "RightHandIndex2",
+        "source_index": 175
+      },
+      {
+        "name": "r_mid_knuckle_B_top_mscl_JNT",
+        "index": 182,
+        "parent": "RightHandMiddle2",
+        "source_index": 176
+      },
+      {
+        "name": "r_ring_knuckle_B_top_mscl_JNT",
+        "index": 183,
+        "parent": "RightHandRing2",
+        "source_index": 177
+      },
+      {
+        "name": "r_pinky_knuckle_B_top_mscl_JNT",
+        "index": 184,
+        "parent": "RightHandPinky2",
+        "source_index": 178
+      },
+      {
+        "name": "l_sternocleidomastoid_top_mscl_JNT",
+        "index": 185,
+        "parent": "l_sternocleidomastoid_top_mscl_Offset_GRP",
+        "source_index": 179
+      },
+      {
+        "name": "r_sternocleidomastoid_top_mscl_JNT",
+        "index": 186,
+        "parent": "r_sternocleidomastoid_top_mscl_Offset_GRP",
+        "source_index": 180
+      }
+    ]
+  },
+  "male_large": {
+    "source": "TMP\\CP77MalePopulation\\base\\characters\\base_entities\\man_big\\deformations_rigs\\man_big_deformations.rig.json",
+    "source_sha256": "87fd8168cecd804304b6c78ddc0ceea0aceac83a6d03cceceab8e31cfa2555c8",
+    "primary_sha256": "6c54545dbf7b21d69f4da82bb93c625a5652a841f96d587af644f5b3984cd39d",
+    "native_sha256": "62b2baf2589f6b7394ccbe67098633005d963967c8544b378dac9bda6f41c8f0",
+    "primary_joints": 71,
+    "total_joints": 187,
+    "source_parent_preserved": true,
+    "shared_bind_max_delta_m": 6.297581242506213e-05,
+    "helpers": [
+      {
+        "name": "l_thigh_0_JNT",
+        "index": 71,
+        "parent": "LeftUpLeg",
+        "source_index": 23,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_thigh_1_JNT",
+        "index": 72,
+        "parent": "LeftUpLeg",
+        "source_index": 24,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_thigh_0_JNT",
+        "index": 73,
+        "parent": "RightUpLeg",
+        "source_index": 25,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_thigh_1_JNT",
+        "index": 74,
+        "parent": "RightUpLeg",
+        "source_index": 26,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_calf_0_JNT",
+        "index": 75,
+        "parent": "LeftLeg",
+        "source_index": 27,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_calf_0_JNT",
+        "index": 76,
+        "parent": "RightLeg",
+        "source_index": 28,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_SHL_0_JNT",
+        "index": 77,
+        "parent": "LeftArm",
+        "source_index": 31,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.12
+        }
+      },
+      {
+        "name": "l_SHL_1_JNT",
+        "index": 78,
+        "parent": "LeftArm",
+        "source_index": 32,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.3
+        }
+      },
+      {
+        "name": "r_SHL_0_JNT",
+        "index": 79,
+        "parent": "RightArm",
+        "source_index": 33,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.12
+        }
+      },
+      {
+        "name": "r_SHL_1_JNT",
+        "index": 80,
+        "parent": "RightArm",
+        "source_index": 34,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.3
+        }
+      },
+      {
+        "name": "l_Wrist_0_JNT",
+        "index": 81,
+        "parent": "LeftForeArm",
+        "source_index": 35,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_Wrist_1_JNT",
+        "index": 82,
+        "parent": "LeftForeArm",
+        "source_index": 36,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.7
+        }
+      },
+      {
+        "name": "l_Wrist_2_JNT",
+        "index": 83,
+        "parent": "LeftForeArm",
+        "source_index": 37,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_Wrist_0_JNT",
+        "index": 84,
+        "parent": "RightForeArm",
+        "source_index": 38,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_Wrist_1_JNT",
+        "index": 85,
+        "parent": "RightForeArm",
+        "source_index": 39,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.7
+        }
+      },
+      {
+        "name": "r_Wrist_2_JNT",
+        "index": 86,
+        "parent": "RightForeArm",
+        "source_index": 40,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_leg_buttock_mscl_JNT",
+        "index": 87,
+        "parent": "Hips",
+        "source_index": 81,
+        "driver": {
+          "a": "Hips",
+          "b": "LeftUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_leg_buttock_mscl_JNT",
+        "index": 88,
+        "parent": "Hips",
+        "source_index": 82,
+        "driver": {
+          "a": "Hips",
+          "b": "RightUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_leg_groin_mscl_JNT",
+        "index": 89,
+        "parent": "LeftUpLeg",
+        "source_index": 83,
+        "driver": {
+          "a": "Hips",
+          "b": "LeftUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_leg_groin_mscl_JNT",
+        "index": 90,
+        "parent": "RightUpLeg",
+        "source_index": 84,
+        "driver": {
+          "a": "Hips",
+          "b": "RightUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_lowLeg_back_B_mscl_JNT",
+        "index": 91,
+        "parent": "LeftLeg",
+        "source_index": 85,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_lowLeg_back_A_mscl_JNT",
+        "index": 92,
+        "parent": "LeftLeg",
+        "source_index": 86,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_knee_mscl_JNT",
+        "index": 93,
+        "parent": "LeftLeg",
+        "source_index": 87,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_lowLeg_back_A_mscl_JNT",
+        "index": 94,
+        "parent": "RightLeg",
+        "source_index": 88,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_lowLeg_back_B_mscl_JNT",
+        "index": 95,
+        "parent": "RightLeg",
+        "source_index": 89,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_knee_mscl_JNT",
+        "index": 96,
+        "parent": "RightLeg",
+        "source_index": 90,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_latissimusDorsi_mscl_JNT",
+        "index": 97,
+        "parent": "Spine3",
+        "source_index": 91,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_latissimusDorsi_mscl_JNT",
+        "index": 98,
+        "parent": "Spine3",
+        "source_index": 92,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_trapezius_top_mscl_JNT",
+        "index": 99,
+        "parent": "Spine3",
+        "source_index": 93
+      },
+      {
+        "name": "r_trapezius_top_mscl_JNT",
+        "index": 100,
+        "parent": "Spine3",
+        "source_index": 94
+      },
+      {
+        "name": "l_chest_front_A_bot_out_JNT",
+        "index": 101,
+        "parent": "Spine3",
+        "source_index": 95,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_B_top_out_JNT",
+        "index": 102,
+        "parent": "Spine3",
+        "source_index": 96,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_B_bot_out_JNT",
+        "index": 103,
+        "parent": "Spine3",
+        "source_index": 97,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_C_top_out_JNT",
+        "index": 104,
+        "parent": "Spine3",
+        "source_index": 98,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_C_bot_out_JNT",
+        "index": 105,
+        "parent": "Spine3",
+        "source_index": 99,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_scapula_A_top_out_JNT",
+        "index": 106,
+        "parent": "Spine3",
+        "source_index": 100,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_scapula_A_bot_out_JNT",
+        "index": 107,
+        "parent": "Spine3",
+        "source_index": 101,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_A_bot_out_JNT",
+        "index": 108,
+        "parent": "Spine3",
+        "source_index": 102,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_B_top_out_JNT",
+        "index": 109,
+        "parent": "Spine3",
+        "source_index": 103,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_B_bot_out_JNT",
+        "index": 110,
+        "parent": "Spine3",
+        "source_index": 104,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_C_top_out_JNT",
+        "index": 111,
+        "parent": "Spine3",
+        "source_index": 105,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_C_bot_out_JNT",
+        "index": 112,
+        "parent": "Spine3",
+        "source_index": 106,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_scapula_A_top_out_JNT",
+        "index": 113,
+        "parent": "Spine3",
+        "source_index": 107,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_scapula_A_bot_out_JNT",
+        "index": 114,
+        "parent": "Spine3",
+        "source_index": 108,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_butterfly_top_CRV_bot_out_JNT",
+        "index": 115,
+        "parent": "LeftShoulder",
+        "source_index": 109,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftShoulder",
+          "weight": 0.5
+        }
+      },
+      {
+        "name": "r_butterfly_top_CRV_top_out_JNT",
+        "index": 116,
+        "parent": "RightShoulder",
+        "source_index": 110,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightShoulder",
+          "weight": 0.5
+        }
+      },
+      {
+        "name": "l_sternocleidomastoid_bot_mscl_JNT",
+        "index": 117,
+        "parent": "Neck",
+        "source_index": 111
+      },
+      {
+        "name": "r_sternocleidomastoid_bot_mscl_JNT",
+        "index": 118,
+        "parent": "Neck",
+        "source_index": 112
+      },
+      {
+        "name": "l_sternocleidomastoid_top_mscl_Offset_GRP",
+        "index": 119,
+        "parent": "Neck1",
+        "source_index": 113
+      },
+      {
+        "name": "r_sternocleidomastoid_top_mscl_Offset_GRP",
+        "index": 120,
+        "parent": "Neck1",
+        "source_index": 114
+      },
+      {
+        "name": "l_elbow_bend_A_mscl_JNT",
+        "index": 121,
+        "parent": "LeftForeArm",
+        "source_index": 115,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_elbow_bend_B_mscl_JNT",
+        "index": 122,
+        "parent": "LeftForeArm",
+        "source_index": 116,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_elbow_back_mscl_JNT",
+        "index": 123,
+        "parent": "LeftForeArm",
+        "source_index": 117,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_bend_A_mscl_JNT",
+        "index": 124,
+        "parent": "RightForeArm",
+        "source_index": 118,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_bend_B_mscl_JNT",
+        "index": 125,
+        "parent": "RightForeArm",
+        "source_index": 119,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_back_mscl_JNT",
+        "index": 126,
+        "parent": "RightForeArm",
+        "source_index": 120,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_leg_back_B_mscl_JNT",
+        "index": 127,
+        "parent": "l_thigh_1_JNT",
+        "source_index": 121,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_leg_back_A_mscl_JNT",
+        "index": 128,
+        "parent": "l_thigh_1_JNT",
+        "source_index": 122,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_leg_back_B_mscl_JNT",
+        "index": 129,
+        "parent": "r_thigh_1_JNT",
+        "source_index": 123,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_leg_back_A_mscl_JNT",
+        "index": 130,
+        "parent": "r_thigh_1_JNT",
+        "source_index": 124,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_deltoid_top_top_out_JNT",
+        "index": 131,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 125,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_top_bot_out_JNT",
+        "index": 132,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 126,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_front_top_out_JNT",
+        "index": 133,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 127,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_front_bot_out_JNT",
+        "index": 134,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 128,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_back_top_out_JNT",
+        "index": 135,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 129,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_back_bot_out_JNT",
+        "index": 136,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 130,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_triceps_mscl_JNT",
+        "index": 137,
+        "parent": "l_SHL_1_JNT",
+        "source_index": 131,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "l_biceps_A_mscl_JNT",
+        "index": 138,
+        "parent": "l_SHL_1_JNT",
+        "source_index": 132,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "r_deltoid_top_top_out_JNT",
+        "index": 139,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 133,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_top_bot_out_JNT",
+        "index": 140,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 134,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_front_top_out_JNT",
+        "index": 141,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 135,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_front_bot_out_JNT",
+        "index": 142,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 136,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_back_top_out_JNT",
+        "index": 143,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 137,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_back_bot_out_JNT",
+        "index": 144,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 138,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_triceps_mscl_JNT",
+        "index": 145,
+        "parent": "r_SHL_1_JNT",
+        "source_index": 139,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "r_biceps_A_mscl_JNT",
+        "index": 146,
+        "parent": "r_SHL_1_JNT",
+        "source_index": 140,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "l_wrist_A_mscl_JNT",
+        "index": 147,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 141,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_wrist_B_mscl_JNT",
+        "index": 148,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 142,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_wrist_C_mscl_JNT",
+        "index": 149,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 143,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_A_mscl_JNT",
+        "index": 150,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 144,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_B_mscl_JNT",
+        "index": 151,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 145,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_C_mscl_JNT",
+        "index": 152,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 146,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_thumb_side_mscl_JNT",
+        "index": 153,
+        "parent": "LeftInHandThumb",
+        "source_index": 147
+      },
+      {
+        "name": "l_thumb_thumb_A_bot_mscl_JNT",
+        "index": 154,
+        "parent": "LeftInHandIndex",
+        "source_index": 148
+      },
+      {
+        "name": "l_thumb_thumb_A_top_mscl_JNT",
+        "index": 155,
+        "parent": "LeftInHandIndex",
+        "source_index": 149
+      },
+      {
+        "name": "l_pinkyBase_A_bot_mscl_JNT",
+        "index": 156,
+        "parent": "LeftInHandPinky",
+        "source_index": 150
+      },
+      {
+        "name": "r_thumb_side_mscl_JNT",
+        "index": 157,
+        "parent": "RightInHandThumb",
+        "source_index": 151
+      },
+      {
+        "name": "r_thumb_thumb_A_bot_mscl_JNT",
+        "index": 158,
+        "parent": "RightInHandIndex",
+        "source_index": 152
+      },
+      {
+        "name": "r_thumb_thumb_A_top_mscl_JNT",
+        "index": 159,
+        "parent": "RightInHandIndex",
+        "source_index": 153
+      },
+      {
+        "name": "r_pinkyBase_A_bot_mscl_JNT",
+        "index": 160,
+        "parent": "RightInHandPinky",
+        "source_index": 154
+      },
+      {
+        "name": "l_ind_knuckle_top_mscl_JNT",
+        "index": 161,
+        "parent": "LeftHandIndex1",
+        "source_index": 155
+      },
+      {
+        "name": "l_ind_knuckle_bot_mscl_JNT",
+        "index": 162,
+        "parent": "LeftHandIndex1",
+        "source_index": 156
+      },
+      {
+        "name": "l_mid_knuckle_top_mscl_JNT",
+        "index": 163,
+        "parent": "LeftHandMiddle1",
+        "source_index": 157
+      },
+      {
+        "name": "l_mid_knuckle_bot_mscl_JNT",
+        "index": 164,
+        "parent": "LeftHandMiddle1",
+        "source_index": 158
+      },
+      {
+        "name": "l_ring_knuckle_top_mscl_JNT",
+        "index": 165,
+        "parent": "LeftHandRing1",
+        "source_index": 159
+      },
+      {
+        "name": "l_ring_knuckle_bot_mscl_JNT",
+        "index": 166,
+        "parent": "LeftHandRing1",
+        "source_index": 160
+      },
+      {
+        "name": "l_pinky_knuckle_top_mscl_JNT",
+        "index": 167,
+        "parent": "LeftHandPinky1",
+        "source_index": 161
+      },
+      {
+        "name": "l_pinky_knuckle_bot_mscl_JNT",
+        "index": 168,
+        "parent": "LeftHandPinky1",
+        "source_index": 162
+      },
+      {
+        "name": "r_ind_knuckle_top_mscl_JNT",
+        "index": 169,
+        "parent": "RightHandIndex1",
+        "source_index": 163
+      },
+      {
+        "name": "r_ind_knuckle_bot_mscl_JNT",
+        "index": 170,
+        "parent": "RightHandIndex1",
+        "source_index": 164
+      },
+      {
+        "name": "r_mid_knuckle_top_mscl_JNT",
+        "index": 171,
+        "parent": "RightHandMiddle1",
+        "source_index": 165
+      },
+      {
+        "name": "r_mid_knuckle_bot_mscl_JNT",
+        "index": 172,
+        "parent": "RightHandMiddle1",
+        "source_index": 166
+      },
+      {
+        "name": "r_ring_knuckle_top_mscl_JNT",
+        "index": 173,
+        "parent": "RightHandRing1",
+        "source_index": 167
+      },
+      {
+        "name": "r_ring_knuckle_bot_mscl_JNT",
+        "index": 174,
+        "parent": "RightHandRing1",
+        "source_index": 168
+      },
+      {
+        "name": "r_pinky_knuckle_top_mscl_JNT",
+        "index": 175,
+        "parent": "RightHandPinky1",
+        "source_index": 169
+      },
+      {
+        "name": "r_pinky_knuckle_bot_mscl_JNT",
+        "index": 176,
+        "parent": "RightHandPinky1",
+        "source_index": 170
+      },
+      {
+        "name": "l_ind_knuckle_B_top_mscl_JNT",
+        "index": 177,
+        "parent": "LeftHandIndex2",
+        "source_index": 171
+      },
+      {
+        "name": "l_mid_knuckle_B_top_mscl_JNT",
+        "index": 178,
+        "parent": "LeftHandMiddle2",
+        "source_index": 172
+      },
+      {
+        "name": "l_ring_knuckle_B_top_mscl_JNT",
+        "index": 179,
+        "parent": "LeftHandRing2",
+        "source_index": 173
+      },
+      {
+        "name": "l_pinky_knuckle_B_top_mscl_JNT",
+        "index": 180,
+        "parent": "LeftHandPinky2",
+        "source_index": 174
+      },
+      {
+        "name": "r_ind_knuckle_B_top_mscl_JNT",
+        "index": 181,
+        "parent": "RightHandIndex2",
+        "source_index": 175
+      },
+      {
+        "name": "r_mid_knuckle_B_top_mscl_JNT",
+        "index": 182,
+        "parent": "RightHandMiddle2",
+        "source_index": 176
+      },
+      {
+        "name": "r_ring_knuckle_B_top_mscl_JNT",
+        "index": 183,
+        "parent": "RightHandRing2",
+        "source_index": 177
+      },
+      {
+        "name": "r_pinky_knuckle_B_top_mscl_JNT",
+        "index": 184,
+        "parent": "RightHandPinky2",
+        "source_index": 178
+      },
+      {
+        "name": "l_sternocleidomastoid_top_mscl_JNT",
+        "index": 185,
+        "parent": "l_sternocleidomastoid_top_mscl_Offset_GRP",
+        "source_index": 179
+      },
+      {
+        "name": "r_sternocleidomastoid_top_mscl_JNT",
+        "index": 186,
+        "parent": "r_sternocleidomastoid_top_mscl_Offset_GRP",
+        "source_index": 180
+      }
+    ]
+  },
+  "female_base": {
+    "source": "TMP\\CP77MalePopulation\\base\\characters\\base_entities\\woman_base\\deformations_rigs\\woman_base_deformations.rig.json",
+    "source_sha256": "7ddda402219e33026481d8f31007223da5b844fa8e30d3f2dae615718a01c60f",
+    "primary_sha256": "7c1759f1a9c2abec1b9cd4d5f4a34089f33a61fba0e18261be902846302bca20",
+    "native_sha256": "ce5523cdac611a960794d30dbd294ace2a6d7ee0f22cd9aa0716960b1db8b427",
+    "primary_joints": 71,
+    "total_joints": 187,
+    "source_parent_preserved": true,
+    "shared_bind_max_delta_m": 4.9732224734898074e-05,
+    "helpers": [
+      {
+        "name": "l_thigh_0_JNT",
+        "index": 71,
+        "parent": "LeftUpLeg",
+        "source_index": 23,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_thigh_1_JNT",
+        "index": 72,
+        "parent": "LeftUpLeg",
+        "source_index": 24,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_thigh_0_JNT",
+        "index": 73,
+        "parent": "RightUpLeg",
+        "source_index": 25,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_thigh_1_JNT",
+        "index": 74,
+        "parent": "RightUpLeg",
+        "source_index": 26,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_calf_0_JNT",
+        "index": 75,
+        "parent": "LeftLeg",
+        "source_index": 27,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_calf_0_JNT",
+        "index": 76,
+        "parent": "RightLeg",
+        "source_index": 28,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_SHL_0_JNT",
+        "index": 77,
+        "parent": "LeftArm",
+        "source_index": 31,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.12
+        }
+      },
+      {
+        "name": "l_SHL_1_JNT",
+        "index": 78,
+        "parent": "LeftArm",
+        "source_index": 32,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.3
+        }
+      },
+      {
+        "name": "r_SHL_0_JNT",
+        "index": 79,
+        "parent": "RightArm",
+        "source_index": 33,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.12
+        }
+      },
+      {
+        "name": "r_SHL_1_JNT",
+        "index": 80,
+        "parent": "RightArm",
+        "source_index": 34,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.3
+        }
+      },
+      {
+        "name": "l_Wrist_0_JNT",
+        "index": 81,
+        "parent": "LeftForeArm",
+        "source_index": 35,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_Wrist_1_JNT",
+        "index": 82,
+        "parent": "LeftForeArm",
+        "source_index": 36,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.7
+        }
+      },
+      {
+        "name": "l_Wrist_2_JNT",
+        "index": 83,
+        "parent": "LeftForeArm",
+        "source_index": 37,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_Wrist_0_JNT",
+        "index": 84,
+        "parent": "RightForeArm",
+        "source_index": 38,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_Wrist_1_JNT",
+        "index": 85,
+        "parent": "RightForeArm",
+        "source_index": 39,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.7
+        }
+      },
+      {
+        "name": "r_Wrist_2_JNT",
+        "index": 86,
+        "parent": "RightForeArm",
+        "source_index": 40,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_leg_buttock_mscl_JNT",
+        "index": 87,
+        "parent": "Hips",
+        "source_index": 81,
+        "driver": {
+          "a": "Hips",
+          "b": "LeftUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_leg_buttock_mscl_JNT",
+        "index": 88,
+        "parent": "Hips",
+        "source_index": 82,
+        "driver": {
+          "a": "Hips",
+          "b": "RightUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_leg_groin_mscl_JNT",
+        "index": 89,
+        "parent": "LeftUpLeg",
+        "source_index": 83,
+        "driver": {
+          "a": "Hips",
+          "b": "LeftUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "r_leg_groin_mscl_JNT",
+        "index": 90,
+        "parent": "RightUpLeg",
+        "source_index": 84,
+        "driver": {
+          "a": "Hips",
+          "b": "RightUpLeg",
+          "weight": 0.35
+        }
+      },
+      {
+        "name": "l_lowLeg_back_B_mscl_JNT",
+        "index": 91,
+        "parent": "LeftLeg",
+        "source_index": 85,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_lowLeg_back_A_mscl_JNT",
+        "index": 92,
+        "parent": "LeftLeg",
+        "source_index": 86,
+        "driver": {
+          "a": "LeftLeg",
+          "b": "LeftFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "l_knee_mscl_JNT",
+        "index": 93,
+        "parent": "LeftLeg",
+        "source_index": 87,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_lowLeg_back_A_mscl_JNT",
+        "index": 94,
+        "parent": "RightLeg",
+        "source_index": 88,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_lowLeg_back_B_mscl_JNT",
+        "index": 95,
+        "parent": "RightLeg",
+        "source_index": 89,
+        "driver": {
+          "a": "RightLeg",
+          "b": "RightFoot",
+          "weight": 0.18
+        }
+      },
+      {
+        "name": "r_knee_mscl_JNT",
+        "index": 96,
+        "parent": "RightLeg",
+        "source_index": 90,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_latissimusDorsi_mscl_JNT",
+        "index": 97,
+        "parent": "Spine3",
+        "source_index": 91,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_latissimusDorsi_mscl_JNT",
+        "index": 98,
+        "parent": "Spine3",
+        "source_index": 92,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_trapezius_top_mscl_JNT",
+        "index": 99,
+        "parent": "Spine3",
+        "source_index": 93
+      },
+      {
+        "name": "r_trapezius_top_mscl_JNT",
+        "index": 100,
+        "parent": "Spine3",
+        "source_index": 94
+      },
+      {
+        "name": "l_chest_front_A_bot_out_JNT",
+        "index": 101,
+        "parent": "Spine3",
+        "source_index": 95,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_B_top_out_JNT",
+        "index": 102,
+        "parent": "Spine3",
+        "source_index": 96,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_B_bot_out_JNT",
+        "index": 103,
+        "parent": "Spine3",
+        "source_index": 97,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_C_top_out_JNT",
+        "index": 104,
+        "parent": "Spine3",
+        "source_index": 98,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_chest_front_C_bot_out_JNT",
+        "index": 105,
+        "parent": "Spine3",
+        "source_index": 99,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_scapula_A_top_out_JNT",
+        "index": 106,
+        "parent": "Spine3",
+        "source_index": 100,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_scapula_A_bot_out_JNT",
+        "index": 107,
+        "parent": "Spine3",
+        "source_index": 101,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_A_bot_out_JNT",
+        "index": 108,
+        "parent": "Spine3",
+        "source_index": 102,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_B_top_out_JNT",
+        "index": 109,
+        "parent": "Spine3",
+        "source_index": 103,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_B_bot_out_JNT",
+        "index": 110,
+        "parent": "Spine3",
+        "source_index": 104,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_C_top_out_JNT",
+        "index": 111,
+        "parent": "Spine3",
+        "source_index": 105,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_chest_front_C_bot_out_JNT",
+        "index": 112,
+        "parent": "Spine3",
+        "source_index": 106,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_scapula_A_top_out_JNT",
+        "index": 113,
+        "parent": "Spine3",
+        "source_index": 107,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "r_scapula_A_bot_out_JNT",
+        "index": 114,
+        "parent": "Spine3",
+        "source_index": 108,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.25
+        }
+      },
+      {
+        "name": "l_butterfly_top_CRV_bot_out_JNT",
+        "index": 115,
+        "parent": "LeftShoulder",
+        "source_index": 109,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftShoulder",
+          "weight": 0.5
+        }
+      },
+      {
+        "name": "r_butterfly_top_CRV_top_out_JNT",
+        "index": 116,
+        "parent": "RightShoulder",
+        "source_index": 110,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightShoulder",
+          "weight": 0.5
+        }
+      },
+      {
+        "name": "l_sternocleidomastoid_bot_mscl_JNT",
+        "index": 117,
+        "parent": "Neck",
+        "source_index": 111
+      },
+      {
+        "name": "r_sternocleidomastoid_bot_mscl_JNT",
+        "index": 118,
+        "parent": "Neck",
+        "source_index": 112
+      },
+      {
+        "name": "l_sternocleidomastoid_top_mscl_Offset_GRP",
+        "index": 119,
+        "parent": "Neck1",
+        "source_index": 113
+      },
+      {
+        "name": "r_sternocleidomastoid_top_mscl_Offset_GRP",
+        "index": 120,
+        "parent": "Neck1",
+        "source_index": 114
+      },
+      {
+        "name": "l_elbow_bend_A_mscl_JNT",
+        "index": 121,
+        "parent": "LeftForeArm",
+        "source_index": 115,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_elbow_bend_B_mscl_JNT",
+        "index": 122,
+        "parent": "LeftForeArm",
+        "source_index": 116,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_elbow_back_mscl_JNT",
+        "index": 123,
+        "parent": "LeftForeArm",
+        "source_index": 117,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_bend_A_mscl_JNT",
+        "index": 124,
+        "parent": "RightForeArm",
+        "source_index": 118,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_bend_B_mscl_JNT",
+        "index": 125,
+        "parent": "RightForeArm",
+        "source_index": 119,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "r_elbow_back_mscl_JNT",
+        "index": 126,
+        "parent": "RightForeArm",
+        "source_index": 120,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.55
+        }
+      },
+      {
+        "name": "l_leg_back_B_mscl_JNT",
+        "index": 127,
+        "parent": "l_thigh_1_JNT",
+        "source_index": 121,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_leg_back_A_mscl_JNT",
+        "index": 128,
+        "parent": "l_thigh_1_JNT",
+        "source_index": 122,
+        "driver": {
+          "a": "LeftUpLeg",
+          "b": "LeftLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_leg_back_B_mscl_JNT",
+        "index": 129,
+        "parent": "r_thigh_1_JNT",
+        "source_index": 123,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "r_leg_back_A_mscl_JNT",
+        "index": 130,
+        "parent": "r_thigh_1_JNT",
+        "source_index": 124,
+        "driver": {
+          "a": "RightUpLeg",
+          "b": "RightLeg",
+          "weight": 0.32
+        }
+      },
+      {
+        "name": "l_deltoid_top_top_out_JNT",
+        "index": 131,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 125,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_top_bot_out_JNT",
+        "index": 132,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 126,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_front_top_out_JNT",
+        "index": 133,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 127,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_front_bot_out_JNT",
+        "index": 134,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 128,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_back_top_out_JNT",
+        "index": 135,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 129,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_deltoid_back_bot_out_JNT",
+        "index": 136,
+        "parent": "l_SHL_0_JNT",
+        "source_index": 130,
+        "driver": {
+          "a": "Spine3",
+          "b": "LeftArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "l_triceps_mscl_JNT",
+        "index": 137,
+        "parent": "l_SHL_1_JNT",
+        "source_index": 131,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "l_biceps_A_mscl_JNT",
+        "index": 138,
+        "parent": "l_SHL_1_JNT",
+        "source_index": 132,
+        "driver": {
+          "a": "LeftArm",
+          "b": "LeftForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "r_deltoid_top_top_out_JNT",
+        "index": 139,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 133,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_top_bot_out_JNT",
+        "index": 140,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 134,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_front_top_out_JNT",
+        "index": 141,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 135,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_front_bot_out_JNT",
+        "index": 142,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 136,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_back_top_out_JNT",
+        "index": 143,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 137,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_deltoid_back_bot_out_JNT",
+        "index": 144,
+        "parent": "r_SHL_0_JNT",
+        "source_index": 138,
+        "driver": {
+          "a": "Spine3",
+          "b": "RightArm",
+          "weight": 0.45
+        }
+      },
+      {
+        "name": "r_triceps_mscl_JNT",
+        "index": 145,
+        "parent": "r_SHL_1_JNT",
+        "source_index": 139,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "r_biceps_A_mscl_JNT",
+        "index": 146,
+        "parent": "r_SHL_1_JNT",
+        "source_index": 140,
+        "driver": {
+          "a": "RightArm",
+          "b": "RightForeArm",
+          "weight": 0.2
+        }
+      },
+      {
+        "name": "l_wrist_A_mscl_JNT",
+        "index": 147,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 141,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_wrist_B_mscl_JNT",
+        "index": 148,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 142,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_wrist_C_mscl_JNT",
+        "index": 149,
+        "parent": "l_Wrist_2_JNT",
+        "source_index": 143,
+        "driver": {
+          "a": "LeftForeArm",
+          "b": "LeftHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_A_mscl_JNT",
+        "index": 150,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 144,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_B_mscl_JNT",
+        "index": 151,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 145,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "r_wrist_C_mscl_JNT",
+        "index": 152,
+        "parent": "r_Wrist_2_JNT",
+        "source_index": 146,
+        "driver": {
+          "a": "RightForeArm",
+          "b": "RightHand",
+          "weight": 0.95
+        }
+      },
+      {
+        "name": "l_thumb_side_mscl_JNT",
+        "index": 153,
+        "parent": "LeftInHandThumb",
+        "source_index": 147
+      },
+      {
+        "name": "l_thumb_thumb_A_bot_mscl_JNT",
+        "index": 154,
+        "parent": "LeftInHandIndex",
+        "source_index": 148
+      },
+      {
+        "name": "l_thumb_thumb_A_top_mscl_JNT",
+        "index": 155,
+        "parent": "LeftInHandIndex",
+        "source_index": 149
+      },
+      {
+        "name": "l_pinkyBase_A_bot_mscl_JNT",
+        "index": 156,
+        "parent": "LeftInHandPinky",
+        "source_index": 150
+      },
+      {
+        "name": "r_thumb_side_mscl_JNT",
+        "index": 157,
+        "parent": "RightInHandThumb",
+        "source_index": 151
+      },
+      {
+        "name": "r_thumb_thumb_A_bot_mscl_JNT",
+        "index": 158,
+        "parent": "RightInHandIndex",
+        "source_index": 152
+      },
+      {
+        "name": "r_thumb_thumb_A_top_mscl_JNT",
+        "index": 159,
+        "parent": "RightInHandIndex",
+        "source_index": 153
+      },
+      {
+        "name": "r_pinkyBase_A_bot_mscl_JNT",
+        "index": 160,
+        "parent": "RightInHandPinky",
+        "source_index": 154
+      },
+      {
+        "name": "l_ind_knuckle_top_mscl_JNT",
+        "index": 161,
+        "parent": "LeftHandIndex1",
+        "source_index": 155
+      },
+      {
+        "name": "l_ind_knuckle_bot_mscl_JNT",
+        "index": 162,
+        "parent": "LeftHandIndex1",
+        "source_index": 156
+      },
+      {
+        "name": "l_mid_knuckle_top_mscl_JNT",
+        "index": 163,
+        "parent": "LeftHandMiddle1",
+        "source_index": 157
+      },
+      {
+        "name": "l_mid_knuckle_bot_mscl_JNT",
+        "index": 164,
+        "parent": "LeftHandMiddle1",
+        "source_index": 158
+      },
+      {
+        "name": "l_ring_knuckle_top_mscl_JNT",
+        "index": 165,
+        "parent": "LeftHandRing1",
+        "source_index": 159
+      },
+      {
+        "name": "l_ring_knuckle_bot_mscl_JNT",
+        "index": 166,
+        "parent": "LeftHandRing1",
+        "source_index": 160
+      },
+      {
+        "name": "l_pinky_knuckle_top_mscl_JNT",
+        "index": 167,
+        "parent": "LeftHandPinky1",
+        "source_index": 161
+      },
+      {
+        "name": "l_pinky_knuckle_bot_mscl_JNT",
+        "index": 168,
+        "parent": "LeftHandPinky1",
+        "source_index": 162
+      },
+      {
+        "name": "r_ind_knuckle_top_mscl_JNT",
+        "index": 169,
+        "parent": "RightHandIndex1",
+        "source_index": 163
+      },
+      {
+        "name": "r_ind_knuckle_bot_mscl_JNT",
+        "index": 170,
+        "parent": "RightHandIndex1",
+        "source_index": 164
+      },
+      {
+        "name": "r_mid_knuckle_top_mscl_JNT",
+        "index": 171,
+        "parent": "RightHandMiddle1",
+        "source_index": 165
+      },
+      {
+        "name": "r_mid_knuckle_bot_mscl_JNT",
+        "index": 172,
+        "parent": "RightHandMiddle1",
+        "source_index": 166
+      },
+      {
+        "name": "r_ring_knuckle_top_mscl_JNT",
+        "index": 173,
+        "parent": "RightHandRing1",
+        "source_index": 167
+      },
+      {
+        "name": "r_ring_knuckle_bot_mscl_JNT",
+        "index": 174,
+        "parent": "RightHandRing1",
+        "source_index": 168
+      },
+      {
+        "name": "r_pinky_knuckle_top_mscl_JNT",
+        "index": 175,
+        "parent": "RightHandPinky1",
+        "source_index": 169
+      },
+      {
+        "name": "r_pinky_knuckle_bot_mscl_JNT",
+        "index": 176,
+        "parent": "RightHandPinky1",
+        "source_index": 170
+      },
+      {
+        "name": "l_ind_knuckle_B_top_mscl_JNT",
+        "index": 177,
+        "parent": "LeftHandIndex2",
+        "source_index": 171
+      },
+      {
+        "name": "l_mid_knuckle_B_top_mscl_JNT",
+        "index": 178,
+        "parent": "LeftHandMiddle2",
+        "source_index": 172
+      },
+      {
+        "name": "l_ring_knuckle_B_top_mscl_JNT",
+        "index": 179,
+        "parent": "LeftHandRing2",
+        "source_index": 173
+      },
+      {
+        "name": "l_pinky_knuckle_B_top_mscl_JNT",
+        "index": 180,
+        "parent": "LeftHandPinky2",
+        "source_index": 174
+      },
+      {
+        "name": "r_ind_knuckle_B_top_mscl_JNT",
+        "index": 181,
+        "parent": "RightHandIndex2",
+        "source_index": 175
+      },
+      {
+        "name": "r_mid_knuckle_B_top_mscl_JNT",
+        "index": 182,
+        "parent": "RightHandMiddle2",
+        "source_index": 176
+      },
+      {
+        "name": "r_ring_knuckle_B_top_mscl_JNT",
+        "index": 183,
+        "parent": "RightHandRing2",
+        "source_index": 177
+      },
+      {
+        "name": "r_pinky_knuckle_B_top_mscl_JNT",
+        "index": 184,
+        "parent": "RightHandPinky2",
+        "source_index": 178
+      },
+      {
+        "name": "l_sternocleidomastoid_top_mscl_JNT",
+        "index": 185,
+        "parent": "l_sternocleidomastoid_top_mscl_Offset_GRP",
+        "source_index": 179
+      },
+      {
+        "name": "r_sternocleidomastoid_top_mscl_JNT",
+        "index": 186,
+        "parent": "r_sternocleidomastoid_top_mscl_Offset_GRP",
+        "source_index": 180
+      }
+    ]
+  }
+}

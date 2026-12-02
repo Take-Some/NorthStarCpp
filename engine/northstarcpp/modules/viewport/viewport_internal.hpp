@@ -54,6 +54,8 @@
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_foliage_api.h>
+#include "../render/shared/weather/foliage_wind.hpp"
 #include <northstarcpp/render_material_layers_api.h>
 #include <northstarcpp/render_layer_prewarm_api.h>
 #include <northstarcpp/render_rigid_residency_api.h>
@@ -70,6 +72,9 @@
 #include <northstarcpp/scene_pawn.hpp>
 #include <northstarcpp/mesh_asset.hpp>
 #include <northstarcpp/native_model.hpp>
+#include <northstarcpp/advanced_deformation.hpp>
+#include <northstarcpp/render_deformation_api.h>
+#include <northstarcpp/section_skin_palette.hpp>
 #include <northstarcpp/native_material_cache.hpp>
 #include <northstarcpp/geometry_scene.hpp>
 #include <northstarcpp/geometry_service.hpp>

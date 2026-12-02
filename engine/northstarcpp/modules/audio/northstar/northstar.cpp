@@ -6,6 +6,9 @@
 #include "native_mixer.hpp"
 #include "native_device.hpp"
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <cstdio>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -15,7 +18,13 @@ using namespace northstarcpp::native_audio;
 using namespace northstarcpp::module_provider;
 
 struct Output {
-    Mixer mixer;
+    static bool measured_hrtf() {
+        auto p=std::getenv("NORTHSTARCPP_AUDIO_HRTF");
+        const bool enabled=p&&std::strcmp(p,"1")==0;
+        if(enabled)std::fprintf(stderr,"[INFO] [engine.audio] HRTF=MIT_KEMAR taps=144 rate=48000\n");
+        return enabled;
+    }
+    Mixer mixer{measured_hrtf()};
     std::mutex mutex;
     Device device{mixer,mutex}; // destroyed first; never refers to destroyed mixer
 };
@@ -102,6 +111,17 @@ int set_underwater(void* p,float wet) {
     });
 }
 
+int get_voice_clock(void* p,NorthStarAudioVoiceId id,NorthStarAudioVoiceClock* result) {
+    if(!p||!result||result->struct_size<sizeof(*result))return 0;
+    try {
+        auto& out=checked(p);
+        std::lock_guard<std::mutex> lock(out.mutex);
+        std::uint64_t played=0;
+        return out.device.played_frames(played)&&out.mixer.voice_clock(id,played,*result);
+    } catch(...) {return 0;}
+}
+NorthStarAudioClockApi const clock_api{
+    NORTHSTARCPP_AUDIO_CLOCK_ABI,sizeof(NorthStarAudioClockApi),get_voice_clock};
 NorthStarAudioApi const api{create,destroy,play,stop};
 NorthStarAudioEnvironmentApi const environment{
     NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI,
@@ -117,7 +137,10 @@ NorthStarModule const descriptors[]{
      "NorthStar Audio","0.1.0",NORTHSTARCPP_AUDIO_VOICES_ABI,sizeof(voices),&voices,last_error},
     {sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_AUDIO,
      "NorthStar Audio","0.2.0",NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI,
-     sizeof(environment),&environment,last_error}
+     sizeof(environment),&environment,last_error},
+    {sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_AUDIO,
+     "NorthStar Audio","0.3.0",NORTHSTARCPP_AUDIO_CLOCK_ABI,
+     sizeof(clock_api),&clock_api,last_error}
 };
 } // namespace
 

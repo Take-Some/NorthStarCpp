@@ -53,6 +53,18 @@
     {
       "api": "vulkan",
       "system": "materials",
+      "path": "vulkan/materials/foliage_deform.glsl",
+      "stage": "glsl"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "path": "vulkan/materials/rigid_shadow_alpha.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
       "legacy": "modules/render/vulkan/material.frag",
       "path": "vulkan/materials/material.frag",
       "stage": "frag"
@@ -329,6 +341,32 @@
       "stage": "hlsl",
       "generated_array_symbol": "d3d12_hiz_cull_hlsl",
       "inline_source_file": "modules/render/d3d12/systems/occlusion/renderer_hiz_cull.cpp"
+    },
+    {
+      "api": "d3d12",
+      "system": "materials",
+      "path": "d3d12/materials/character_deformation_compute.hlsl",
+      "stage": "hlsl",
+      "purpose": "experimental dynamic-palette compute skinning QA",
+      "generated_header": "modules/render/shared/materials/character_deformation_hlsl.hpp",
+      "embedded_symbol": "character_deformation_compute",
+      "raw_delimiter": "NSCHAR"
+    },
+    {
+      "api": "d3d12",
+      "system": "materials",
+      "path": "d3d12/materials/character_surface_corrective.hlsl",
+      "stage": "hlsl",
+      "purpose": "experimental GPU garment surface correction QA",
+      "generated_header": "modules/render/shared/materials/character_deformation_hlsl.hpp",
+      "embedded_symbol": "character_surface_corrective",
+      "raw_delimiter": "NSCHAR"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "path": "vulkan/materials/character_deformation.comp",
+      "stage": "comp"
     }
   ]
 }

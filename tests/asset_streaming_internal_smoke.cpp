@@ -2,6 +2,8 @@
 // Runs without renderer, VFS provider, GPU or project dependencies.
 #include "../engine/northstarcpp/modules/host/asset_streaming.hpp"
 
+#include "../engine/northstarcpp/modules/host/asset_streaming_sizes.hpp"
+#include "../engine/northstarcpp/modules/host/stream_budgeter.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -44,6 +46,25 @@ void wait(std::shared_ptr<AssetStreaming::Record> const& record)
 
 void test_lru_and_cache()
 {
+    northstarcpp::Scene scene;
+    auto empty_size=northstarcpp::detail::memory_size(scene);
+    scene.components.resize(1);
+    scene.components.front().payload.resize(65536);
+    require(northstarcpp::detail::memory_size(scene)>=empty_size+65536,
+            "Streaming cache did not account for decoded scene payload");
+    northstarcpp::streaming::BudgetConfig config;
+    config.max_prefetch_starts=1;
+    config.critical_reserve=0;
+    northstarcpp::streaming::StreamBudgeter budget(config);
+    require(budget.begin({100.f,0,0}).starts==1,"Pressure starved the only prefetch slot");
+    for(int frame=0;frame<4;++frame) {
+        auto recovery=budget.begin({});
+        require(recovery.pressured && recovery.starts==1 &&
+                recovery.cell_decode_starts==config.cell_decode_pressure_starts,
+                "Streaming recovery budgets disagree");
+    }
+    require(!budget.begin({}).pressured,"Streaming recovery did not end");
+
     AssetStreaming streaming;
     std::atomic<int> calls{0};
     for (auto const* name : {"A", "B", "C", "D"}) {

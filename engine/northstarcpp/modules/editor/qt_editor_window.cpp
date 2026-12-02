@@ -694,14 +694,18 @@ void QtEditorWindow::updateOutliner() {
         }
     }
 
-    struct SearchTerm { QString text; bool excluded; bool quoted; };
+    struct SearchTerm { QString field; QString text; bool excluded; };
     std::vector<SearchTerm> terms;
-    static QRegularExpression const token(R"ns((-?)(?:"([^"]+)"|(\S+)))ns");
+    // A field prefix is optional, and both field values and free-text terms
+    // may be quoted. Unknown prefixes remain searchable literal text.
+    static QRegularExpression const token(
+        R"ns((-?)(?:(name|layer|asset|id|type|is):)?(?:"([^"]+)"|(\S+)))ns",
+        QRegularExpression::CaseInsensitiveOption);
     for(auto tokens=token.globalMatch(filter);tokens.hasNext();) {
         auto const part=tokens.next();
-        bool const quoted=part.capturedLength(2)>0;
-        terms.push_back({part.captured(quoted?2:3),
-                         part.capturedLength(1)>0,quoted});
+        terms.push_back({part.captured(2).toLower(),
+                         part.captured(part.capturedLength(3)>0?3:4),
+                         part.capturedLength(1)>0});
     }
     auto matches=[&](SceneObject const& actor) {
         auto const procedural=geometryIds.count(actor.node.id)!=0;
@@ -714,28 +718,32 @@ void QtEditorWindow::updateOutliner() {
             procedural?"geometry":actor.node.asset.empty()?"primitive":"mesh";
         QString nameText,layerText,assetText,idText;
         bool textDecoded=false;
-        for(auto const& [term,excluded,quoted]:terms) {
+        for(auto const& [field,term,excluded]:terms) {
             bool matched=false;
-            if(!quoted && term.startsWith("type:",Qt::CaseInsensitive)) {
-                auto type=term.mid(5);
+            if(field=="type") {
+                auto type=term;
                 if(type.compare("player",Qt::CaseInsensitive)==0)type="pawn";
                 matched=kind.contains(type,Qt::CaseInsensitive);
-            } else if(!quoted && term.compare("is:startup",Qt::CaseInsensitive)==0) {
-                matched=pawnIds.count(actor.node.id) && actor.node.id==startupPawn;
-            } else if(!quoted && term.compare("is:hidden",Qt::CaseInsensitive)==0) {
-                matched=!actor.node.visible;
-            } else if(!quoted && term.compare("is:visible",Qt::CaseInsensitive)==0) {
-                matched=actor.node.visible;
+            } else if(field=="is") {
+                auto const state=term.toLower();
+                if(state=="startup")
+                    matched=pawnIds.count(actor.node.id) && actor.node.id==startupPawn;
+                else if(state=="hidden")matched=!actor.node.visible;
+                else if(state=="visible")matched=actor.node.visible;
             } else {
                 // Decode UTF-8 fields once per actor, not once per search term.
                 if(!textDecoded) {
                     nameText=from8(actor.name);
-                    layerText=from8(actor.node.layer);
+                    layerText=actor.node.layer.empty()?"Default":from8(actor.node.layer);
                     assetText=from8(actor.node.asset);
                     idText=QString::number(actor.node.id);
                     textDecoded=true;
                 }
-                matched=nameText.contains(term,Qt::CaseInsensitive) ||
+                if(field=="name")matched=nameText.contains(term,Qt::CaseInsensitive);
+                else if(field=="layer")matched=layerText.contains(term,Qt::CaseInsensitive);
+                else if(field=="asset")matched=assetText.contains(term,Qt::CaseInsensitive);
+                else if(field=="id")matched=idText==term;
+                else matched=nameText.contains(term,Qt::CaseInsensitive) ||
                         layerText.contains(term,Qt::CaseInsensitive) ||
                         assetText.contains(term,Qt::CaseInsensitive) ||
                         idText.contains(term) ||

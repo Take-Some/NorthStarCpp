@@ -1,3 +1,4 @@
+#include <algorithm>
 // NorthStarCpp
 // Author: Kayla Verner
 // Updated: 2026
@@ -46,6 +47,7 @@ struct AudioEngine::State {
     NorthStarAudioApi const& api;
     NorthStarAudioVoicesApi const* voices;
     NorthStarAudioEnvironmentApi const* environment;
+    NorthStarAudioClockApi const* clock;
     void* audio = nullptr;
 
     explicit State(std::string preferred_provider)
@@ -54,7 +56,9 @@ struct AudioEngine::State {
           voices(module.query_extension<NorthStarAudioVoicesApi>(
               NORTHSTARCPP_AUDIO_VOICES_ABI)),
           environment(module.query_extension<NorthStarAudioEnvironmentApi>(
-              NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI))
+              NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI)),
+          clock(module.query_extension<NorthStarAudioClockApi>(
+              NORTHSTARCPP_AUDIO_CLOCK_ABI))
     {
         // ABI-2 is required by runtime audio: single-stream providers would
         // cut gunshots, shell impacts and overlapping music.
@@ -75,6 +79,16 @@ AudioEngine::~AudioEngine() = default;
 
 std::string AudioEngine::provider_name() const { return state->module.provider(); }
 bool AudioEngine::supports_voices() const noexcept { return state->voices != nullptr; }
+bool AudioEngine::supports_device_clock() const noexcept {return state->clock!=nullptr;}
+std::optional<NorthStarAudioVoiceClock> AudioEngine::voice_clock(
+    NorthStarAudioVoiceId voice) const noexcept {
+    NorthStarAudioVoiceClock result{};
+    result.struct_size=sizeof(result);
+    if(!voice||!state->clock||!state->clock->get_voice_clock||
+       !state->clock->get_voice_clock(state->audio,voice,&result)||
+       !result.source_rate)return std::nullopt;
+    return result;
+}
 bool AudioEngine::supports_environment_filter() const noexcept {
     return state->environment != nullptr;
 }
@@ -124,9 +138,29 @@ NorthStarAudioVoiceId AudioEngine::play_voice(
     return id;
 }
 
+NorthStarAudioVoiceId AudioEngine::play_pcm_range(
+    NorthStarPcm16 const& pcm,std::uint64_t first_frame,
+    std::uint64_t frame_count,NorthStarAudioVoiceOptions const& options)
+{
+    if(!pcm.samples || !pcm.channels || !pcm.sample_rate ||
+       first_frame>=pcm.frames || frame_count==0 ||
+       frame_count>std::uint64_t(pcm.frames)-first_frame)
+        throw std::out_of_range("Invalid PCM source frame range");
+    NorthStarPcm16 slice{
+        pcm.samples+std::size_t(first_frame)*pcm.channels,
+        static_cast<std::uint32_t>(frame_count),pcm.sample_rate,pcm.channels};
+    return play_voice(slice,options);
+}
 NorthStarAudioVoiceId AudioEngine::play_nac_track(
-    std::vector<std::uint8_t> const& nac_bytes, std::uint32_t track_id,
+    std::vector<std::uint8_t> const& nac_bytes,std::uint32_t track_id,
     NorthStarAudioVoiceOptions options)
+{
+    return play_nac_track_at_ms(nac_bytes,track_id,options,0);
+}
+NorthStarAudioVoiceId AudioEngine::play_nac_track_at_ms(
+    std::vector<std::uint8_t> const& nac_bytes,std::uint32_t track_id,
+    NorthStarAudioVoiceOptions options,std::uint64_t offset_ms,
+    std::uint64_t limit_ms)
 {
     require_voices(state->voices);
     std::vector<nac::Track> tracks;
@@ -142,7 +176,16 @@ NorthStarAudioVoiceId AudioEngine::play_nac_track(
         if (track.looping) options.looping = 1;
         NorthStarPcm16 pcm{track.samples.data(),
             static_cast<std::uint32_t>(frames),track.sample_rate,track.channels};
-        return play_voice(pcm, options);
+        if(offset_ms>UINT64_MAX/track.sample_rate ||
+           (limit_ms && limit_ms>UINT64_MAX/track.sample_rate))
+            throw std::out_of_range("PCM time exceeds supported range");
+        auto first=offset_ms*track.sample_rate/1000u;
+        if(first>=frames)return 0; // seek after this source's natural end
+        auto count=std::uint64_t(frames)-first;
+        if(limit_ms)count=std::min(count,std::max<std::uint64_t>(
+            1,limit_ms*track.sample_rate/1000u));
+        if(first || limit_ms)options.looping=0;
+        return play_pcm_range(pcm,first,count,options);
     }
     throw std::runtime_error("NAC track ID not found");
 }

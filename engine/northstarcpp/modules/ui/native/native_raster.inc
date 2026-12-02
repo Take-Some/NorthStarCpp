@@ -343,11 +343,20 @@ uint32_t decode_utf8(const std::string& value,size_t& offset) {
     return scalar;
 }
 void paint_text(uint8_t* pixels,uint32_t stride,Rect screen,Rect bounds,
-                const std::string& text,uint32_t rgba,int scale) {
-    scale=std::clamp(scale,1,5);
-    if(paint_shaped_text(pixels,stride,screen,bounds,text,rgba,scale))
+                const std::string& text,uint32_t rgba,int fontPixels,
+                const std::string& align) {
+    fontPixels=std::clamp(fontPixels,9,160);
+    if(paint_shaped_text(pixels,stride,screen,bounds,text,rgba,fontPixels,align))
         return;
-    int x=bounds.x+8,y=bounds.y+std::max(0,(bounds.h-7*scale)/2);
+    int scale=std::max(1,fontPixels/9);
+    int advance=0;
+    for(size_t offset=0;offset<text.size();) {
+        (void)decode_utf8(text,offset);
+        advance+=6*scale;
+    }
+    int freeSpace=std::max(0,bounds.w-16-advance);
+    int x=bounds.x+8+(align=="center"?freeSpace/2:(align=="right"?freeSpace:0));
+    int y=bounds.y+std::max(0,(bounds.h-7*scale)/2);
     for(size_t offset=0;offset<text.size();) {
         uint32_t codepoint=decode_utf8(text,offset);
         if(x+6*scale>bounds.x+bounds.w)break;
@@ -408,7 +417,17 @@ int32_t draw_rgba_filtered(void* ptr,uint8_t* pixels,uint32_t stride,
                     textBounds.x+=14;
                     textBounds.w-=14;
                 }
-                paint_text(pixels,stride,screen,textBounds,text,ink,scale);
+                std::string align="left";
+                auto alignment=node.properties.find("text_align");
+                if(alignment!=node.properties.end()&&
+                   alignment->second.kind==NORTHSTAR_UI_VALUE_STRING)
+                    align=alignment->second.string;
+                int fontPixels=std::clamp(scale,1,5)*9;
+                double relativeSize=prop(node,"font_size_percent",0);
+                if(std::isfinite(relativeSize)&&relativeSize>0)
+                    fontPixels=std::clamp(dimension(
+                        screen.h*std::min(20.0,relativeSize)/100.0,fontPixels),9,160);
+                paint_text(pixels,stride,screen,textBounds,text,ink,fontPixels,align);
             }
         }
         return NORTHSTAR_UI_OK;

@@ -1,4 +1,4 @@
-// NorthStarCpp — runtime physics-rasterized navigation mesh.
+// NorthStarCpp - runtime physics-rasterized navigation mesh.
 // Standalone, deterministic, provider-neutral planner. Walkable convex floor
 // cells form a layered walkability lattice with an A* adjacency graph. No actor
 // positions are mutated by planning. Collision/height sampling is injected.
@@ -27,7 +27,7 @@ struct NavSettings {
     float padding=5.f;
     float max_step=.48f;
     float min_up_normal=.70f;  // <=45.6 degrees
-    float goal_tolerance=.65f;
+    float goal_tolerance=.65f; // endpoint projection, at least half a cell diagonal
     float level_spacing=3.5f;
     std::size_t max_side=72;  // bounded CPU/memory and physics query budget
 };
@@ -62,6 +62,8 @@ public:
            settings_.max_step>2.f ||
            !std::isfinite(settings_.min_up_normal) ||
            settings_.min_up_normal<.3f || settings_.min_up_normal>1.f ||
+           !std::isfinite(settings_.goal_tolerance) ||
+           settings_.goal_tolerance<0.f || settings_.goal_tolerance>4.f ||
            !std::isfinite(settings_.level_spacing) ||
            settings_.level_spacing<1.f || settings_.level_spacing>20.f ||
            settings_.max_side<8 || settings_.max_side>144)
@@ -125,8 +127,8 @@ public:
     // Rasterize at most budget cells. Caller keeps physics queries on the
     // physics owner thread; 32-96 cells/frame avoids a game-loop stall.
     bool advance_build(SurfaceSampler const& sample,std::size_t budget) {
-        if(!sample || budget==0 || width_==0)return true;
-        const auto end=std::min(width_*height_,next_cell_+budget);
+        if(!sample || budget==0 || width_==0)return ready();
+        const auto end=next_cell_+std::min(budget,width_*height_-next_cell_);
         for(;next_cell_<end;++next_cell_) {
                 const std::size_t z=next_cell_/width_,x=next_cell_%width_;
                 const float px=min_x_+float(x)*settings_.cell_size;
@@ -151,7 +153,7 @@ public:
         return next_cell_==width_*height_;
     }
     bool build(Vector3 start,Vector3 goal,SurfaceSampler const& sample) {
-        if(!sample || !begin_build(start,goal))return false;
+        if(!begin_build(start,goal) || !sample)return false;
         while(!advance_build(sample,256)){}
         return !nodes_.empty();
     }
@@ -160,10 +162,14 @@ public:
     NavRoute route(Vector3 start,Vector3 goal,
                    SegmentBlocked const& blocked={}) const {
         NavRoute result;
-        if(!finite(start)||!finite(goal)||nodes_.empty())return result;
-        auto origin=closest(start,settings_.cell_size*2.f);
-        if(!origin)return result;
-        auto destination=closest(goal,settings_.cell_size*2.f);
+        if(!finite(start)||!finite(goal)||!ready()||nodes_.empty())return result;
+        auto origin=closest(start,settings_.cell_size*2.f,blocked,false);
+        if(!origin) {
+            result.status=NavRoute::Status::Blocked;return result;
+        }
+        const float endpoint_radius=std::max(settings_.goal_tolerance,
+                                             settings_.cell_size*.707107f);
+        auto destination=closest(goal,endpoint_radius,blocked,true);
         // Partial tiles may not include the distant goal. Aim at the sampled
         // closest forward boundary rather than claiming completed navigation.
         if(!destination && partial_coverage_) {
@@ -213,8 +219,8 @@ public:
                         continue;
                     // No diagonal shortcuts through the corners of two walls.
                     if(dx&&dz &&
-                       (!cardinal_exists(current,int(here.x)+dx,int(here.z)) ||
-                        !cardinal_exists(current,int(here.x),int(here.z)+dz)))
+                       (!cardinal_connects(current,next,int(here.x)+dx,int(here.z),blocked) ||
+                        !cardinal_connects(current,next,int(here.x),int(here.z)+dz,blocked)))
                         continue;
                     auto const& to=nodes_[next].point;
                     const float step=std::hypot(to.x-here.point.x,
@@ -240,38 +246,48 @@ public:
                 result.status=NavRoute::Status::Blocked;return result;
             }
         }
+        // The physical Pawn can start between raster centers. Include its
+        // checked connection to the graph, rather than cutting from its
+        // position directly to the first graph edge.
+        if(*origin!=*destination &&
+           distance(start,nodes_[*origin].point)>.001f)
+            backwards.push_back(nodes_[*origin].point);
         std::reverse(backwards.begin(),backwards.end());
         // Prune collinear center samples but preserve corners and level changes.
         std::vector<Vector3> simplified;
         for(std::size_t i=0;i<backwards.size();++i) {
-            if(i+1<backwards.size() && i>0) {
-                const auto& before=backwards[i-1];
+            if(i+1<backwards.size()) {
+                const auto& before=simplified.empty()?start:simplified.back();
                 const auto& after=backwards[i+1];
                 const auto& current=backwards[i];
                 const float ax=current.x-before.x,az=current.z-before.z;
                 const float bx=after.x-current.x,bz=after.z-current.z;
                 if(std::abs(ax*bz-az*bx)<.0001f &&
+                   ax*bx+az*bz>=0.f &&
                    std::abs(current.y-before.y)<.06f &&
-                   std::abs(after.y-current.y)<.06f)
+                   std::abs(after.y-current.y)<.06f &&
+                   segment_clear(before,after,blocked))
                     continue;
             }
             simplified.push_back(backwards[i]);
         }
         const auto end=nodes_[*destination].point;
         bool completed=!partial_coverage_ &&
-            std::hypot(end.x-goal.x,end.z-goal.z)<=
-                settings_.cell_size*1.8f &&
+            std::hypot(end.x-goal.x,end.z-goal.z)<=endpoint_radius &&
             std::abs(end.y-goal.y)<=std::max(settings_.max_step,1.2f);
         if(completed) {
             const auto from=simplified.empty()?start:end;
-            const bool final_segment=std::hypot(
-                from.x-goal.x,from.y-goal.y,from.z-goal.z)>.001f;
-            if(final_segment && blocked && blocked({from.x,from.y+.55f,from.z},
-                                                   {goal.x,goal.y+.55f,goal.z})) {
-                completed=false;
+            const bool final_segment=distance(from,goal)>.001f;
+            if(!segment_clear(from,goal,blocked)) {
+                // A blocked requested endpoint is a failed route, not a
+                // partial tile to retry forever at the same boundary.
+                result.status=NavRoute::Status::Blocked;return result;
             } else if(simplified.empty() || final_segment) {
                 simplified.push_back(goal);
             }
+        }
+        if(!completed && (!partial_coverage_ || simplified.empty())) {
+            result.status=NavRoute::Status::Blocked;return result;
         }
         result.status=completed?NavRoute::Status::Complete:
                                 NavRoute::Status::Partial;
@@ -283,7 +299,15 @@ private:
     static bool finite(Vector3 v) {
         return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);
     }
-    std::optional<std::size_t> closest(Vector3 point,float allowed) const {
+    static float distance(Vector3 a,Vector3 b) {
+        return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+    }
+    static bool segment_clear(Vector3 from,Vector3 to,SegmentBlocked const& blocked) {
+        return !blocked || distance(from,to)<=.001f ||
+            !blocked({from.x,from.y+.55f,from.z},{to.x,to.y+.55f,to.z});
+    }
+    std::optional<std::size_t> closest(Vector3 point,float allowed,
+        SegmentBlocked const& blocked={},bool endpoint=false) const {
         std::optional<std::size_t> best;
         float score=std::numeric_limits<float>::infinity();
         for(std::size_t i=0;i<nodes_.size();++i) {
@@ -291,15 +315,19 @@ private:
             const float horiz=std::hypot(p.x-point.x,p.z-point.z);
             if(horiz>allowed || std::abs(p.y-point.y)>2.0f)continue;
             const float cost=horiz+.7f*std::abs(p.y-point.y);
-            if(cost<score){score=cost;best=i;}
+            if(cost<score && (endpoint?segment_clear(p,point,blocked):
+                                      segment_clear(point,p,blocked))) {
+                score=cost;best=i;
+            }
         }
         return best;
     }
-    bool cardinal_exists(std::size_t origin,int x,int z) const {
+    bool cardinal_connects(std::size_t origin,std::size_t destination,int x,int z,
+                           SegmentBlocked const& blocked) const {
         if(x<0||z<0||x>=int(width_)||z>=int(height_))return false;
-        auto const& p=nodes_[origin].point;
         for(auto index:cell_nodes_[std::size_t(z)*width_+std::size_t(x)])
-            if(std::abs(nodes_[index].point.y-p.y)<=settings_.max_step)
+            if(can_connect(origin,index,blocked) &&
+               can_connect(index,destination,blocked))
                 return true;
         return false;
     }
@@ -308,10 +336,9 @@ private:
         auto const& a=nodes_[from].point;
         auto const& b=nodes_[to].point;
         if(std::abs(a.y-b.y)>settings_.max_step)return false;
-        if(!blocked)return true;
         // Sweep at the lower capsule portion with clearance, so thin fences
         // and walls between sample centers cannot be ignored.
-        return !blocked({a.x,a.y+.55f,a.z},{b.x,b.y+.55f,b.z});
+        return segment_clear(a,b,blocked);
     }
     NavSettings settings_;
     float min_x_=0.f,min_z_=0.f,max_x_=0.f,max_z_=0.f;

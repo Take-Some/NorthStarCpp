@@ -82,6 +82,8 @@ void Renderer::create_deferred_resources() {
         desc.format=gbuffer_formats_[i];desc.samples=VK_SAMPLE_COUNT_1_BIT;
         desc.tiling=VK_IMAGE_TILING_OPTIMAL;
         desc.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+        if(i==2 && std::getenv("NORTHSTARCPP_QA_LIGHTNING_GPU_CAPTURE_BMP"))
+            desc.usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         ensure(vkCreateImage(device_,&desc,nullptr,&gbuffer_images_[i]),
                "vkCreateImage(GBuffer)");
         VkMemoryRequirements req{};
@@ -631,6 +633,7 @@ void Renderer::record_gbuffer(VkCommandBuffer cmd,
         }
     }
     draw_rigid_materials(cmd,true,frame);
+    draw_resident_materials(cmd,true,frame);
     vkCmdEndRendering(cmd);
 }
 void Renderer::record_deferred_resolve(VkCommandBuffer cmd,std::uint32_t image) {
@@ -729,11 +732,11 @@ void Renderer::record_deferred_resolve(VkCommandBuffer cmd,std::uint32_t image) 
     vkCmdDraw(cmd,3,1,0,0);
     vkCmdEndRendering(cmd);
 }
-void Renderer::record_deferred_forward(VkCommandBuffer cmd,std::uint32_t image) {
+void Renderer::record_deferred_forward(VkCommandBuffer cmd,std::uint32_t image,NorthStarRenderFrame const& frame) {
     // Material/skin forward composition is deliberately separate until their
     // shader variants emit the same GBuffer packing as the opaque primitives.
     // The existing color/depth PSOs retain correct depth testing here.
-    bool any_translucent=false;
+    bool any_translucent=has_resident_wetness();
     for(auto const& draw:material_draws_)
         any_translucent|=draw.blend_mode>=2;
     if(!any_translucent)return;
@@ -767,14 +770,19 @@ void Renderer::record_deferred_forward(VkCommandBuffer cmd,std::uint32_t image) 
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                 material_pipeline_layout_,1,1,&csm_descriptor_set_,0,nullptr);
         for(auto const& batch:material_draws_) {
-            if(batch.blend_mode<2)continue;
+            if(batch.blend_mode<2 || batch.source_index>=material_sources_.size() ||
+               material_sources_[batch.source_index].shading_model==6u)continue;
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,batch.pipeline);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                 material_pipeline_layout_,0,1,&batch.textures,0,nullptr);
             vkCmdDraw(cmd,batch.count,1,batch.first,0);
         }
     }
+    if(has_resident_wetness())draw_resident_materials(cmd,false,frame,true);
     vkCmdEndRendering(cmd);
+    if(has_water_materials())record_water_pass(cmd,
+        hdr_enabled_?hdr_scene_image_:images_.at(image),
+        hdr_enabled_?hdr_scene_view_:image_views_.at(image));
 }
 
 

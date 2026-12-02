@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const scan = require("../tools/dev/engine_api_contract_scanner.cjs");
 const base = path.resolve(__dirname, "../engine/northstarcpp/resources/sharedAssets/api");
 
 // These are native-provider owners, not gameplay modules. A subsystem may
@@ -35,32 +36,42 @@ const ownership = Object.freeze({
     "vfx/vfx.js": ["vfx"]
 });
 
-function stripLiteralsAndComments(source) {
-    let output = "";
-    let state = "code";
-    for (let i = 0; i < source.length; ++i) {
-        const ch = source[i], next = source[i + 1];
-        if (state === "code") {
-            if (ch === "/" && next === "/") { state = "line"; output += "  "; ++i; continue; }
-            if (ch === "/" && next === "*") { state = "block"; output += "  "; ++i; continue; }
-            if (ch === "'" || ch === '"' || ch === "`") {
-                state = ch; output += " "; continue;
-            }
-            output += ch;
-        } else if (state === "line") {
-            if (ch === "\n") { state = "code"; output += "\n"; }
-            else output += " ";
-        } else if (state === "block") {
-            if (ch === "*" && next === "/") { state = "code"; output += "  "; ++i; }
-            else output += ch === "\n" ? "\n" : " ";
-        } else {
-            if (ch === "\\") { output += "  "; ++i; continue; }
-            if (ch === state) { state = "code"; output += " "; }
-            else output += ch === "\n" ? "\n" : " ";
-        }
+function checkOwnership(relative, source) {
+    const allowed = new Set(ownership[relative] ?? []);
+    const parsed = scan.engineReferences(source);
+    const violations = [];
+    for (const reference of parsed.refs) {
+        // Only the capability inspector owns the reserved, read-only query.
+        // Do not grant it arbitrary access to the generic native dispatcher.
+        const discovery = relative === "core/capabilities.js" &&
+            ((reference.route === "engine.scripting.hasMethod" && reference.call) ||
+             (reference.route === "engine.call" && reference.probe && !reference.call));
+        if (!discovery && !allowed.has(reference.route.split(".")[1]))
+            violations.push(`${relative}:${reference.line}: ${reference.route} is not owned here`);
     }
-    return output;
+    for (let i = 0; i < parsed.tokens.length - 2; ++i) {
+        const token = parsed.tokens[i];
+        if (token.kind === "identifier" && token.value === "globalThis" &&
+            [".", "?."].includes(parsed.tokens[i + 1]?.value) &&
+            parsed.tokens[i + 2]?.value === "engine")
+            violations.push(`${relative}: native globalThis.engine bypass`);
+    }
+    return {violations, references:parsed.refs.length};
 }
+
+// Exercise the boundary itself: discovery must not become a dispatcher bypass.
+assert.deepEqual(checkOwnership("core/capabilities.js",
+    'typeof engine.call; engine.call("engine.scripting","hasMethod",namespace,method);').violations, []);
+for (const source of [
+    'engine.call("engine.scene.entities","destroy","101");',
+    'engine.call(namespace, method);',
+    'const invoke = engine.call;',
+    '`diagnostic ${engine.scene.entities.destroy("101")}`'
+]) assert.notEqual(checkOwnership("core/script.js", source).violations.length, 0);
+assert.notEqual(checkOwnership("core/capabilities.js",
+    'engine.call("engine.scripting","execute",source);').violations.length, 0);
+assert.notEqual(checkOwnership("core/capabilities.js",
+    'engine.call(namespace, method);').violations.length, 0);
 
 function files(dir) {
     const result = [];
@@ -79,19 +90,11 @@ const compiled = new Set(JSON.parse(fs.readFileSync(path.join(base,"manifest.jso
 for (const filename of files(base)) {
     const relative = path.relative(base, filename).split(path.sep).join("/");
     if (relative === "northstar/bootstrap.js") continue; // generated output, not a second owner
-    const allowed = new Set(ownership[relative] ?? []);
-    const source = stripLiteralsAndComments(fs.readFileSync(filename,"utf8"));
+    const source = fs.readFileSync(filename,"utf8");
+    const checked = checkOwnership(relative, source);
     scanned++;
-    const references = /(?<![\w$.])engine\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)/g;
-    for (const match of source.matchAll(references)) {
-        providerCalls++;
-        if (!allowed.has(match[1])) {
-            const line = source.slice(0, match.index).split("\n").length;
-            violations.push(`${relative}:${line}: engine.${match[1]} is not owned here`);
-        }
-    }
-    if (/\bglobalThis\s*\.\s*engine\s*(?:\?\.|\.)/.test(source))
-        violations.push(`${relative}: native globalThis.engine bypass`);
+    providerCalls += checked.references;
+    violations.push(...checked.violations);
     // Manifest fragments must be SDK adapters/services. Standalone project
     // gameplay roots are not allowed to quietly become new native providers.
     if (!compiled.has(relative) && ownership[relative] !== undefined)

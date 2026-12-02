@@ -59,7 +59,7 @@ function advance(s) {
 advance(.2);
 assert.equal(played.length,0,"Must not play thunder without a lightning strike");
 assert.ok(observers.length>0,"Actual listener position must update the sky");
-state.lightningStrike={id:1,position:{x:1+c,y:2,z:3},timeSeconds:seconds};
+state.lightningStrike={id:1,position:{x:1+c,y:2,z:3},timeSeconds:seconds,resolved:true};
 const timestamp=seconds;
 advance(.8);
 assert.equal(played.length,0,"343m strike must not play before sound arrives");
@@ -70,7 +70,7 @@ assert.equal(Weather.status().lastStrikeId,1);
 assert.ok(Math.abs(Weather.status().lastPropagation.delaySeconds-1)<1e-6);
 advance(2);
 assert.equal(played.length,1,"Re-polling same strike must not duplicate thunder");
-state.lightningStrike={id:2,position:{x:1+3*c,y:2,z:3},timeSeconds:seconds};
+state.lightningStrike={id:2,position:{x:1+3*c,y:2,z:3},timeSeconds:seconds,resolved:true};
 const timestamp2=seconds;
 advance(2.75);
 assert.equal(played.length,1,"Far thunder sounded prematurely");

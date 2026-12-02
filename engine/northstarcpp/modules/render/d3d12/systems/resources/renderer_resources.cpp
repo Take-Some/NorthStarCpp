@@ -1,11 +1,23 @@
 // Resources subsystem: independent D3D12 implementation.
 #include "renderer_private.hpp"
+#include <d3d12sdklayers.h>
 namespace northstarcpp::render::d3d12::detail {
 RendererState::~RendererState(){
         // Join any outstanding DXIL build before releasing D3D device resources.
         if(hot_worker.valid())try{(void)hot_worker.get();}catch(...){}
         shutdown_async_pick();
         if(queue&&fence) {try{wait();}catch(...){}}
+        if(std::getenv("NORTHSTARCPP_D3D12_DEBUG")&&device){
+            ComPtr<ID3D12InfoQueue> info;
+            if(SUCCEEDED(device.As(&info))){
+                for(UINT64 i=0;i<info->GetNumStoredMessages();++i){
+                    SIZE_T bytes=0;info->GetMessage(i,nullptr,&bytes);std::vector<unsigned char> data(bytes);
+                    auto* message=reinterpret_cast<D3D12_MESSAGE*>(data.data());
+                    if(SUCCEEDED(info->GetMessage(i,message,&bytes))&&message->Severity<=D3D12_MESSAGE_SEVERITY_WARNING)
+                        std::fprintf(stderr,"D3D12 DEBUG %u %s\n",unsigned(message->ID),message->pDescription);
+                }
+            }
+        }
         destroy_hiz_resources();
         if(vertex_buffer&&vertex_data)vertex_buffer->Unmap(0,nullptr);
         if(constant_buffer&&camera_data)constant_buffer->Unmap(0,nullptr);

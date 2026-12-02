@@ -1,3 +1,12 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "qt_editor_window.hpp"
 #include "qt_scene_loading_dialog.hpp"
 #include <QThread>
@@ -34,6 +43,8 @@
 #include <northstarcpp/material.hpp>
 #include <northstarcpp/assets.hpp>
 #include <QApplication>
+#include <QScreen>
+#include <QPixmap>
 #include "qt_menu_theme.hpp"
 #include <QCommandLineOption>
 #include <QCommandLineParser>
@@ -54,6 +65,7 @@
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QLineEdit>
+#include <QListView>
 #include <QPushButton>
 #include <QDialog>
 #include <QFile>
@@ -251,6 +263,7 @@ static int run_editor(int argc,char** argv,
     std::unique_ptr<QTemporaryDir> isolatedQaSettings;
     if(parser.isSet(qaCaptureEditor) || parser.isSet(captureProjectThumbnail) ||
        parser.isSet(contentDockSmoke) || parser.isSet(smoke) ||
+       parser.isSet(gpuSmoke) || parser.isSet(mouseLookSmoke) ||
        parser.isSet(inspectorLayoutSmoke) ||
        parser.isSet(engineSharedSmoke) ||
        parser.isSet(placeActorsSmoke)) {
@@ -264,7 +277,8 @@ static int run_editor(int argc,char** argv,
                            isolatedQaSettings->path());
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,
                            isolatedQaSettings->path());
-        if(parser.isSet(smoke) || parser.isSet(inspectorLayoutSmoke)) {
+        if(parser.isSet(smoke) || parser.isSet(gpuSmoke) ||
+           parser.isSet(inspectorLayoutSmoke)) {
             // Layout and authoring checks have separate GPU smoke tests.
             QSettings settings(QSettings::IniFormat,QSettings::UserScope,
                                "KaylasSystems","NorthStarQtEditor");
@@ -1002,6 +1016,8 @@ static int run_editor(int argc,char** argv,
         if(auto* layout=window->findChild<QAction*>("defaultEditorLayoutAction"))
             layout->trigger();
         window->showContentBrowser();
+        // The built-in demo can have no project files; show real engine assets for layout QA.
+        window->contentBrowser()->selectAssetSource(true);
         if(selectFirstActor()) {
             if(auto* focus=window->findChild<QAction*>("viewportFocusAction"))
                 focus->trigger();
@@ -1021,7 +1037,36 @@ static int run_editor(int argc,char** argv,
                 return;
             timer->stop();
             QCoreApplication::processEvents();
-            bool const success=window->grab().save(path,"PNG");
+            QPixmap capture;
+            if(QGuiApplication::platformName()=="windows" && window->screen()) {
+                // QWidget::grab omits the native GPU child. Desktop capture
+                // requires actual OS foreground ownership, not just Qt activation.
+                window->raise();
+                window->activateWindow();
+                QCoreApplication::processEvents();
+#ifdef _WIN32
+                auto const editorHwnd=reinterpret_cast<HWND>(window->winId());
+                auto ownsForeground=[&] {
+                    return window->isActiveWindow() &&
+                        GetForegroundWindow()==editorHwnd;
+                };
+                if(ownsForeground()) {
+                    auto const origin=window->mapToGlobal(QPoint(0,0));
+                    capture=window->screen()->grabWindow(0,origin.x(),origin.y(),
+                        window->width(),window->height());
+                    // A focus change during the grab invalidates its pixels.
+                    if(!ownsForeground()) {
+                        capture=QPixmap();
+                        qWarning()<<"QA capture refused: Windows foreground changed during capture";
+                    }
+                } else {
+                    qWarning()<<"QA capture refused: editor is not the Windows foreground window";
+                }
+#else
+                qWarning()<<"QA capture refused: Windows foreground verification is unavailable";
+#endif
+            } else capture=window->grab();
+            bool const success=!capture.isNull() && capture.save(path,"PNG");
             std::cout<<(success?"Qt Windows editor screenshot saved: ":
                         "Qt Windows editor screenshot failed: ")
                      <<path.toStdString()<<std::endl;
@@ -1355,6 +1400,7 @@ static int run_editor(int argc,char** argv,
                     throw std::runtime_error("Cannot write script fixture");
             };
             writeScript(alpha+"/assets/scripts/alpha.js");
+            writeScript(alpha+"/assets/scripts/other.js");
             writeScript(beta+"/assets/scripts/beta.js");
             // Model two independent VFS roots. The project may switch,
             // but shared engine assets remain visible without copying.
@@ -1381,6 +1427,9 @@ static int run_editor(int argc,char** argv,
                browser->parentWidget()!=dock || !show || !findActor ||
                !chooser || !browser->editorDockMode())
                 throw std::runtime_error("Engine ContentBrowser was not docked");
+            if(findActor->shortcut()!=QKeySequence(Qt::CTRL|Qt::Key_B) ||
+               findActor->shortcutContext()!=Qt::WindowShortcut)
+                throw std::runtime_error("Find Actor Asset default shortcut is not Ctrl+B");
             bool indexComplete=false;
             bool indexFailed=false;
             auto indexConnection=QObject::connect(browser,
@@ -1548,6 +1597,109 @@ static int run_editor(int argc,char** argv,
                secondary->contentRoot()!=browser->contentRoot() ||
                secondary->sharedContentRoot()!=browser->sharedContentRoot())
                 throw std::runtime_error("Independent Content Browser not docked");
+            drawer->trigger();QCoreApplication::processEvents();
+            auto* dockDrawer=overlay->findChild<QPushButton*>("contentDrawerDockInLayout");
+            auto* transientBrowser=overlay->findChild<northstarcpp::editor::QtContentBrowser*>("contentDrawerBrowser");
+            if(!dockDrawer || !transientBrowser || !overlay->isVisible())
+                throw std::runtime_error("Content Drawer docking control missing");
+            auto waitCatalog=[](northstarcpp::editor::QtContentBrowser* content) {
+                QElapsedTimer elapsed;elapsed.start();
+                while(content && !content->catalogReady() && elapsed.elapsed()<9000) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents,25);
+                    QThread::msleep(8);
+                }
+                return content && content->catalogReady();
+            };
+            auto selectFilteredRow=[](northstarcpp::editor::QtContentBrowser* content) {
+                auto* grid=content->findChild<QListView*>("assetGrid");
+                if(!grid || content->visibleCount()!=1)
+                    throw std::runtime_error("Filtered drawer fixture did not have one asset");
+                grid->setCurrentIndex(grid->model()->index(0,0));
+            };
+            auto sameView=[](auto const& a,auto const& b) {
+                return a.sharedAssets==b.sharedAssets && a.folder==b.folder &&
+                    a.searchText==b.searchText && a.typeFilter==b.typeFilter &&
+                    a.collection==b.collection && a.selection==b.selection &&
+                    a.sortOrder==b.sortOrder;
+            };
+            if(!waitCatalog(transientBrowser))
+                throw std::runtime_error("Content Drawer index did not finish");
+            transientBrowser->selectAssetSource(true);
+            transientBrowser->browseTo("models/weapon");
+            transientBrowser->setSearchText("name:pistol");
+            transientBrowser->setTypeFilter("Meshes");
+            auto* drawerSort=transientBrowser->findChild<QComboBox*>("assetSortOrder");
+            if(!drawerSort)throw std::runtime_error("Drawer sort control missing");
+            drawerSort->setCurrentIndex(1);
+            selectFilteredRow(transientBrowser);
+            auto const drawerState=transientBrowser->captureViewState();
+            if(drawerState.folder!="models/weapon" ||
+               drawerState.selection!="models/weapon/pistol.ydd" ||
+               drawerState.typeFilter!="Meshes")
+                throw std::runtime_error("Drawer navigation fixture was incomplete");
+            // Promote while both browsers can still have an outstanding scan.
+            // Filters must remain intact when the selected mount completes.
+            transientBrowser->refresh();
+            dockDrawer->click();
+            auto* promotedDock=window->findChild<QDockWidget*>("contentDockInstance3");
+            auto* promoted=promotedDock?
+                qobject_cast<northstarcpp::editor::QtContentBrowser*>(promotedDock->widget()):nullptr;
+            if(!promoted || !waitCatalog(promoted) || overlay->isVisible() ||
+               promotedDock->isFloating() || !promoted->isVisible() ||
+               promoted->contentRoot()!=browser->contentRoot() ||
+               !sameView(promoted->captureViewState(),drawerState) ||
+               promoted->currentSelection()!="models/weapon/pistol.ydd")
+                throw std::runtime_error("Dock in Layout lost source, folder, filters or selection");
+
+            // The same transfer API must retain a project-only selection and
+            // must not resolve it from Project when Shared is explicitly selected.
+            browser->setSearchText("name:alpha");
+            browser->setTypeFilter("Scripts");
+            selectFilteredRow(browser);
+            auto const projectView=browser->captureViewState();
+            secondary->refresh();
+            secondary->restoreViewState(projectView);
+            if(!waitCatalog(secondary) ||
+               !sameView(secondary->captureViewState(),projectView) ||
+               secondary->currentSelection()!="scripts/alpha.js")
+                throw std::runtime_error("Deferred project browser state was not restored");
+            auto broadProject=projectView;
+            broadProject.searchText.clear();
+            secondary->refresh();
+            secondary->restoreViewState(broadProject);
+            auto* secondaryGrid=secondary->findChild<QListView*>("assetGrid");
+            auto* secondaryModel=secondaryGrid?secondaryGrid->model():nullptr;
+            QModelIndex newerSelection;
+            if(secondaryModel) {
+                for(int row=0;row<secondaryModel->rowCount();++row) {
+                    auto const index=secondaryModel->index(row,0);
+                    if(index.data(Qt::DisplayRole).toString()=="other.js") {
+                        newerSelection=index;break;
+                    }
+                }
+            }
+            if(!newerSelection.isValid())
+                throw std::runtime_error("Newer row selection fixture was missing");
+            secondaryGrid->setCurrentIndex(newerSelection);
+            if(!waitCatalog(secondary) ||
+               secondary->currentSelection()!="scripts/other.js")
+                throw std::runtime_error("Deferred browser restore overrode a newer row selection");
+            auto unavailableShared=projectView;
+            unavailableShared.sharedAssets=true;
+            secondary->restoreViewState(unavailableShared);
+            if(!secondary->viewingSharedAssets() ||
+               !secondary->currentSelection().isEmpty() ||
+               secondary->captureViewState().searchText!="name:alpha")
+                throw std::runtime_error("View restoration crossed asset mounts or cleared filters");
+            // Explicit navigation wins over an outstanding selection restore.
+            secondary->refresh();
+            secondary->restoreViewState(projectView);
+            secondary->browseTo({});
+            if(!waitCatalog(secondary) || !secondary->currentFolder().isEmpty() ||
+               !secondary->currentSelection().isEmpty())
+                throw std::runtime_error("Deferred view selection overrode newer navigation");
+            browser->setSearchText({});
+            browser->setTypeFilter("All Assets");
             secondary->setSearchText("name:alpha");
             if(!window->openScene(betaScene))
                 throw std::runtime_error("Could not switch to Beta project scene");
@@ -1576,6 +1728,10 @@ static int run_editor(int argc,char** argv,
             if(!waitAsset("models/weapon/pistol.ydd"))
                 throw std::runtime_error(
                     "Closing the project also incorrectly unmounted shared engine assets");
+            browser->setSharedContentRoot({});
+            if(!browser->catalogReady() || browser->recordCount()!=0 ||
+               !browser->currentSelection().isEmpty())
+                throw std::runtime_error("Empty browser index did not reach the ready state");
             for(auto* top:QApplication::topLevelWidgets())
                 if(top->objectName()=="northstarAssetBrowserWindow")
                     throw std::runtime_error(
@@ -2119,6 +2275,7 @@ static int run_editor(int argc,char** argv,
     if(parser.isSet(gpuSmoke)) {
         QTemporaryDir temp;
         bool ok=temp.isValid() && window->runGpuSmoke(temp.path());
+        if(!ok)std::cerr<<"Qt GPU smoke failed: "<<window->statusBar()->currentMessage().toStdString()<<std::endl;
         QCoreApplication::processEvents();
         std::cout<<"Qt engine.render native GPU viewport: "
                  <<(ok?"PASS":"FAIL")<<std::endl;
@@ -2153,8 +2310,9 @@ static int run_editor(int argc,char** argv,
         QTemporaryDir temporary;
         if(!temporary.isValid())return 3;
         bool ok=window->runSmoke(temporary.path());
-        QCoreApplication::processEvents();
+        // Flush the actual failure before queued browser status updates can replace it.
         if(!ok)std::cerr<<"Qt editor smoke failed: "<<window->statusBar()->currentMessage().toStdString()<<std::endl;
+        QCoreApplication::processEvents();
         std::cout<<"Qt unified editor + scene + asset placement + undo/redo: "
                  <<(ok?"PASS":"FAIL")<<std::endl;
         return ok?0:4;

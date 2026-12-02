@@ -1,5 +1,6 @@
 // Vulkan directional cascaded shadow depth storage and stable camera fitting.
 #include "renderer_private.hpp"
+#include "terrain_sampling.hpp"
 #include <northstarcpp/core/spatial_math.hpp>
 #include <northstarcpp/core/render_matrix_bridge.hpp>
 #include <algorithm>
@@ -120,7 +121,7 @@ void Renderer::create_csm_resources() {
               "vkBindBufferMemory(CSM uniforms)");
     // One existing CSM set serves both the depth-only vertex pass and
     // forward receivers (fragment PCF). No duplicate shadow system.
-    std::array<VkDescriptorSetLayoutBinding,2> bindings{};
+    std::array<VkDescriptorSetLayoutBinding,3> bindings{};
     bindings[0].binding=0;bindings[0].descriptorCount=1;
     bindings[0].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].stageFlags=VK_SHADER_STAGE_VERTEX_BIT|
@@ -128,6 +129,9 @@ void Renderer::create_csm_resources() {
     bindings[1].binding=1;bindings[1].descriptorCount=1;
     bindings[1].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[1].stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[2].binding=6;bindings[2].descriptorCount=1;
+    bindings[2].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    bindings[2].stageFlags=VK_SHADER_STAGE_VERTEX_BIT;
     VkDescriptorSetLayoutCreateInfo layout{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount=std::uint32_t(bindings.size());
@@ -135,7 +139,7 @@ void Renderer::create_csm_resources() {
     csm_check(vkCreateDescriptorSetLayout(device_,&layout,nullptr,
               &csm_descriptor_layout_),"vkCreateDescriptorSetLayout(CSM)");
     std::array<VkDescriptorPoolSize,2> pool_sizes{{
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,2},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}}};
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool.maxSets=1;
@@ -161,7 +165,15 @@ void Renderer::create_csm_resources() {
     shadow_write.dstSet=csm_descriptor_set_;shadow_write.dstBinding=1;
     shadow_write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     shadow_write.descriptorCount=1;shadow_write.pImageInfo=&shadow_texture;
-    std::array<VkWriteDescriptorSet,2> writes{{write,shadow_write}};
+    VkDescriptorBufferInfo foliage_info{sky_uniform_buffer_,0,
+        sizeof(NorthStarGpuSkyUniforms)+sizeof(NorthStarGpuCloudLayers)+
+        sizeof(NorthStarGpuCelestialUniforms)+terrain_sampling::sky_private_tail_bytes+
+        sizeof(weather::FoliageContactUniform)};
+    VkWriteDescriptorSet foliage_write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    foliage_write.dstSet=csm_descriptor_set_;foliage_write.dstBinding=6;
+    foliage_write.descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    foliage_write.descriptorCount=1;foliage_write.pBufferInfo=&foliage_info;
+    std::array<VkWriteDescriptorSet,3> writes{{write,shadow_write,foliage_write}};
     vkUpdateDescriptorSets(device_,std::uint32_t(writes.size()),
                            writes.data(),0,nullptr);
 }

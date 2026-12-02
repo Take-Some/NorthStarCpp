@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="wetness" shader="pbr.eye_wetness">
+    <Surface blend="alpha" two_sided="true" alpha_cutoff="0" />
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".12" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

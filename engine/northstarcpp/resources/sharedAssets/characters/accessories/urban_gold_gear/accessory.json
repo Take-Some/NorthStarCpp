@@ -1,0 +1,49 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "urban_gold_gear",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/urban_gold_gear/models/urban_gold_gear.ydd",
+  "sourceMeshes": [
+    "i1_090_wa_full__jewlery_necklace_02",
+    "h1_002_pwa_hat__headcap",
+    "i1_020_pwa_neck__goggles"
+  ],
+  "materialLibrary": "characters/accessories/urban_gold_gear/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/urban_gold_gear/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "necklace_valentino",
+    "cap_player",
+    "goggles_nomad"
+  ],
+  "vertices": 3776,
+  "triangles": 4646,
+  "sections": 3,
+  "source_materials": {
+    "necklace_valentino": {
+      "setup": "ml_i1_090_wa_full__jewlery",
+      "original_template": "base\\surfaces\\materials\\metal\\gold\\gold_bare_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_valentino\\item\\i1_090_full__jewlery\\textures\\i1_090_wa_full__jewlery_n01.xbm"
+    },
+    "cap_player": {
+      "setup": "ml_h1_002_ma_hat__headcap",
+      "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+      "normal": "base\\characters\\garment\\corp_trauma\\unique_trauma\\head\\h1_002_hat__headcap\\textures\\h1_002_ma_hat__headcap_n01.xbm"
+    },
+    "goggles_nomad": {
+      "setup": "ml_i1_020_wa_neck__goggles",
+      "original_template": "base\\surfaces\\materials\\plastic\\rubber_bumper\\rubber_bumper_damaged_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_nomad\\item\\i1_020_neck__goggles\\textures\\i1_020_wa_neck__goggles_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/urban_gold_gear/models/urban_gold_gear.ydd": "b61858c3eded1f702e47fd81d07d7799db023b38ca7e1455de7582f5c9d91b2c",
+    "characters/accessories/urban_gold_gear/materials/appearance.ymat.xml": "af00e9eacfb394f49f53349f894b62dbd2310924a23da8f60de60e889f5ae4e6",
+    "characters/accessories/urban_gold_gear/materials/appearance.ymat": "c9bc6b6d0d6204d6ef0808ce8d5c89e35ae9d6c55a305f3c3188f12f3736ef01",
+    "characters/accessories/urban_gold_gear/textures/appearance.ytd": "59912af86a3d131d397477b8e4d293ae7a4fbd534eb5558f4b3682ed8b6d63de",
+    "characters/accessories/urban_gold_gear/models/urban_gold_gear.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

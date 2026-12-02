@@ -1,7 +1,7 @@
     class ScriptContext {
         #entity;
         #owner;
-        #disposers=[];
+        #disposers=new Map();
         #disposed=false;
         #scheduler;
 
@@ -18,8 +18,18 @@
         #requireActive() {
             if (this.#disposed) throw new Error("Script context is disposed");
         }
+        #cleanup(cleanup) {
+            try { cleanup(); }
+            catch(error) {
+                // A failed diagnostic provider must not interrupt teardown.
+                try { Logger.warn("[engine.script] cleanup: "+String(error)); }
+                catch(_) {}
+            }
+        }
         own(resource) {
             this.#requireActive();
+            // Owning the same token twice must not destroy it twice.
+            if (this.#disposers.has(resource)) return resource;
             const cleanup = typeof resource==="function" ? resource :
                 resource && typeof resource.dispose==="function" ?
                     () => resource.dispose() :
@@ -31,12 +41,19 @@
                     () => resource.destroy() : null;
             if (!cleanup) throw new TypeError(
                 "Owned resource needs dispose(), cancel(), uninstall() or destroy()");
-            this.#disposers.push(cleanup);
+            this.#disposers.set(resource,cleanup);
             return resource;
         }
         listen(event, callback) {
             this.#requireActive();
-            return this.own(Events.on(event,callback));
+            const unsubscribe=Events.on(event,callback);
+            // A buffered native event can dispose this context before the
+            // subscription token is returned. Release it immediately.
+            if (this.#disposed) {
+                unsubscribe();
+                return unsubscribe;
+            }
+            return this.own(unsubscribe);
         }
         after(seconds, callback) {
             this.#requireActive();
@@ -52,12 +69,10 @@
         dispose() {
             if (this.#disposed) return false;
             this.#disposed=true;
-            this.#scheduler.dispose();
-            const disposers=this.#disposers.splice(0).reverse();
-            for(const cleanup of disposers) {
-                try { cleanup(); }
-                catch(error) { Logger.warn("[engine.script] cleanup: "+String(error)); }
-            }
+            const disposers=[...this.#disposers.values()].reverse();
+            this.#disposers.clear();
+            this.#cleanup(()=>this.#scheduler.dispose());
+            for(const cleanup of disposers) this.#cleanup(cleanup);
             return true;
         }
     }

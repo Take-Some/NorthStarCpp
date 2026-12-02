@@ -12,4 +12,13 @@
   <Animation name="land_hard" source="characters/humanoid/variants/female_urban_01/animations/land_hard.ycd" clip="land_hard" />
   <Animation name="walk_talk_back" source="characters/humanoid/variants/female_urban_01/animations/walk_talk_back.ycd" clip="walk_0__talk__neutral_back__01" />
   <Animation name="walk_talk_right" source="characters/humanoid/variants/female_urban_01/animations/walk_talk_right.ycd" clip="walk_0__talk__neutral_right__01" />
+  <Animation name="crowd_idle_relaxed" source="characters/humanoid/variants/female_urban_01/animations/crowd_idle_relaxed.ycd" clip="crowd_idle_relaxed" />
+  <Animation name="crowd_walk_start" source="characters/humanoid/variants/female_urban_01/animations/crowd_walk_start.ycd" clip="crowd_walk_start" />
+  <Animation name="crowd_walk_stop" source="characters/humanoid/variants/female_urban_01/animations/crowd_walk_stop.ycd" clip="crowd_walk_stop" />
+  <Animation name="crowd_walk_upstairs" source="characters/humanoid/variants/female_urban_01/animations/crowd_walk_upstairs.ycd" clip="crowd_walk_upstairs" />
+  <Animation name="crowd_walk_downstairs" source="characters/humanoid/variants/female_urban_01/animations/crowd_walk_downstairs.ycd" clip="crowd_walk_downstairs" />
+  <Animation name="crowd_walk_upslope" source="characters/humanoid/variants/female_urban_01/animations/crowd_walk_upslope.ycd" clip="crowd_walk_upslope" />
+  <Animation name="crowd_walk_downslope" source="characters/humanoid/variants/female_urban_01/animations/crowd_walk_downslope.ycd" clip="crowd_walk_downslope" />
+  <Animation name="crowd_turn_left" source="characters/humanoid/variants/female_urban_01/animations/crowd_turn_left.ycd" clip="crowd_turn_left" />
+  <Animation name="crowd_turn_right" source="characters/humanoid/variants/female_urban_01/animations/crowd_turn_right.ycd" clip="crowd_turn_right" />
 </AnimationLibrary>

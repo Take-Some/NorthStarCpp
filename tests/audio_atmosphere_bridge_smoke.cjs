@@ -1,5 +1,6 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-const src=fs.readFileSync(path.join(__dirname,"../engine/northstarcpp/resources/sharedAssets/api/audio/audio.js"),"utf8");
+const src=fs.readFileSync(path.join(__dirname,"../engine/northstarcpp/resources/sharedAssets/api/core/capabilities.js"),"utf8")+"\n"+
+ fs.readFileSync(path.join(__dirname,"../engine/northstarcpp/resources/sharedAssets/api/audio/audio.js"),"utf8");
 let played,listener;
 const engine={audio:{voices:{supportsVoices:()=>true},
  playback:{playNac:(...args)=>{played=args;return 44}},

@@ -62,7 +62,15 @@ void RendererState::record_present_pass(FramePassContext& context) {
         UINT pitch=0;
         if(frame.verify_pixels || capture_pending) {
             pitch=(width*4u+255u)&~255u;
-            auto buffer_desc=memory(UINT64(pitch)*height);
+            const bool emissive_qa=capture_pending && !frame.verify_pixels &&
+                has_deferred_geometry && gbuffer[2] &&
+                std::getenv("NORTHSTARCPP_QA_LIGHTNING_GPU_CAPTURE_BMP");
+            capture_emissive_pitch=emissive_qa?((width*8u+255u)&~255u):0u;
+            capture_emissive_offset=emissive_qa?
+                ((UINT64(pitch)*height+511u)&~UINT64(511u)):0u;
+            auto buffer_desc=memory(emissive_qa?
+                capture_emissive_offset+UINT64(capture_emissive_pitch)*height:
+                UINT64(pitch)*height);
             auto readback_heap=heap(D3D12_HEAP_TYPE_READBACK);
             check(device->CreateCommittedResource(&readback_heap,D3D12_HEAP_FLAG_NONE,
                 &buffer_desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,
@@ -81,6 +89,17 @@ void RendererState::record_present_pass(FramePassContext& context) {
             dst.PlacedFootprint.Footprint.Depth=1;
             dst.PlacedFootprint.Footprint.RowPitch=pitch;
             commands->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+            if(emissive_qa) {
+                states.transition(commands.Get(),gbuffer[2].Get(),
+                    D3D12_RESOURCE_STATE_COPY_SOURCE);
+                src.pResource=gbuffer[2].Get();
+                dst.PlacedFootprint.Offset=capture_emissive_offset;
+                dst.PlacedFootprint.Footprint.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+                dst.PlacedFootprint.Footprint.RowPitch=capture_emissive_pitch;
+                commands->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+                states.transition(commands.Get(),gbuffer[2].Get(),
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
         }
         if(motion_probe) {
             auto desc=memory(256u);
@@ -127,9 +146,19 @@ void RendererState::record_present_pass(FramePassContext& context) {
             exposure_history_valid=true;
             exposure_frame_index^=1u;
         }
-        timestamp_pending=timestamp_heap.Get()!=nullptr && timestamp_readback.Get()!=nullptr;
-        material_timing_pending=material_timing_heap &&
-            material_timing_readback && material_timing_count>0;
+        // ResolveQueryData belongs to this queue submission. Publish a ticket
+        // without waiting so diagnostics can poll safely even before the next
+        // frame's existing allocator/resource fence.
+        const bool timing_submitted=timestamp_heap && timestamp_readback;
+        const bool material_timing_submitted=material_timing_heap && material_timing_readback;
+        if(timing_submitted || material_timing_submitted) {
+            const auto ticket=++fence_value;
+            check(queue->Signal(fence.Get(),ticket),"Signal D3D12 timestamp readback");
+            timing_readback_fence=ticket;
+        }
+        timestamp_pending=timing_submitted;
+        resident_timing_frame=resident_frame;resident_timing_instances=uint32_t(resident_active.size());
+        material_timing_pending=material_timing_submitted;
         if(capture_pending && !frame.verify_pixels) {
             if(width>3840u || height>2160u || !width || !height)
                 throw std::runtime_error("Capture dimensions exceed bounded GPU readback");

@@ -128,7 +128,8 @@ static std::vector<Texture> parse_texture_dictionary(
             auto const row_bytes = (format == 1 || format == 2) ? width * 4 :
                 ((width + 3) / 4) * (format == 101 || format == 102 ? 8 : 16);
             auto const rows = (format == 1 || format == 2) ? height : (height + 3) / 4;
-            require(format == 1 || format == 2 || (format >= 101 && format <= 105), "Unsupported NETD texture format");
+            require(format == 1 || format == 2 || (format >= 101 && format <= 105) ||
+                    format == 107 || format == 110, "Unsupported NETD texture format");
             // Validate every byte range before any pointer or subtraction.
             require(offset >= start && offset - start <= size &&
                 length_bytes <= size - (offset - start) && length_bytes == row_bytes * rows &&

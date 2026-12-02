@@ -15,6 +15,7 @@ except ImportError:  # Direct execution: python tools/docs_audit.py
 
 ROOT=Path(__file__).resolve().parents[1]
 DOCS=ROOT/"docs"
+PROJECTS=ROOT.parent/"Projects"
 INDEX=DOCS/"INDEX.md"
 EXCLUDE={".git","out","dist","build","vendor","node_modules","__pycache__","generated",".northstarcpp"}
 CANONICAL={
@@ -63,12 +64,18 @@ DIRECTORY_LABELS = {
     "root":"Other reference",
 }
 
+def source_relative(p):
+    """Keep stable catalog names when projects live beside the engine checkout."""
+    if p.is_relative_to(ROOT):
+        return p.relative_to(ROOT)
+    return Path("Projects")/p.relative_to(PROJECTS)
+
 def source_files():
-    bases=[ROOT/"README.md",*DOCS.rglob("*.md"),*(ROOT.parent/"Projects").rglob("*.md"),
+    bases=[ROOT/"README.md",*DOCS.rglob("*.md"),*PROJECTS.rglob("*.md"),
            *(ROOT/"engine").rglob("*.md"),*(ROOT/"tools").rglob("*.md"),
            *(ROOT/"tests").rglob("*.md")]
     return sorted({p.resolve() for p in bases if p.is_file()
-                   and not (EXCLUDE & set(p.relative_to(ROOT).parts))})
+                   and not (EXCLUDE & set(source_relative(p).parts))})
 
 def without_fences(content):
     out=[]; marker=None
@@ -141,11 +148,11 @@ def generate_index():
     lines+=["## Project, engine and tool documentation ("+str(len(others))+")","",
             "These retain their own ownership; their contents are not reproduced here.",""]
     folders=defaultdict(list)
-    for p in others:folders[p.relative_to(ROOT).parts[0]].append(p)
+    for p in others:folders[source_relative(p).parts[0]].append(p)
     for folder,items in sorted(folders.items()):
         lines+=["### "+folder+" ("+str(len(items))+")",""]
         for p in items:
-            relative=p.relative_to(ROOT).as_posix()
+            relative=source_relative(p).as_posix()
             lines.append("- ["+relative+"]("+rel(INDEX,p)+")")
         lines.append("")
     return "\n".join(lines).rstrip()+"\n"
@@ -158,7 +165,7 @@ def audit():
     for p in src:
         text=without_fences(p.read_text("utf8",errors="replace"))
         text=re.sub(chr(96)+r"[^"+chr(96)+r"\n]*"+chr(96),"",text)
-        relative=p.relative_to(ROOT).as_posix()
+        relative=source_relative(p).as_posix()
         if p.is_relative_to(DOCS):
             count=len(re.findall(r"(?m)^#\s+\S",text))
             if count!=1:h1.append([relative,count])

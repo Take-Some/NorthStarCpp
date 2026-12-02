@@ -531,7 +531,7 @@ public:
         last_listener_=listener;
         fire_.advance(particles_,dt);
         weather_.advance(particles_,listener,dt);
-        surface_.advance(dt);
+        surface_.advance(dt,&surface_conditions_,listener.y);
         auto climate=surface_conditions_;
         // Use the smoothed, independently animated rain/snow blend,
         // not a one-frame target switch or an unrelated clock.

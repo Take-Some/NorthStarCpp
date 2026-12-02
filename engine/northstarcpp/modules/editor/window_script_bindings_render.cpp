@@ -340,6 +340,38 @@ void App::configure_render_script_bindings(ScriptRuntime& runtime) {
                 next.stars?1u:0u);
             return std::string("true");
         });
+        // Cloud profiles are portable authoring data. Decode the script string
+        // once, validate a complete replacement, then publish one new revision.
+        runtime.bind("engine.render.sky","configureCloudProfile",
+            [this](std::string_view json) {
+                // A decoded byte can occupy six characters in a JSON escape.
+                if(json.size()>6u*64u*1024u+4u)
+                    throw std::invalid_argument("engine.sky.configureCloudProfile: XML exceeds 64 KiB");
+                auto const args=script_args(json);
+                if(args.size()!=1 || args[0].empty() || args[0].size()>64u*1024u)
+                    throw std::invalid_argument(
+                        "engine.sky.configureCloudProfile(xml): expected <=64 KiB XML string");
+                auto profile=SkyCloudProfile::parse(args[0]);
+                sky_environment_.configure_cloud_profile(std::move(profile));
+                sky_visual_dirty_=true;sky_visual_elapsed_=0.;
+                return std::string("true");
+            });
+        runtime.bind("engine.render.sky","exportCloudProfile",
+            [this](std::string_view json) {
+                if(!script_args(json).empty())
+                    throw std::invalid_argument("engine.sky.exportCloudProfile()");
+                auto const& profile=sky_environment_.cloud_profile();
+                return profile.configured()?script_json_quote(profile.serialize()):
+                    std::string("null");
+            });
+        runtime.bind("engine.render.sky","clearCloudProfile",
+            [this](std::string_view json) {
+                if(!script_args(json).empty())
+                    throw std::invalid_argument("engine.sky.clearCloudProfile()");
+                sky_environment_.clear_cloud_profile();
+                sky_visual_dirty_=true;sky_visual_elapsed_=0.;
+                return std::string("true");
+            });
         // Authored day/night curves are immutable after validation. They
         // interpolate across midnight and are independent of graphics API.
         runtime.bind("engine.render.sky","configureTimeCycle",
@@ -543,7 +575,32 @@ void App::configure_render_script_bindings(ScriptRuntime& runtime) {
             if(args.size()!=1)
                 throw std::invalid_argument("engine.sky.advance(seconds)");
             sky_environment_.advance(script_number(args[0]));
-            if(preview)preview->set_world_wind(sky_environment_.wind_frame());
+            if(preview) {
+                for(auto const& candidate:sky_environment_.lightning_strikes()) {
+                    if(!candidate.id || candidate.resolved ||
+                       sky_environment_.wind_frame().seconds-candidate.time_seconds>=.46)continue;
+                    // Scene physics is authoritative for ground/roofs/trees.
+                    // Cast from a cloud-height point down through the actual
+                    // world. No fallback hit or hard-coded ground elevation.
+                    const Vector3 from{
+                        float(candidate.origin.x),float(candidate.origin.y),
+                        float(candidate.origin.z)};
+                    const Vector3 to{
+                        float(candidate.origin.x),
+                        float(candidate.origin.y-15000.),
+                        float(candidate.origin.z)};
+                    const auto hit=preview->sweep_sphere(from,to,.05f);
+                    if(hit && std::isfinite(hit->fraction) &&
+                       hit->fraction>=0.f && hit->fraction<=1.f) {
+                        const float t=hit->fraction;
+                        sky_environment_.resolve_lightning_strike(candidate.id,{
+                            double(from.x)+(double(to.x)-from.x)*t,
+                            double(from.y)+(double(to.y)-from.y)*t,
+                            double(from.z)+(double(to.z)-from.z)*t});
+                    }
+                }
+                preview->set_world_wind(sky_environment_.wind_frame());
+            }
             sky_visual_dirty_=true;sky_visual_elapsed_=0;
             return std::string("true");
         });
@@ -556,6 +613,67 @@ void App::configure_render_script_bindings(ScriptRuntime& runtime) {
             if(graphics)graphics->set_sky_asset_reference({});
             sky_visual_dirty_=true;sky_visual_elapsed_=0;
             return std::string("true");
+        });
+        runtime.bind("engine.render.sky","configureAtmosphere",[this](std::string_view json) {
+            const auto args=script_args(json);
+            if(args.size()!=1||args[0].size()>262144)
+                throw std::invalid_argument("Sky.configureAtmosphere(features)");
+            boost::property_tree::ptree tree;
+            std::istringstream input(args[0]);
+            boost::property_tree::read_json(input,tree);
+            if(!tree.data().empty()||tree.size()>256)
+                throw std::invalid_argument("Invalid atmosphere array");
+            std::vector<SkyAtmosphereFeature> features;
+            for(auto const& [index,node]:tree) {
+                if(!index.empty())throw std::invalid_argument("Expected atmosphere array");
+                SkyAtmosphereFeature f;
+                const auto kind=node.get<std::string>("kind");
+                if(kind=="storm_cell")f.kind=SkyAtmosphereKind::storm_cell;
+                else if(kind=="weather_front")f.kind=SkyAtmosphereKind::weather_front;
+                else throw std::invalid_argument("Unknown atmosphere feature kind");
+                f.id=node.get<std::uint32_t>("id");
+                f.x=node.get<double>("x");f.z=node.get<double>("z");
+                f.velocity_x=node.get<double>("velocityX",0.);
+                f.velocity_z=node.get<double>("velocityZ",0.);
+                f.radius_m=node.get<double>("radiusM");
+                f.radius_z_m=node.get<double>("radiusZM",f.radius_m);
+                f.normal_x=node.get<double>("normalX",1.);
+                f.normal_z=node.get<double>("normalZ",0.);
+                f.strength=node.get<double>("strength",1.);
+                f.duration_seconds=node.get<double>("durationSeconds",0.);
+                f.cloud_base_m=node.get<double>("cloudBaseM",2000.);
+                f.temperature_offset_c=node.get<double>("temperatureOffsetC",-5.);
+                f.pressure_offset_hpa=node.get<double>("pressureOffsetHpa",-8.);
+                f.humidity=node.get<double>("humidity",.95);
+                f.wind_mps=node.get<double>("windMps",12.);
+                f.updraft_mps=node.get<double>("updraftMps",6.);
+                f.downdraft_mps=node.get<double>("downdraftMps",4.);
+                f.weather=SkyWeatherDirector::preset(node.get<std::string>("preset",
+                    kind=="storm_cell"?"storm":"rain"));
+                features.push_back(f);
+            }
+            sky_environment_.configure_atmosphere(std::move(features));
+            sky_visual_dirty_=true;sky_visual_elapsed_=0.;
+            if(preview)preview->set_world_wind(sky_environment_.wind_frame());
+            return std::string("true");
+        });
+        runtime.bind("engine.render.sky","atmosphereAt",[this](std::string_view json) {
+            auto const args=script_args(json);
+            if(args.size()!=3)throw std::invalid_argument("Sky.atmosphereAt(x,y,z)");
+            const SkyWorldPoint point{script_number(args[0]),script_number(args[1]),script_number(args[2])};
+            if(!std::isfinite(point.x)||!std::isfinite(point.y)||!std::isfinite(point.z))
+                throw std::invalid_argument("Invalid atmosphere sample position");
+            const auto s=sky_environment_.snapshot_at(point);
+            return std::string("{\"airTemperatureCelsius\":")+std::to_string(s.air_temperature_celsius)+
+                ",\"relativeHumidity\":"+std::to_string(s.relative_humidity)+
+                ",\"pressureHpa\":"+std::to_string(s.pressure_hpa)+
+                ",\"dewPointCelsius\":"+std::to_string(s.dew_point_celsius)+
+                ",\"influence\":"+std::to_string(s.atmosphere_influence)+
+                ",\"featureId\":"+std::to_string(s.atmosphere_feature_id)+
+                ",\"rainIntensity\":"+std::to_string(s.rain_intensity)+
+                ",\"snowIntensity\":"+std::to_string(s.snow_intensity)+
+                ",\"cloudCoverage\":"+std::to_string(s.settings.cloud_coverage)+
+                ",\"wind\":{"+wind_json_fields(s.wind)+"}}";
         });
         runtime.bind("engine.render.sky","configureWindSources",
             [this](std::string_view json) {
@@ -697,6 +815,27 @@ void App::configure_render_script_bindings(ScriptRuntime& runtime) {
                     ",\"y\":"+std::to_string(v.y)+
                     ",\"z\":"+std::to_string(v.z)+"}";
             };
+            auto strike_json=[&](SkyLightningStrike const& strike) {
+                return std::string("{\"id\":")+std::to_string(strike.id)+
+                    ",\"stormCellId\":"+std::to_string(strike.storm_cell_id)+
+                    ",\"position\":{\"x\":"+
+                    std::to_string(strike.position.x)+
+                    ",\"y\":"+std::to_string(strike.position.y)+
+                    ",\"z\":"+std::to_string(strike.position.z)+"}"+
+                    ",\"timeSeconds\":"+
+                    std::to_string(strike.time_seconds)+
+                    ",\"resolved\":"+boolean(strike.resolved)+
+                    ",\"origin\":{\"x\":"+
+                    std::to_string(strike.origin.x)+
+                    ",\"y\":"+std::to_string(strike.origin.y)+
+                    ",\"z\":"+std::to_string(strike.origin.z)+"}}";
+            };
+            std::string strikes="[";
+            for(auto const& strike:sky_environment_.lightning_strikes()) {
+                if(strikes.size()>1)strikes+=",";
+                strikes+=strike_json(strike);
+            }
+            strikes+="]";
             auto output=std::string("{\"enabled\":")+boolean(cfg.enabled)+
                 ",\"paused\":"+boolean(cfg.paused)+
                 ",\"sun\":"+boolean(cfg.sun)+
@@ -727,18 +866,19 @@ void App::configure_render_script_bindings(ScriptRuntime& runtime) {
                 ",\"moonIllumination\":"+std::to_string(s.moon_illumination)+
                 ",\"daylight\":"+std::to_string(s.daylight)+
                 ",\"cloudOffset\":"+std::to_string(s.cloud_offset)+
+                ",\"cloudProfileActive\":"+boolean(s.cloud_profile_active)+
                 ",\"rainIntensity\":"+std::to_string(s.rain_intensity)+
                 ",\"snowIntensity\":"+std::to_string(s.snow_intensity)+
+                ",\"airTemperatureCelsius\":"+std::to_string(s.air_temperature_celsius)+
+                ",\"relativeHumidity\":"+std::to_string(s.relative_humidity)+
+                ",\"pressureHpa\":"+std::to_string(s.pressure_hpa)+
+                ",\"dewPointCelsius\":"+std::to_string(s.dew_point_celsius)+
+                ",\"atmosphereInfluence\":"+std::to_string(s.atmosphere_influence)+
+                ",\"atmosphereFeatureId\":"+std::to_string(s.atmosphere_feature_id)+
                 ",\"worldSeconds\":"+std::to_string(sky_environment_.wind_frame().seconds)+
                 ",\"lightningFlash\":"+std::to_string(s.lightning_flash)+
-                ",\"lightningStrike\":{\"id\":"+
-                    std::to_string(s.lightning_strike.id)+
-                    ",\"position\":{\"x\":"+
-                    std::to_string(s.lightning_strike.position.x)+
-                    ",\"y\":"+std::to_string(s.lightning_strike.position.y)+
-                    ",\"z\":"+std::to_string(s.lightning_strike.position.z)+"}"+
-                    ",\"timeSeconds\":"+
-                    std::to_string(s.lightning_strike.time_seconds)+"}"+
+                ",\"lightningStrike\":"+strike_json(s.lightning_strike)+
+                ",\"lightningStrikes\":"+strikes+
                 ",\"listenerPosition\":{\"x\":"+
                     std::to_string(sky_environment_.observer().x)+
                     ",\"y\":"+std::to_string(sky_environment_.observer().y)+

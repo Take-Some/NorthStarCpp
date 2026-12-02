@@ -401,8 +401,10 @@ void Renderer::record_ui_overlay(VkCommandBuffer command,std::uint32_t imageInde
     vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_GRAPHICS,ui_pipeline_);
     vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_GRAPHICS,
                             ui_pipeline_layout_,0,1,&ui_descriptor_set_,0,nullptr);
+    auto fx=ui_hover_fx_;
+    fx.reserved=hdr10_output_?1.f:0.f;
     vkCmdPushConstants(command,ui_pipeline_layout_,
-        VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(ui_hover_fx_),&ui_hover_fx_);
+        VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(fx),&fx);
     vkCmdDraw(command,3,1,0,0);
     vkCmdEndRendering(command);
 }

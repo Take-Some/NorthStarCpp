@@ -247,9 +247,11 @@ context.API.render.provider={name:()=>activeRenderProvider};
 context.NorthStar={sceneTypes:{Prefab:context.Prefab},
     modules:{engine:{Keys:{...context.Keys,E:69},
         GamepadButtons:{Interact:1}}}};
-const controllerSource=fs.readFileSync(path.join(__dirname,"..",
-    "engine","northstarcpp","resources","sharedAssets","api",
-    "weapon","weapon.js"),"utf8");
+const controllerSource=["profile_validation.js","weapon.js"].map(name=>
+    fs.readFileSync(path.join(__dirname,"..",
+        "engine","northstarcpp","resources","sharedAssets","api",
+        "weapon",name),"utf8")
+).join("\n");
 const contractsSource=fs.readFileSync(path.join(__dirname,"..",
     "engine","northstarcpp","resources","sharedAssets","api",
     "core","contracts.js"),"utf8");

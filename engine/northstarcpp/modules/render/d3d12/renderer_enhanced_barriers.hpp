@@ -21,6 +21,9 @@ inline EnhancedUsage enhanced_usage(northstarcpp::render::ResourceAccess type) {
     case ResourceAccess::ShaderRead:
         return {D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                 D3D12_BARRIER_LAYOUT_SHADER_RESOURCE};
+    case ResourceAccess::VertexRead:
+        return {D3D12_BARRIER_SYNC_VERTEX_SHADING,
+                D3D12_BARRIER_ACCESS_VERTEX_BUFFER,D3D12_BARRIER_LAYOUT_UNDEFINED};
     case ResourceAccess::StorageRead:
         return {D3D12_BARRIER_SYNC_ALL_SHADING,
                 D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,

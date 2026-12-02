@@ -29,7 +29,7 @@ inline std::size_t append_projected_impact_decals(
     std::vector<vfx::DecalProjectedVertex> projected;
     projected.reserve(max_output_vertices);
     for(auto const& mark:fx.decals().decals()) {
-        if(mark.opacity()<.04f || !mark.position.valid() ||
+        if(mark.footprint || mark.opacity()<.04f || !mark.position.valid() ||
            !mark.normal.valid())continue;
         if(++projectors>max_projectors || output.size()>=max_output_vertices)
             break;

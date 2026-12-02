@@ -136,7 +136,7 @@ inline BakeResult bake(std::vector<Source> const& sources,
                     ids[corner]=bucket.add(triangle[corner]);
                 if(ids[0]==ids[1]||ids[1]==ids[2]||ids[0]==ids[2])
                     continue; // no degenerate triangles after welding
-                if(bucket.indices.size()+3>max_triangle_indices)
+                if(result.source_triangles>=max_triangle_indices/3)
                     throw std::length_error("HLOD triangle budget exceeded");
                 bucket.indices.insert(bucket.indices.end(),ids.begin(),ids.end());
                 ++result.source_triangles;

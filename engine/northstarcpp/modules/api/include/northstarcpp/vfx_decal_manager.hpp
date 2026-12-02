@@ -28,6 +28,8 @@ struct PersistentDecal {
     float width=.09f,height=.09f,depth=.10f;
     float age=0.f,lifetime=180.f;
     std::uint32_t material_id=0,seed=0;
+    Vector3 forward{};
+    bool footprint=false,left=false;
     float opacity() const noexcept {
         if(lifetime<=0.f || age>=lifetime)return 0.f;
         constexpr float fade_seconds=8.f;
@@ -95,6 +97,13 @@ public:
         decals_.push_back(d);
         ++stats_.admitted;
         return d.id;
+    }
+    std::uint64_t add_footprint(Vector3 p,Vector3 n,Vector3 forward,
+        bool left,float lifetime=180.f) {
+        auto id=add(p,n,.13f,.31f,lifetime,9u);
+        auto& mark=decals_.back();
+        mark.footprint=true;mark.left=left;mark.forward=normalize(forward);
+        return id;
     }
     // Integration calls this once per simulation frame, before the render
     // reads decals(). World marks persist even when their muzzle burst ends.

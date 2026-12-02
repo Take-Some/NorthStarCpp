@@ -59,6 +59,7 @@ void RendererState::record_shadow_pass(FramePassContext& context) {
                 }
                 if(!rigid_draws.empty())record_rigid_shadow(cascade);
                 if(!layered_draws.empty())record_layered_rigid_shadow(cascade);
+                record_resident_shadow(cascade);
             }
             commands->RSSetViewports(1,&viewport);
             commands->RSSetScissorRects(1,&scissors);

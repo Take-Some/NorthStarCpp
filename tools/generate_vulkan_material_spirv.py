@@ -25,11 +25,18 @@ SHADER_VARIANTS = (
     ("material.vert", "material_vertex", ()),
     ("material_rigid.vert", "material_rigid_vertex", ()),
     ("material_rigid.vert", "rigid_shadow_vertex", ("NS_RIGID_SHADOW=1",)),
+    ("rigid_shadow_alpha.frag", "rigid_shadow_alpha_fragment", ()),
     ("material.frag", "material_fragment", ()),
+    # Compile the dedicated water MRT variants at build time as well as
+    # embedding their source for authored Material Graph combinations.
+    ("material.frag", "material_water_temporal_fragment", ("NS_WATER_TEMPORAL=1",)),
+    ("material.frag", "material_water_temporal_fragment_csm",
+     ("NS_WATER_TEMPORAL=1", "NS_FORWARD_CSM=1")),
     ("material.frag", "material_gbuffer_fragment", ("NS_GBUFFER=1",)),
     ("material.frag", "material_gbuffer_fragment_v2",
      ("NS_GBUFFER=1", "NS_GBUFFER_V2=1")),
     ("material_skin.comp", "material_skin_compute", ()),
+    ("character_deformation.comp", "character_deformation_compute", ()),
     ("world.vert", "world_vertex", ()),
     ("world.frag", "world_fragment", ()),
     ("world.frag", "world_fragment_csm", ("NS_FORWARD_CSM=1",)),

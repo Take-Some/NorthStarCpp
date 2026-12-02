@@ -17,12 +17,14 @@ inline constexpr std::uint32_t snow=5;
 inline constexpr std::uint32_t stone=6;
 inline constexpr std::uint32_t water=7;
 inline constexpr std::uint32_t wood=8;
-inline constexpr std::uint32_t maximum=wood;
+inline constexpr std::uint32_t sand=9;
+inline constexpr std::uint32_t sand_compact=10;
+inline constexpr std::uint32_t maximum=sand_compact;
 
 inline std::string_view name(std::uint32_t id) noexcept {
-    constexpr std::array<std::string_view,9> labels{
+    constexpr std::array<std::string_view,11> labels{
         "unknown","dirt","grass","metal","mud","snow",
-        "stone","water","wood"};
+        "stone","water","wood","sand","sand_compact"};
     return id<labels.size()?labels[id]:labels[0];
 }
 
@@ -53,7 +55,9 @@ inline std::uint32_t from_material_reference(std::string_view text) {
     if(token("mud"))return mud;
     if(token("snow"))return snow;
     if(token("water"))return water;
-    if(token("dirt")||token("soil")||token("sand"))return dirt;
+    if(token("sand")&&token("compact"))return sand_compact;
+    if(token("sand"))return sand;
+    if(token("dirt")||token("soil"))return dirt;
     if(token("stone")||token("concrete")||token("asphalt")||
        token("road")||token("rock"))return stone;
     return unknown;

@@ -87,6 +87,8 @@ inline std::string material_shader_prefix(const char* bytes,unsigned count,
     result+="#define NS_ALPHA_CUTOFF "+std::to_string(cutoff)+"\n";
     if(!count)return result;
     std::string shader(bytes,bytes+count);
+    // Exact internal variant marker, no arbitrary shader source.
+    if(shader=="#define NS_TERRAIN_SPLAT 1\n")return result+shader;
     std::size_t pos=0;
     unsigned lines=0;
     unsigned ssa_count=0;

@@ -1,11 +1,13 @@
 #include "terrain_physics_bridge.hpp"
 #include <algorithm>
+#include <northstarcpp/terrain_authoring.hpp>
+#include <northstarcpp/physics_surface.hpp>
 #include <set>
 #include <stdexcept>
 namespace northstarcpp {
 TerrainPhysicsBridge::TerrainPhysicsBridge(world::TerrainConfig cfg,
     std::shared_ptr<const world::TerrainEditDocument> edits)
-    :streamer_(cfg,std::move(edits)){}
+    :streamer_(cfg,edits),edits_(std::move(edits)),provider_(cfg,edits_){}
 world::TerrainDelta TerrainPhysicsBridge::update(
     PhysicsScene& physics,world::Vec3d camera,world::Vec3d velocity) {
     if(!physics.supports_streamed_terrain())
@@ -51,8 +53,24 @@ void TerrainPhysicsBridge::apply_delta(PhysicsScene& physics,
         vertices.reserve(part.collision.vertices.size());
         for(auto const& xyz:part.collision.vertices)
             vertices.push_back({xyz.x,xyz.y,xyz.z});
+        std::vector<std::uint32_t> materials;
+        if(edits_) {
+            std::array<std::uint32_t,4> ids{};
+            for(std::size_t i=0;i<4;++i)
+                ids[i]=physics_surface::from_material_reference(edits_->materials()[i]);
+            auto const& ix=part.collision.indices;
+            materials.reserve(ix.size()/3);
+            for(std::size_t i=0;i+2<ix.size();i+=3) {
+                auto const& a=vertices.at(ix[i]);auto const& b=vertices.at(ix[i+1]);
+                auto const& c=vertices.at(ix[i+2]);
+                auto const local=provider_.world_to_local((double(a.x)+b.x+c.x)/3.,
+                                                           (double(a.z)+b.z+c.z)/3.);
+                auto const w=edits_->weights(local.x,local.z);
+                materials.push_back(ids[std::max_element(w.begin(),w.end())-w.begin()]);
+            }
+        }
         physics.upsert_terrain_chunk(part.key.x,part.key.z,
-                                    vertices,part.collision.indices);
+                                    vertices,part.collision.indices,materials);
         if(!existing)loaded_.push_back(part.key);
         physics_changed=true;
     }

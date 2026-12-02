@@ -34,7 +34,10 @@ typedef struct NorthStarMaterialTimingReport {
 typedef struct NorthStarRenderMaterialTimingApi {
     uint32_t abi_version;
     uint32_t struct_size;
-    // Explicit diagnostic readback may synchronize with the GPU.
+    // Returns the latest completed snapshot; valid is zero before one exists
+    // or after a completed frame with no measured draws. Scope metadata must
+    // describe the same submission as its query values. A provider may wait;
+    // polling providers can return the prior snapshot while work is pending.
     int (*read)(void* renderer,NorthStarMaterialTimingReport* result);
 } NorthStarRenderMaterialTimingApi;
 #ifdef __cplusplus

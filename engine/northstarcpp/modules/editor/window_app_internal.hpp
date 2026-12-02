@@ -55,9 +55,14 @@
 #include <northstarcpp/input_actions_xml.hpp>
 #include <northstarcpp/ai_controller.hpp>
 #include <northstarcpp/navigation_navmesh.hpp>
+#include <northstarcpp/navigation_waypoints.hpp>
 #include <northstarcpp/navigation_work_budget.hpp>
 #include <northstarcpp/navigation_crowd.hpp>
 #include <northstarcpp/navigation_formation.hpp>
+#include <northstarcpp/navigation_groups.hpp>
+#include <northstarcpp/navigation_trail.hpp>
+#include <northstarcpp/navigation_agent.hpp>
+#include <northstarcpp/npc_visual_facing.hpp>
 #include <northstarcpp/player_animation_controller.hpp>
 #include <northstarcpp/fps_game.hpp>
 #include <northstarcpp/fps_weapon_effects.hpp>
@@ -432,7 +437,9 @@ public:
                         startup_report_->info("startup.logos",
                             std::string("enabled=")+
                             (startup_intro_.playing()?"true":"false")+
-                            " provider="+graphics->renderer_provider_name());
+                            " provider="+graphics->renderer_provider_name()+
+                                " logos="+std::to_string(startup_intro_.config().cards.size())+
+                                " duration_ms="+std::to_string(startup_intro_.total_duration_ms()));
                 } catch(std::exception const& e) {
                     startup_intro_audio_.reset();
                     startup_intro_.finish();

@@ -203,6 +203,93 @@ int main() {
         wrapped.advance(.5);
         check(std::abs(wrapped.snapshot().flow_phase-after_wrap.flow_phase-.10)<1.e-9,
               "Cloud flow must integrate the current wind speed");
+        // A short weather transition must not lose most of its advection when
+        // it completes within a long caller tick. The known smoothstep fade
+        // integral anchors this check independently of the integration code.
+        for(double gustiness:{0.,.65}) {
+            SkySettings changing{};
+            changing.enabled=true;
+            changing.wind_gustiness=gustiness;
+            changing.day_of_year=365;
+            changing.day_length_seconds=30.;
+            changing.time_of_day=23.99;
+            SkyEnvironment coarse{changing},fine{changing},finer{changing};
+            auto ticks=[](SkyEnvironment& env,int count,int rate) {
+                for(int i=0;i<count;++i)env.advance(1./rate);
+            };
+            auto same_motion=[](SkySnapshot const& a,SkySnapshot const& b,double tolerance) {
+                check(std::abs(a.flow_phase-b.flow_phase)<tolerance &&
+                      std::abs(a.wind_offset_x_m-b.wind_offset_x_m)<tolerance &&
+                      std::abs(a.wind_offset_z_m-b.wind_offset_z_m)<tolerance,
+                      "Cloud advection depends on the caller timestep during weather fades");
+                check(std::abs(a.settings.cloud_coverage-b.settings.cloud_coverage)<1.e-10 &&
+                      std::abs(a.rain_intensity-b.rain_intensity)<1.e-10,
+                      "Weather evolution diverged from the cloud integration clock");
+            };
+            coarse.set_weather_preset("storm",.1);
+            fine.set_weather_preset("storm",.1);
+            finer.set_weather_preset("storm",.1);
+            coarse.advance(1.);ticks(fine,60,60);ticks(finer,120,120);
+            check(std::abs(coarse.snapshot().flow_phase-.05585)<1.e-10,
+                  "A short storm fade lost integrated cloud movement after a hitch");
+            same_motion(coarse.snapshot(),fine.snapshot(),1.e-9);
+            same_motion(coarse.snapshot(),finer.snapshot(),2.e-4);
+            check(coarse.settings().day_of_year==1 && fine.settings().day_of_year==1 &&
+                  std::abs(coarse.settings().time_of_day-.79)<1.e-10 &&
+                  std::abs(coarse.settings().time_of_day-fine.settings().time_of_day)<1.e-10,
+                  "Bounded sky integration changed calendar rollover");
+
+            coarse.set_weather_preset("clear",.4);
+            fine.set_weather_preset("clear",.4);
+            coarse.advance(.1);ticks(fine,6,60);
+            const auto retarget_start=coarse.snapshot();
+            coarse.set_weather_preset("rain",.05);
+            fine.set_weather_preset("rain",.05);
+            check(std::abs(coarse.snapshot().settings.cloud_coverage-
+                           retarget_start.settings.cloud_coverage)<1.e-10 &&
+                  coarse.snapshot().flow_phase==retarget_start.flow_phase,
+                  "Retargeting weather teleported the existing cloud state");
+            coarse.advance(.5);ticks(fine,30,60);
+            same_motion(coarse.snapshot(),fine.snapshot(),1.e-9);
+            coarse.clear_weather_preset(.1);fine.clear_weather_preset(.1);
+            coarse.advance(.5);ticks(fine,30,60);
+            same_motion(coarse.snapshot(),fine.snapshot(),1.e-9);
+            check(!coarse.weather().active() && !fine.weather().active(),
+                  "A completed weather clear left an active override");
+            auto freeze=coarse.settings();freeze.paused=true;coarse.configure(freeze);
+            const auto stopped=coarse.snapshot();coarse.advance(1.);
+            same_motion(coarse.snapshot(),stopped,1.e-12);
+        }
+        // Both lightning paths must retain each event once, at the same world
+        // time, when one caller tick contains many atmosphere/charge steps.
+        for(bool spatial:{false,true}) {
+            SkySettings lightning_settings{};lightning_settings.enabled=true;
+            SkyEnvironment coarse{lightning_settings},fine{lightning_settings};
+            if(spatial) {
+                SkyAtmosphereFeature cell{};cell.id=7;
+                cell.velocity_x=12.;cell.velocity_z=-4.;
+                coarse.configure_atmosphere({cell});fine.configure_atmosphere({cell});
+            }else {
+                coarse.set_weather_preset("storm");fine.set_weather_preset("storm");
+            }
+            for(int second=0;second<20;++second) {
+                coarse.advance(1.);
+                for(int i=0;i<60;++i)fine.advance(1./60.);
+                auto const& a=coarse.lightning_strikes();
+                auto const& b=fine.lightning_strikes();
+                check(a.size()==b.size(),"Sky substeps lost or duplicated lightning events");
+                for(std::size_t i=0;i<a.size();++i)
+                    check(a[i].id==b[i].id && a[i].storm_cell_id==b[i].storm_cell_id &&
+                          std::abs(a[i].time_seconds-b[i].time_seconds)<1.e-10 &&
+                          std::abs(a[i].origin.x-b[i].origin.x)<1.e-10 &&
+                          std::abs(a[i].origin.z-b[i].origin.z)<1.e-10 &&
+                          (i==0 || a[i-1].id<a[i].id),
+                          "Sky substeps changed lightning identity, source or timestamp");
+            }
+            check(coarse.lightning_strike().id>0 &&
+                  coarse.lightning_strike().id==fine.lightning_strike().id,
+                  "Lightning regression did not produce matching discharges");
+        }
         // Spatial sampling shares the weather blend and world clock.
         SkyWorldPoint station{150.,0.,-50.};
         wrapped.set_observer(station);

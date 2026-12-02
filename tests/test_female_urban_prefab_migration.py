@@ -41,8 +41,11 @@ class NativeFemalePrefabMigrationTest(unittest.TestCase):
         for role in ("model","skeleton","material","textures","animationLibrary"):
             self.assertTrue((SHARED/resources.get(role)).is_file(),role)
         clips=library.findall("Animation")
-        self.assertEqual(len(clips),12)
-        self.assertEqual({e.get("name") for e in clips},{"idle","walk","walk_backward","run","sprint","jump","fall","land_soft","land_medium","land_hard","walk_talk_back","walk_talk_right"})
+        names={e.get("name") for e in clips}
+        self.assertEqual(len(names),len(clips))
+        self.assertTrue({"idle","walk","walk_backward","run","sprint","jump","fall","land_soft","land_medium","land_hard","walk_talk_back","walk_talk_right"} <= names)
+        from tools.qa.extend_cp77_crowd_motion import CANDIDATES
+        self.assertTrue(set(CANDIDATES) <= names)
         for clip in clips:self.assertTrue((SHARED/clip.get("source")).is_file())
         prefab=(SHARED/NEW_PREFAB.decode()).read_text("utf8")
         self.assertIn(NEW_MODEL.decode(),prefab)

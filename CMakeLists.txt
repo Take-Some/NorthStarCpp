@@ -47,7 +47,13 @@ if(BUILD_TESTING)
                 engine_api_navigation_smoke
                 engine_api_three_layer_parity_smoke
                 engine_api_lifecycle_smoke
+                engine_api_event_timer_regression
+                engine_api_script_lifetime_smoke
+                engine_api_factory_ownership_smoke
+                engine_api_contract_freshness_smoke
+                engine_api_contract_scanner_smoke
                 engine_api_spatial_contract_smoke
+                weapon_profile_validation_smoke
                 native_female_character_prefab_smoke)
             add_test(NAME northstarcpp_${_sdk_gate}
                 COMMAND "${NORTHSTARCPP_NODE_EXECUTABLE}"
@@ -57,15 +63,33 @@ if(BUILD_TESTING)
         endforeach()
     endif()
     if(Python3_Interpreter_FOUND)
+        add_test(NAME northstarcpp_wardrobe_catalog_emitter
+            COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/test_wardrobe_catalog_emitter.py")
+        set_tests_properties(northstarcpp_wardrobe_catalog_emitter PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 30)
         if(WIN32)
-            add_test(NAME northstarcpp_player_sdk_three_layer_runtime
+            add_test(NAME northstarcpp_player_cloud_profile_runtime
+            COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/player_cloud_profile_runtime_smoke.py"
+                "$<TARGET_FILE:northstarcpp_player>"
+                "$<TARGET_FILE:northstarcpp_physics_jolt>")
+        set_tests_properties(northstarcpp_player_cloud_profile_runtime PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 45)
+        add_test(NAME northstarcpp_player_sdk_three_layer_runtime
                 COMMAND "${Python3_EXECUTABLE}"
                     "${PROJECT_SOURCE_DIR}/tests/player_sdk_three_layer_runtime_smoke.py"
                     "$<TARGET_FILE:northstarcpp_player>"
-                    "$<TARGET_FILE:northstarcpp_physics_jolt>"
-                    "${NORTHSTARCPP_PROJECTS_ROOT}/CharacterSwitchLab/main.nscn")
+                    "$<TARGET_FILE:northstarcpp_physics_jolt>")
             set_tests_properties(northstarcpp_player_sdk_three_layer_runtime PROPERTIES
-                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 35)
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 45)
+            add_test(NAME northstarcpp_npc_navigation_runtime
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${PROJECT_SOURCE_DIR}/tests/player_npc_navigation_runtime_smoke.py"
+                    "$<TARGET_FILE:northstarcpp_player>"
+                    "$<TARGET_FILE:northstarcpp_physics_jolt>")
+            set_tests_properties(northstarcpp_npc_navigation_runtime PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 40)
         endif()
         add_test(NAME northstarcpp_architecture_layout
             COMMAND "${Python3_EXECUTABLE}"
@@ -270,6 +294,16 @@ if(WIN32)
             COMMAND northstarcpp_navigation_crowd_smoke)
         add_test(NAME northstarcpp_navigation_navmesh
             COMMAND northstarcpp_navigation_navmesh_smoke)
+        foreach(_npc_test IN ITEMS navigation_groups navigation_trail navigation_agent)
+            add_executable(northstarcpp_${_npc_test}_smoke
+                tests/${_npc_test}_smoke.cpp)
+            target_link_libraries(northstarcpp_${_npc_test}_smoke PRIVATE
+                northstarcpp_math northstarcpp_core)
+            target_compile_definitions(northstarcpp_${_npc_test}_smoke PRIVATE
+                NORTHSTARCPP_STATIC_LIBRARIES NORTHSTARCPP_STANDALONE_MATH)
+            add_test(NAME northstarcpp_${_npc_test}
+                COMMAND northstarcpp_${_npc_test}_smoke)
+        endforeach()
         add_test(NAME northstarcpp_gameplay_framework
             COMMAND northstarcpp_gameplay_framework_smoke)
     endif()

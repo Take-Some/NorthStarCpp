@@ -1,0 +1,49 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "nomad_full_gear",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/nomad_full_gear/models/nomad_full_gear.ydd",
+  "sourceMeshes": [
+    "h1_002_pwa_hat__headcap",
+    "i1_075_wa_neck__scarf_rogue",
+    "i1_020_pwa_neck__goggles"
+  ],
+  "materialLibrary": "characters/accessories/nomad_full_gear/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/nomad_full_gear/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "cap_player",
+    "scarf_rogue",
+    "goggles_nomad"
+  ],
+  "vertices": 5031,
+  "triangles": 7258,
+  "sections": 3,
+  "source_materials": {
+    "cap_player": {
+      "setup": "ml_h1_002_ma_hat__headcap",
+      "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+      "normal": "base\\characters\\garment\\corp_trauma\\unique_trauma\\head\\h1_002_hat__headcap\\textures\\h1_002_ma_hat__headcap_n01.xbm"
+    },
+    "scarf_rogue": {
+      "setup": "ml_i1_075_wa_neck__scarf_rogue",
+      "original_template": "base\\surfaces\\materials\\fabric\\denim\\denim_clean_01_30.mltemplate",
+      "normal": "base\\characters\\main_npc\\rogue\\textures\\i1_004_wa_neck__rogue_scarf_n01.xbm"
+    },
+    "goggles_nomad": {
+      "setup": "ml_i1_020_wa_neck__goggles",
+      "original_template": "base\\surfaces\\materials\\plastic\\rubber_bumper\\rubber_bumper_damaged_01_300.mltemplate",
+      "normal": "base\\characters\\garment\\gang_nomad\\item\\i1_020_neck__goggles\\textures\\i1_020_wa_neck__goggles_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/nomad_full_gear/models/nomad_full_gear.ydd": "46b71271473369c9912051be15cbcf3147fc3c0de119dfe92da984d2ec3cfaa6",
+    "characters/accessories/nomad_full_gear/materials/appearance.ymat.xml": "3a40f3780e93c2e644b8bd23da6d76e6af329f7ad2c3fe5312e2c9c8e9af3a1d",
+    "characters/accessories/nomad_full_gear/materials/appearance.ymat": "cd94cfd4e91cd456ed4b90f6aa5f910fbee38fef0c039cc2d25df748b20cc2dd",
+    "characters/accessories/nomad_full_gear/textures/appearance.ytd": "557e6f112b2bf7c368b1f1317e07c2e1a2d280a3ba914d15719e0102ed927788",
+    "characters/accessories/nomad_full_gear/models/nomad_full_gear.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

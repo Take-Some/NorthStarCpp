@@ -1,12 +1,12 @@
     class Particles {
         static available(effect = "weapon.muzzle") {
             if(effect==="weapon.muzzle")
-                return typeof engine.weaponfx?.effects?.emitShot==="function";
+                return Capabilities.has("particles.muzzle");
             if(effect==="weapon.impact")
-                return typeof engine.weaponfx?.effects?.emitImpact==="function";
+                return Capabilities.has("particles.impact");
             if(effect==="weapon.tracer")
-                return typeof engine.weaponfx?.effects?.emitTracer==="function";
-            return typeof engine.particles?.emit==="function";
+                return Capabilities.has("particles.tracer");
+            return Capabilities.has("particles.emit");
         }
         static emit(effect, {position,direction={x:0,y:1,z:0},normal=null,end=null,surface="unknown",scale=1} = {}) {
             if (typeof effect !== "string" ||

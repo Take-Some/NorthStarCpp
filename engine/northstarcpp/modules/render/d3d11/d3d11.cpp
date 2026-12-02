@@ -2,6 +2,7 @@
 #include "../../shared/frame_memory_counters.hpp"
 #include "renderer_private.hpp"
 #include <northstarcpp/render_features_api.h>
+#include <northstarcpp/render_capture_api.h>
 #include <northstarcpp/render_device_api.h>
 #include <northstarcpp/render_pick_api.h>
 #include <northstarcpp/render_lights_api.h>
@@ -85,6 +86,23 @@ int set_native_gpu_skinning(void* renderer,
 }
 const NorthStarRenderSkinnedMaterialsApi skinned_materials_api{
     NORTHSTARCPP_RENDER_SKINNED_MATERIALS_ABI,set_native_gpu_skinning};
+int resident_begin(void* r){return guarded([&]{if(!r)throw std::invalid_argument("Missing renderer");static_cast<Renderer*>(r)->resident_begin();});}
+int resident_has(void* r,uint64_t key){return r&&static_cast<Renderer*>(r)->resident_has(key);}
+int resident_register(void* r,NorthStarDeformMesh const* m){return guarded([&]{if(!r||!m)throw std::invalid_argument("Missing mesh");static_cast<Renderer*>(r)->resident_register(*m);});}
+int resident_register_skin(void* r,NorthStarResidentSkinMesh const* m){return guarded([&]{if(!r||!m)throw std::invalid_argument("Missing resident skin mesh");static_cast<Renderer*>(r)->resident_register_skin(*m);});}
+const NorthStarRenderResidentSkinApi resident_skin_api{NORTHSTARCPP_RENDER_RESIDENT_SKIN_ABI,sizeof(NorthStarRenderResidentSkinApi),resident_register_skin};
+int resident_submit(void* r,NorthStarDeformPose const* p){return guarded([&]{if(!r||!p)throw std::invalid_argument("Missing pose");static_cast<Renderer*>(r)->resident_submit(*p);});}
+int resident_stats(void* r,NorthStarDeformStats* s){return guarded([&]{if(!r||!s)throw std::invalid_argument("Missing stats");auto& v=*static_cast<Renderer*>(r);*s=v.resident_stats;s->active_instances=uint32_t(v.resident_active.size());s->resident_meshes=uint32_t(v.resident_meshes.size());});}
+
+int capture_request(void* r){return guarded([&]{if(!r)throw std::invalid_argument("Missing capture renderer");auto& v=*static_cast<Renderer*>(r);v.resident_capture_pixels.clear();v.resident_capture_requested=true;});}
+int capture_read(void* r,uint8_t* pixels,uint32_t capacity,uint32_t* w,uint32_t* h){
+ return guarded([&]{if(!r||!w||!h)throw std::invalid_argument("Invalid capture query");auto& v=*static_cast<Renderer*>(r);
+ if(v.resident_capture_pixels.empty())throw std::runtime_error("No captured frame");
+ *w=v.resident_capture_w;*h=v.resident_capture_h;
+ if(pixels){if(capacity<v.resident_capture_pixels.size())throw std::invalid_argument("Capture capacity");std::memcpy(pixels,v.resident_capture_pixels.data(),v.resident_capture_pixels.size());}});
+}
+const NorthStarRenderCaptureApi capture_api{NORTHSTARCPP_RENDER_CAPTURE_ABI,sizeof(NorthStarRenderCaptureApi),capture_request,capture_read};
+const NorthStarRenderDeformationApi resident_api{NORTHSTARCPP_RENDER_DEFORMATION_ABI,sizeof(NorthStarRenderDeformationApi),resident_begin,resident_has,resident_register,resident_submit,resident_stats};
 int set_render_triangles(void* renderer,
                          NorthStarRenderTriangleVertex const* vertices,std::uint32_t count)
 {
@@ -238,6 +256,21 @@ extern "C" const NorthStarModule* northstar_module_query(uint32_t host,
             &lights_api,last_error};
         return match(ext,host,capability,version);
     }
+    if(version==NORTHSTARCPP_RENDER_CAPTURE_MODULE_ABI){
+        static const NorthStarModule ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "Direct3D 11","5.7.0",NORTHSTARCPP_RENDER_CAPTURE_MODULE_ABI,sizeof(capture_api),&capture_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_RESIDENT_SKIN_MODULE_ABI){
+        static const NorthStarModule extension{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "Direct3D 11","5.7.0",NORTHSTARCPP_RENDER_RESIDENT_SKIN_MODULE_ABI,sizeof(resident_skin_api),&resident_skin_api,last_error};
+        return match(extension,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_DEFORMATION_MODULE_ABI){
+        static const NorthStarModule extension{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "Direct3D 11","5.7.0",NORTHSTARCPP_RENDER_DEFORMATION_MODULE_ABI,sizeof(resident_api),&resident_api,last_error};
+        return match(extension,host,capability,version);
+    }
     if (version == NORTHSTARCPP_RENDER_SKINNED_MATERIALS_MODULE_ABI) {
         static NorthStarModule const extension{sizeof(NorthStarModule),
             NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
@@ -341,4 +374,22 @@ extern "C" NORTHSTARCPP_MODULE_EXPORT const NorthStarRenderEditorGridApi*
 northstar_render_get_editor_grid_api(uint32_t requested_version) {
     return requested_version==NORTHSTARCPP_RENDER_EDITOR_GRID_ABI?
         &editor_grid_api:nullptr;
+}
+
+extern "C" NORTHSTARCPP_MODULE_EXPORT int northstar_render_qa_deformation_readback(
+    void* renderer,uint64_t entity,NorthStarMaterialVertex* vertices,uint32_t count){
+    return guarded([&]{
+        if(!std::getenv("NORTHSTARCPP_QA_DEFORMATION_READBACK")||!renderer||!vertices)
+            throw std::invalid_argument("Deformation QA readback not enabled");
+        static_cast<Renderer*>(renderer)->resident_readback(entity,vertices,count,false);
+    });
+}
+
+extern "C" NORTHSTARCPP_MODULE_EXPORT int northstar_render_qa_deformation_previous(
+    void* renderer,uint64_t entity,NorthStarMaterialVertex* vertices,uint32_t count){
+    return guarded([&]{
+        if(!std::getenv("NORTHSTARCPP_QA_DEFORMATION_READBACK")||!renderer||!vertices)
+            throw std::invalid_argument("Deformation QA readback not enabled");
+        static_cast<Renderer*>(renderer)->resident_readback(entity,vertices,count,true);
+    });
 }

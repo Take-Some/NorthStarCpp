@@ -120,6 +120,8 @@ void RendererState::set_material_batches(NorthStarMaterialBatch const* batches,U
             frame_memory::reserve(vertices,required_vertices);
         std::vector<MaterialDraw> draws;
         std::vector<MaterialTextureUpload> pending;
+        if(fence->GetCompletedValue()==UINT64_MAX)
+            std::fprintf(stderr,"D3D12 device removed reason=0x%08lx\n",static_cast<unsigned long>(device->GetDeviceRemovedReason()));
         UploadPages::Batch uploads(upload_pages,device.Get(),fence->GetCompletedValue());
         frame_memory::reserve(draws,count);
         // One-call cache: repeated YDR sections share a texture handle.
@@ -137,7 +139,7 @@ void RendererState::set_material_batches(NorthStarMaterialBatch const* batches,U
                       std::begin(draw.params.base_color));
             draw.params.factors[0]=input.roughness;
             draw.params.factors[1]=input.metallic;
-            draw.params.factors[2]=input.unlit?1.f:0.f;
+            draw.params.factors[2]=input.unlit?1.f:0.f;draw.params.factors[3]=float(northstar_material_shading_model(input.reserved));
             for(unsigned slot=0;slot<5;++slot) {
                 auto const& texture=input.textures[slot];
                 if(!texture.rgba8&&!texture.width&&!texture.height&&!texture.data_bytes)

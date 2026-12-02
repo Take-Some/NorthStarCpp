@@ -14,9 +14,11 @@ let native={
     sunIntensity:1,moonIntensity:.25,starDensity:.55,
     sunDirection:{x:0,y:1,z:0},moonDirection:{x:0,y:-1,z:0},
     sunElevationDegrees:90,moonElevationDegrees:-90,
-    daylight:1,cloudOffset:0,revision:0
+    daylight:1,cloudOffset:0,cloudProfileActive:false,revision:0
 };
 const records=[];
+let cloudProfileXml=null;
+let cloudProfileError=null;
 const context={engine:{render:{sky:{
     configure(json) {
         records.push(["configure",json]);
@@ -27,7 +29,10 @@ const context={engine:{render:{sky:{
         records.push(["time",hour]);
         native.timeOfDay=hour;return true;
     },
-    reset() {native.enabled=false;native.revision++;return true;},
+    reset() {
+        native.enabled=false;native.cloudProfileActive=false;
+        cloudProfileXml=null;native.revision++;return true;
+    },
     advance(seconds) {
         records.push(["advance",seconds]);
         if(!native.paused)
@@ -50,6 +55,21 @@ const context={engine:{render:{sky:{
     clearTimeCycleModifier(seconds) {
         records.push(["clearModifier",seconds]);
         native.timeCycleModifierActive=false;
+        return true;
+    },
+    configureCloudProfile(xml) {
+        records.push(["cloudProfile",xml]);
+        if(cloudProfileError)throw cloudProfileError;
+        cloudProfileXml=xml;native.cloudProfileActive=true;native.revision++;
+        return true;
+    },
+    exportCloudProfile() {
+        records.push(["exportCloudProfile"]);
+        return cloudProfileXml;
+    },
+    clearCloudProfile() {
+        records.push(["clearCloudProfile"]);
+        cloudProfileXml=null;native.cloudProfileActive=false;native.revision++;
         return true;
     },
     windAt(x,y,z) {
@@ -95,6 +115,49 @@ assert.equal(Sky.state().cloudCoverage,.65);
 assert.equal(Sky.state().cloudSpeed,.02);
 API.render.sky.setClouds(.23);
 assert.equal(Sky.state().cloudCoverage,.23);
+assert.equal(Sky.exportCloudProfile(),null,"Procedural clouds have no authored XML");
+const authoredCloudXml=`<?xml version="1.0"?>
+<cloudProfile version="1">
+  <layer band="low" enabled="true" bottomKm="1.8" topKm="4.6" coverage="0.41"/>
+  <layer band="cirrus" enabled="false" bottomKm="7" topKm="8" coverage="0.25"/>
+</cloudProfile>`;
+const beforeCloudRevision=Sky.state().revision;
+const cloudState=API.sky.configureCloudProfile(authoredCloudXml);
+assert.equal(cloudState.cloudProfileActive,true);
+assert.ok(Object.isFrozen(cloudState));
+assert.ok(cloudState.revision>beforeCloudRevision);
+assert.deepEqual(records.at(-1),["cloudProfile",authoredCloudXml],
+    "The XML string must reach the native bridge without double JSON encoding");
+assert.equal(API.render.sky.exportCloudProfile(),authoredCloudXml);
+Sky.setCloudCoverage(.91);
+assert.equal(Sky.exportCloudProfile(),authoredCloudXml,
+    "Export must read authoring data rather than current weather coverage");
+const beforeInvalidCloud=records.length;
+assert.throws(()=>Sky.configureCloudProfile({xml:authoredCloudXml}),{name:"TypeError"});
+assert.throws(()=>Sky.configureCloudProfile(""),{name:"RangeError"});
+assert.throws(()=>Sky.configureCloudProfile(" \n\t"),{name:"RangeError"});
+assert.throws(()=>Sky.configureCloudProfile("x".repeat(65537)),{name:"RangeError"});
+assert.throws(()=>Sky.configureCloudProfile("é".repeat(32769)),{name:"RangeError"});
+assert.throws(()=>Sky.configureCloudProfile("☁".repeat(21846)),{name:"RangeError"});
+assert.throws(()=>Sky.configureCloudProfile("🌧".repeat(16385)),{name:"RangeError"});
+assert.equal(records.length,beforeInvalidCloud,
+    "Invalid or oversized XML must be rejected before calling native code");
+cloudProfileError=new Error("Native cloud parser rejected future version");
+const beforeFailedRevision=Sky.state().revision;
+assert.throws(()=>Sky.configureCloudProfile('<cloudProfile version="2"/>'),
+    error=>error===cloudProfileError,"Native validation errors must propagate");
+assert.equal(Sky.state().revision,beforeFailedRevision);
+assert.equal(Sky.exportCloudProfile(),authoredCloudXml);
+cloudProfileError=null;
+const clearedCloud=API.render.sky.clearCloudProfile();
+assert.equal(clearedCloud.cloudProfileActive,false);
+assert.ok(Object.isFrozen(clearedCloud));
+assert.equal(Sky.exportCloudProfile(),null);
+// The byte limit is inclusive; whitespace padding remains native-parser input.
+const boundaryCloudXml=authoredCloudXml+" ".repeat(65536-authoredCloudXml.length);
+Sky.configureCloudProfile(boundaryCloudXml);
+assert.equal(Sky.exportCloudProfile(),boundaryCloudXml);
+Sky.configureCloudProfile(authoredCloudXml);
 API.render.sky.setSun({intensity:1.5});
 assert.equal(Sky.state().sunIntensity,1.5);
 API.render.sky.setMoon({phase:.4,intensity:.7});
@@ -156,4 +219,6 @@ assert.throws(()=>Sky.configure({drawable:123}),{name:"TypeError"});
 assert.throws(()=>Sky.configure({preset:123}),{name:"TypeError"});
 Sky.reset();
 assert.equal(Sky.state().enabled,false);
-console.log("PASS engine.render.sky JS: registry, native bridge, clock, cloud, pause, immutable state, validation");
+assert.equal(Sky.state().cloudProfileActive,false);
+assert.equal(Sky.exportCloudProfile(),null);
+console.log("PASS engine.render.sky JS: registry, native bridge, clock, cloud persistence, UTF-8 limits, pause, immutable state, validation");

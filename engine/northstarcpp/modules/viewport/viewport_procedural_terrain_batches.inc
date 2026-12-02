@@ -1,7 +1,5 @@
     // Terrain geometry and Jolt physics use the same streamed height samples.
-    // Authoring's four YMAT slots are preserved in rendering as stable,
-    // weight-selected triangle material batches. This is an explicit
-    // intermediate path until native per-pixel GPU splat interpolation lands.
+    // Continuous four-layer PBR material blending via a canonical GPU mask.
     if(terrain_chunks && !terrain_chunks->empty()) {
         current_pick_entity=0;
         // A Landscape is visible and editable without requiring a YMAT.
@@ -54,67 +52,51 @@
                     "[WARN] [terrain.render] Untextured debug terrain reached triangle budget; assign a YMAT for large worlds\n");
         }
         if(!terrain_material.empty()) {
-        std::array<std::string,4> refs{};
-        for(std::size_t i=0;i<refs.size();++i)
-            refs[i]=terrain_material_layers[i].empty()
-                ?terrain_material:terrain_material_layers[i];
-        const bool use_layers=std::any_of(refs.begin()+1,refs.end(),
-            [&](std::string const& s){return s!=refs[0];});
-        // Warm all batch records before taking pointers: frame scratch stores
-        // them in a vector and may reallocate as new materials are inserted.
-        for(auto const& ref:refs)material_vertices(ref);
-        std::array<std::vector<NorthStarMaterialVertex>*,4> destinations{};
-        for(std::size_t i=0;i<refs.size();++i)
-            destinations[i]=&material_vertices(refs[i]);
-        for(auto const& [key,chunk]:*terrain_chunks) {
-            auto const& m=chunk.render;
-            auto const anchor=chunk.anchor;
-            const bool has_weights=use_layers &&
-                chunk.surface_weights.size()==m.vertices.size();
-            for(std::size_t index=0;index+2<m.indices.size();index+=3) {
-                std::array<std::uint32_t,3> tri{
-                    m.indices[index],m.indices[index+1],m.indices[index+2]};
-                for(auto id:tri)if(id>=m.vertices.size())
-                    throw std::runtime_error("Streamed terrain index outside render mesh");
-                std::size_t layer=0;
-                if(has_weights) {
-                    std::array<float,4> w{};
-                    for(auto id:tri)
-                        for(std::size_t ch=0;ch<4;++ch)
-                            w[ch]+=std::clamp(chunk.surface_weights[id][ch],0.f,1.f)/3.f;
-                    // Spatially stable stochastic selection reduces abrupt
-                    // borders while respecting painted layer coverage. True
-                    // bilinear per-pixel GPU splat remains a separate feature.
-                    auto const& a=m.vertices[tri[0]].position;
-                    auto const& b=m.vertices[tri[1]].position;
-                    auto const& c=m.vertices[tri[2]].position;
-                    auto const ix=static_cast<std::int64_t>(
-                        std::floor((anchor.x+(a.x+b.x+c.x)/3.)*8.));
-                    auto const iz=static_cast<std::int64_t>(
-                        std::floor((anchor.z+(a.z+b.z+c.z)/3.)*8.));
-                    std::uint32_t h=static_cast<std::uint32_t>(ix)*0x9e3779b1u ^
-                                    static_cast<std::uint32_t>(iz)*0x85ebca6bu ^
-                                    0x4a3f13b9u;
-                    h^=h>>16;h*=0x7feb352du;h^=h>>15;
-                    h*=0x846ca68bu;h^=h>>16;
-                    float draw=static_cast<float>(h)/4294967296.f;
-                    for(std::size_t ch=0;ch<3;++ch) {
-                        draw-=w[ch];
-                        if(draw<=0.f) {layer=ch;break;}
-                        layer=3;
+            std::array<std::string,4> refs{};
+            for(std::size_t i=0;i<refs.size();++i)
+                refs[i]=terrain_material_layers[i].empty()?terrain_material:terrain_material_layers[i];
+            const bool layered=std::any_of(refs.begin()+1,refs.end(),
+                [&](std::string const& ref){return ref!=refs[0];});
+            auto layout=viewport_detail::terrain_splat_layout(*terrain_chunks);
+            std::string ref=refs[0];
+            bool gpu_splat=layered&&layout.q&&state->material_api_v2&&state->project_assets;
+            if(gpu_splat) {
+                auto& cache=state->cached_materials;
+                const auto* key=viewport_detail::terrain_splat_key;
+                auto found=cache.find(key);
+                if(found==cache.end()||state->terrain_splat_refs!=refs) {
+                    MaterialLoadSession loader(*state->project_assets);
+                    std::array<MaterialDefinition const*,4> layers{};
+                    for(std::size_t i=0;i<refs.size();++i) {
+                        auto at=cache.find(refs[i]);
+                        if(at==cache.end())at=cache.emplace(refs[i],loader.load(refs[i])).first;
+                        layers[i]=&at->second;
                     }
+                    auto material=viewport_detail::make_terrain_splat(layers);
+                    material.textures[3]=viewport_detail::terrain_splat_mask(*terrain_chunks,layout);
+                    cache.insert_or_assign(key,std::move(material));
+                    state->terrain_splat_refs=refs;
+                    state->terrain_splat_signature=layout.hash;
+                }else if(state->terrain_splat_signature!=layout.hash) {
+                    found->second.textures[3]=viewport_detail::terrain_splat_mask(*terrain_chunks,layout);
+                    state->terrain_splat_signature=layout.hash;
                 }
-                auto& dst=*destinations[layer];
-                for(auto id:tri) {
+                ref=key;
+            }
+            auto& dst=material_vertices(ref);
+            for(auto const& [key,chunk]:*terrain_chunks) {
+                auto const& m=chunk.render;
+                auto const anchor=chunk.anchor;
+                for(auto id:m.indices) {
+                    if(id>=m.vertices.size())throw std::runtime_error("Streamed terrain index outside render mesh");
                     auto const& vertex=m.vertices[id];
+                    const float u=gpu_splat?(vertex.u-layout.u)/layout.su:vertex.u;
+                    const float v=gpu_splat?(vertex.v-layout.v)/layout.sv:vertex.v;
                     push_material(dst,{
-                            static_cast<float>(anchor.x+vertex.position.x),
-                            static_cast<float>(anchor.y+vertex.position.y),
-                            static_cast<float>(anchor.z+vertex.position.z)},
-                        {vertex.normal.x,vertex.normal.y,vertex.normal.z},
-                        vertex.u,vertex.v);
+                        float(anchor.x+vertex.position.x),float(anchor.y+vertex.position.y),
+                        float(anchor.z+vertex.position.z)},
+                        {vertex.normal.x,vertex.normal.y,vertex.normal.z},u,v);
                 }
             }
-        }
         }
     }

@@ -261,15 +261,8 @@ void collect_player_runtime_script_bindings(
             // during Endorphin. The existing camera rig smooths the result.
             auto const actor=objects[*idx].node.id;
             if(service.physics()->ragdoll_motor_suspended(actor)) {
-                auto physical=service.physics()->ragdoll_pose(actor,16);
-                if(physical &&physical->size()>4) {
-                    auto const& head=(*physical)[4];
-                    if(std::isfinite(head.position[0]) &&
-                       std::isfinite(head.position[1]) &&
-                       std::isfinite(head.position[2]))
-                        eye={head.position[0],head.position[1]+.12f,
-                             head.position[2]};
-                }
+                if(auto anchor=service.physics()->ragdoll_camera_position(actor))
+                    eye=*anchor;
             }
             return std::string("{\"x\":")+std::to_string(eye.x)+
                 ",\"y\":"+std::to_string(eye.y)+

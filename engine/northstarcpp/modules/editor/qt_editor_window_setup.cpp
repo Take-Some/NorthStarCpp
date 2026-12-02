@@ -35,6 +35,7 @@
 // Text asset editing is owned by qt_editor_window_content_docks.cpp.
 #include "qt_content_drawer.hpp"
 #include "qt_camera_studio.hpp"
+#include "qt_startup_timeline_editor.hpp"
 #include "qt_terrain_studio.hpp"
 #include "qt_asset_preview_dialog.hpp"
 #include "qt_material_asset_dialog.hpp"
@@ -241,6 +242,20 @@ void QtEditorWindow::setupUi() {
     auto* assetMenu=menuBar()->addMenu("&Content");
     assetMenu->addAction("Scene Sky...",this,[this] {browser_->editSceneSky();});
     auto* toolsMenu=menuBar()->addMenu("&Tools");
+    // Native project Startup Timeline authoring: keyed logo tracks,
+    // NAC waveform and real D3D12/Vulkan engine.ui preview.
+    auto* startupAction=toolsMenu->addAction("Startup Timeline Editor...",this,[this] {
+        if(file_.empty()) {
+            QMessageBox::information(this,"Startup Timeline",
+                "Open a project scene first. The timeline will be saved in "
+                "the project's assets/ui/startup/logos.json.");
+            return;
+        }
+        openStartupTimelineEditor(this,
+            native(folderRoot(file_)),sharedMaterialRoot(),
+            engine_api_registry_);
+    });
+    startupAction->setObjectName("openStartupTimelineEditorAction");
     auto* gameMenu=menuBar()->addMenu("&Play");
     auto* modeMenu=viewMenu->addMenu("Editor Mode");
     auto* modeGroup=new QActionGroup(this);
@@ -405,7 +420,8 @@ void QtEditorWindow::setupUi() {
         file_.clear();scene_=make_startup_scene();
         editor_tools::promote_to_v3(scene_);
         history_.clear();authoring_history_.clear();authoring_cursor_=0;
-        selection_=-1;dirty_=false;
+        selection_=-1;selectedActorIds_.clear();dirty_=false;
+        ++scene_api_revision_; // Invalidate requests captured in the previous scene.
         browser_->setProjectScene({});
         viewport_->setAssetSources({});
         updateAll();
@@ -1421,6 +1437,41 @@ void QtEditorWindow::setupUi() {
         "Viewport options and diagnostic rendering");
     optionsButton->setIcon(viewportIcon(ViewportGlyph::Options));
     auto* optionsMenu=optionsButton->menu();
+    // Menus and configurable shortcuts share these preview-only actions.
+    // Restrict the shortcut to the viewport: typing in an Outliner search,
+    // Details value, or asset editor must not change the preview mode.
+    auto* gameView=new QAction("Game View",this);
+    gameView->setObjectName("viewportGameViewAction");
+    gameView->setCheckable(true);
+    gameView->setChecked(viewport_->gameView());
+    gameView->setShortcut(QKeySequence(Qt::Key_G));
+    gameView->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    gameView->setAutoRepeat(false);
+    gameView->setToolTip("Hide editor guides while preserving Show settings (G)");
+    viewport_->addAction(gameView);
+    optionsMenu->addAction(gameView);
+    showMenu->addSeparator();
+    showMenu->addAction(gameView);
+    viewMenu->addAction(gameView);
+    connect(gameView,&QAction::toggled,viewport_,&QtEditorViewport::setGameView);
+    connect(viewport_,&QtEditorViewport::gameViewChanged,gameView,&QAction::setChecked);
+
+    auto* realtime=new QAction("Realtime",this);
+    realtime->setObjectName("viewportRealtimeAction");
+    realtime->setCheckable(true);
+    realtime->setChecked(viewport_->realtime());
+    realtime->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_R));
+    realtime->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    realtime->setAutoRepeat(false);
+    realtime->setToolTip(
+        "Continuously animate the visible GPU preview (Ctrl+R). "
+        "When off, edits and camera movement still refresh the viewport.");
+    viewport_->addAction(realtime);
+    optionsMenu->addAction(realtime);
+    viewMenu->addAction(realtime);
+    connect(realtime,&QAction::toggled,viewport_,&QtEditorViewport::setRealtime);
+    connect(viewport_,&QtEditorViewport::realtimeChanged,realtime,&QAction::setChecked);
+    optionsMenu->addSeparator();
     optionsMenu->addAction(focusAction);
     optionsMenu->addAction(frameAllAction);
     optionsMenu->addSeparator();

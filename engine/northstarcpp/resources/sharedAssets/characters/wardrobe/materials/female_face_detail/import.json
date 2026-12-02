@@ -1,0 +1,108 @@
+{
+  "schema": "northstar.wardrobe.female_face_detail.v1",
+  "items": [
+    {
+      "id": "female_head_young_detail",
+      "category": "Head",
+      "model": "characters/wardrobe/Head/female_head_young_detail.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\head\\wa\\h0_009_wa_c__young\\h0_009_wa_c__young.mesh",
+        "face_components\\base\\characters\\head\\wa\\h0_009_wa_c__young\\he_009_wa_c__young.mesh",
+        "face_components\\base\\characters\\head\\wa\\h0_009_wa_c__young\\ht_009_wa_c__young.mesh"
+      ],
+      "sections": [
+        "face_young_skinned",
+        "face_young_detail_skinned",
+        "face_eyes_skinned",
+        "face_eyelashes_skinned",
+        "face_oral_skinned",
+        "neck_skinned"
+      ],
+      "vertices": 10068,
+      "triangles": 17206,
+      "sha256": "d239092fa1770ac6a7dcc75f311b12aaeea9e9d539e76cba9edc7cf4fb3f7634",
+      "sourceLOD": "LOD1",
+      "sourceAppearance": "skin_c_nomakeup",
+      "sourceEyeAppearance": "default",
+      "sourceEyeMaterials": [
+        "eye_mat_color",
+        "h0_009_wa_c__young_eyelashes_eyeWetness_MAT1",
+        "eyelashes1"
+      ],
+      "originalSources": [
+        {
+          "mesh": "h0_009_wa_c__young.mesh",
+          "meshSha256": "50213aa6bc98e1e96e0115991f74193b49090621db3d3f8354c13910ffaf0a74",
+          "glbSha256": "8860076605db710654779707eb856289023cb7504c2a1f3fedbc7a25636a4e5c"
+        },
+        {
+          "mesh": "he_009_wa_c__young.mesh",
+          "meshSha256": "accd6cba5ca9c08b7269e4fde6a7214e697579fb7b6414c6dba446c2bd4aa43e",
+          "glbSha256": "a80ca6b0c62b86853c56c3aabf888acd7aa59ee044baf5fb2cce1ae32de33449"
+        },
+        {
+          "mesh": "ht_009_wa_c__young.mesh",
+          "meshSha256": "fc7daf092d464b675e28edbddfb729facf1829a4711246c9b8791cc2296e7bc4",
+          "glbSha256": "f5f413708c5757d009bf4a7dbae7336bdacd647b6a36ff90b8f2d386199b64ec"
+        }
+      ],
+      "omittedWetnessVertices": 154,
+      "facialRigParity": false,
+      "materialApproximation": "source skin/eye/oral PBR, original lash coverage; no wetness/SSS"
+    },
+    {
+      "id": "female_head_middle_detail",
+      "category": "Head",
+      "model": "characters/wardrobe/Head/female_head_middle_detail.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\head\\wa\\h0_021_wa_c__middle\\h0_021_wa_c__middle.mesh",
+        "face_components\\base\\characters\\head\\wa\\h0_021_wa_c__middle\\he_021_wa_c__middle.mesh",
+        "face_components\\base\\characters\\head\\wa\\h0_021_wa_c__middle\\ht_021_wa_c__middle.mesh"
+      ],
+      "sections": [
+        "face_middle_skinned",
+        "face_eyes_skinned",
+        "face_eyelashes_skinned",
+        "face_oral_skinned",
+        "neck_skinned"
+      ],
+      "vertices": 10120,
+      "triangles": 17206,
+      "sha256": "a27be225f261624fcf86ddaa6a3939476ea5fb92582f32fb46b58e3af10dd769",
+      "sourceLOD": "LOD1",
+      "sourceAppearance": "01_ca_pale",
+      "sourceEyeAppearance": "default",
+      "sourceEyeMaterials": [
+        "eye_mat_color",
+        "eyeWetness_MAT8",
+        "eyelashes2"
+      ],
+      "originalSources": [
+        {
+          "mesh": "h0_021_wa_c__middle.mesh",
+          "meshSha256": "29836d7223e854034bf39e1fd16443ce6cb819ab5e3895e66f5b0b01cb6337c9",
+          "glbSha256": "60fc8bc43bea3a53d18128cf9d6352c8952c41a9e2d398ccd7fdbb8d8c7a0c1f"
+        },
+        {
+          "mesh": "he_021_wa_c__middle.mesh",
+          "meshSha256": "272884b1247ebbf1dfd17bb4e2f4d062b8138252021766e7e36af3b5d1013717",
+          "glbSha256": "12592ea4852abe6c5113843fb04b15f52efa6f5f85e789695fad0f2b5eed84ce"
+        },
+        {
+          "mesh": "ht_021_wa_c__middle.mesh",
+          "meshSha256": "e924406bfc20077e657ab0e9ec0adba094e0b7bdd910b14f810582ae7df044e8",
+          "glbSha256": "98d87bfc997f9e16e5df48303d33e4436fedca592579365dfedaa9cc6ea6b8a1"
+        }
+      ],
+      "omittedWetnessVertices": 152,
+      "facialRigParity": false,
+      "materialApproximation": "source skin/eye/oral PBR, original lash coverage; no wetness/SSS"
+    }
+  ],
+  "red4ShaderParity": false,
+  "visualCombinationApproval": false
+}

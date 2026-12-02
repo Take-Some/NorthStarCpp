@@ -1,0 +1,97 @@
+{
+  "schema": "northstar.character.v1",
+  "id": "characters/humanoid/variants/kayla_photo",
+  "display_name": "Kayla",
+  "skeleton_preset": "humanoid.female.base",
+  "model": "characters/humanoid/variants/kayla_photo/models/kayla.ydd",
+  "skeleton": "characters/humanoid/skeletons/female_base.ymt",
+  "appearance": {
+    "material": "characters/humanoid/variants/kayla_photo/materials/kayla.ymat",
+    "textures": "characters/humanoid/variants/kayla_photo/textures/kayla_appearance.ytd",
+    "hair_material": "characters/humanoid/variants/kayla_photo/materials/kayla.ymat@hair_kayla",
+    "source_geometry": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+    "hair_source": "characters/wardrobe/Hair/cp77_female_midlength_wavy.ydd",
+    "shirt_albedo": "characters/humanoid/variants/kayla_photo/textures/kayla_appearance.ytd@kayla_shirt_albedo",
+    "face_albedo": "characters/humanoid/variants/kayla_photo/textures/kayla_appearance.ytd@kayla_face_albedo"
+  },
+  "animations": [
+    {
+      "state": "idle",
+      "source": "characters/humanoid/variants/female_urban_01/animations/idle.ycd",
+      "clip": "idle"
+    },
+    {
+      "state": "walk",
+      "source": "characters/humanoid/variants/female_urban_01/animations/walk.ycd",
+      "clip": "walk"
+    },
+    {
+      "state": "run",
+      "source": "characters/humanoid/variants/female_urban_01/animations/run.ycd",
+      "clip": "run"
+    }
+  ],
+  "animation_library": "characters/humanoid/variants/female_urban_01/animations/animations.xml",
+  "runtime_profile": "characters/kayla/character.xml",
+  "prefab": "prefabs/characters/kayla.nprefab",
+  "authoring": {
+    "source_geometry": "Existing NorthStar rigged humanoid body, extended hair, fitted spectacles and adjusted head/shirt geometry",
+    "appearance_reference": "Kayla reference photographs supplied by the user",
+    "likeness": "Artistic photo-guided adaptation; not a scanned face",
+    "native_skin_companion": "characters/humanoid/variants/kayla_photo/models/kayla.skeleton.ymt",
+    "rig_joint_count": 71,
+    "visual_child_yaw_degrees": 180,
+    "runtime_gpu_skinning_verified": false,
+    "full_locomotion_graph_verified": true,
+    "runtime_visual_verified": true,
+    "animation_source": "Existing NorthStar female humanoid idle, walk and run clips",
+    "runtime_skinning_verified": true,
+    "runtime_skinning_path": "Native CPU skinning followed by hair dynamics, rendered through D3D12",
+    "runtime_hair_physics_verified": true,
+    "hair_physics": {
+      "component": "northstar.character.secondary_motion",
+      "version": 1,
+      "profile": "hair.v1",
+      "solver": "Native Verlet and XPBD hair-card dynamics",
+      "cards": 595,
+      "vertices": 16254,
+      "pinned_root_vertices": 1190,
+      "body_capsules": 15,
+      "gravity_m_s2": 9.81,
+      "self_collision": false,
+      "full_detail_camera_distance_m": 12,
+      "measured_mean_cost_ms_per_active_character": [
+        19.760763975155278,
+        19.861835443037975,
+        20.641328
+      ],
+      "whole_groom_resets_observed": 0,
+      "root_error_m_reported": 0,
+      "card_safety": "Independent card correction and fallback; no global groom reset",
+      "limits": "Full-resolution CPU simulation; body collision uses authored-distance capsule proxies; cards can intersect one another"
+    },
+    "verification": {
+      "native_solver_report": ".northstarcpp/qa/kayla-hair-physics/native_smoke_final.json",
+      "runtime_report": "C:\\Users\\Kayla\\Documents\\NorthStar\\Projects\\KaylaCharacter\\Saved\\QA\\character_20261128T093159_871275Z\\report.json",
+      "runtime_report_sha256": "583cab820bbe1bba0dc34834b2f148528f5a0f05b71e0b9a8f0c0440a26ee229",
+      "portrait_report": "C:\\Users\\Kayla\\Documents\\NorthStar\\Projects\\KaylaCharacter\\Saved\\QA\\character_20261128T093349_845343Z\\report.json",
+      "model_sha256": "5e65f757ae3f4a64633dc42365a3df133ceee0b34277e01db7e5409f016eb99c",
+      "material_sha256": "1a68b0d94e752c0c5606f7576fa704da8e1c0426201dc2838a619168dbda8762",
+      "player_sha256": "14be3b5e54ce234d5172d60ca87a7f04340b906dfdc3011733f3719ebf526d4d",
+      "runtime_frames": 444,
+      "facing_passed": 68,
+      "facing_samples": 68,
+      "walk_distance_m": 8.004540996229004,
+      "run_distance_m": 13.322724684971064,
+      "pause_drift_m": 0,
+      "portrait_report_sha256": "5fc4e09122f940b7232e8cb6c6a0183c0b0d7293eb4abf0e2823d077ecf7b2b4",
+      "portrait_frames": 132,
+      "visual_review": "Final native front and portrait captures reviewed: coherent geometry, copper hair, glasses and covered fox-print shirt; likeness remains an artistic approximation.",
+      "preview_png_sha256": {
+        "front": "1f65ad7a26c4b30b42dad09b63838db0e7cbb734cb3853e79e84fcf561b834b5",
+        "portrait": "c9d939aba4ccbb16ec24f1fc634d1ffb8c61d633d01664530ff716098f84ec0d"
+      }
+    },
+    "last_verified_date": "2026-11-28"
+  }
+}

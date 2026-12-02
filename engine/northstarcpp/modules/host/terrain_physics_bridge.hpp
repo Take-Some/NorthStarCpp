@@ -17,6 +17,8 @@ public:
     void unload(PhysicsScene& physics);
 private:
     world::TerrainStreamer streamer_;
+    std::shared_ptr<const world::TerrainEditDocument> edits_;
+    world::TerrainProvider provider_;
     std::vector<world::ChunkKey> loaded_;
 };
 }

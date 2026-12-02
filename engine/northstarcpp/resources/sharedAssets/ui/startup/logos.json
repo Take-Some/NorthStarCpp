@@ -5,42 +5,93 @@
   "background_image": "boot/boot.ytd@bootbg",
   "shader_hlsl": "ui/startup/intro.hlsl",
   "shader_spirv": "ui/startup/intro.spv",
-  "cards": [
-    {
-      "name": "NORTHSTAR",
-      "image": "boot/boot.ytd@bootimg",
-      "hide_text": true,
-      "start_ms": 0,
-      "duration_ms": 4300,
-      "fade_ms": 420
-    },
-    {
-      "name": "VULKAN  /  DIRECT3D 12",
-      "subtitle": "RENDERING TECHNOLOGIES",
-      "credit": "NATIVE GPU RENDER PROVIDERS",
-      "start_ms": 4300,
-      "duration_ms": 4000,
-      "fade_ms": 420
-    },
-    {
-      "name": "JOLT PHYSICS  /  FLECS  /  V8",
-      "subtitle": "PHYSICS  /  ECS  /  JAVASCRIPT",
-      "credit": "TECHNOLOGIES USED BY NORTHSTAR",
-      "start_ms": 8300,
-      "duration_ms": 4000,
-      "fade_ms": 420
-    }
-  ],
   "audio_cues": [
     {
       "asset": "boot/logo.nac",
       "track_id": 3942835354,
       "at_ms": 0,
-      "duration_ms": 12100,
-      "fade_in_ms": 100,
-      "fade_out_ms": 320,
+      "duration_ms": 12069,
+      "fade_in_ms": 30,
+      "fade_out_ms": 160,
       "gain": 0.8
     }
   ],
-  "audio_envelope": "boot/logo.envelope.json"
+  "audio_envelope": "boot/logo.envelope.json",
+  "logos": [
+    {
+      "name": "NORTHSTAR",
+      "hide_text": true,
+      "start_ms": 0,
+      "duration_ms": 12300,
+      "fade_ms": 460,
+      "path": "boot/boot.ytd@bootimg",
+      "effect": "audio_ripple",
+      "keyframes": [
+        {
+          "time_ms": 0,
+          "opacity": 0.0,
+          "scale": 1.1,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 560,
+          "opacity": 0.55,
+          "scale": 1.09,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 1060,
+          "opacity": 0.76,
+          "scale": 1.075,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 1940,
+          "opacity": 0.98,
+          "scale": 1.04,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 2700,
+          "opacity": 1.0,
+          "scale": 1.025,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 8000,
+          "opacity": 1.0,
+          "scale": 1.005,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 9200,
+          "opacity": 0.95,
+          "scale": 0.998,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 10850,
+          "opacity": 0.78,
+          "scale": 0.985,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 12069,
+          "opacity": 0.12,
+          "scale": 0.98,
+          "easing": "smoothstep"
+        },
+        {
+          "time_ms": 12300,
+          "opacity": 0.0,
+          "scale": 0.98,
+          "easing": "smoothstep"
+        }
+      ],
+      "transition": "cut",
+      "transition_ms": 0
+    }
+  ],
+  "cinematic": true,
+  "volumetric_background": true
 }

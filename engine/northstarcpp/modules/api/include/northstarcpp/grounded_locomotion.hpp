@@ -70,6 +70,8 @@ private:
         math::float4x4 locked_ankle_world_matrix{},locked_ankle_platform_local_matrix{};
         std::uint32_t locked_platform=UINT32_MAX;
         float toe_pitch=0.f;
+        bool previous_plant_known=false;
+        math::float3 previous_plant{};
         bool phase_explicit=false,phase_planted=false;
     // A forced release cannot silently replant until a real lift event.
     bool awaiting_lift=false;

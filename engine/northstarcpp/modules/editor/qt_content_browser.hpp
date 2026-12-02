@@ -69,6 +69,16 @@ public:
     QString currentFolder() const {return folder_;}
     bool catalogReady() const noexcept {return catalog_ready_;}
     QString currentSelection() const {return selectedPath();}
+    // Hosts install the same project/shared roots before transferring a view.
+    // Selection restoration waits for the selected source's async index and
+    // never falls back to the other mount or clears the copied filters.
+    struct ViewState {
+        bool sharedAssets=false;
+        QString folder,searchText,typeFilter,collection,selection;
+        int sortOrder=0;
+    };
+    ViewState captureViewState() const;
+    void restoreViewState(ViewState const& state);
     void focusSearch();
     // Browse to and highlight a project asset; deferred until indexing
     // completes when another scene has just been opened.
@@ -118,9 +128,12 @@ private:
     std::shared_ptr<api::EngineApiRegistry> api_registry_;
     bool publish_api_=true;
     api::EngineApiRegistry::Lease project_api_lease_,shared_api_lease_;
-    void publishAssetApis(
-        std::shared_ptr<IAssetCatalogReader> project={},
-        std::shared_ptr<IAssetCatalogReader> shared={});
+    enum class ScanState { pending, ready, failed };
+    ScanState project_scan_=ScanState::pending, shared_scan_=ScanState::pending;
+    ScanState scanState(bool shared) const {return shared?shared_scan_:project_scan_;}
+    void publishCatalog(bool shared,std::shared_ptr<IAssetCatalogReader> snapshot);
+    void refreshCatalogView(bool rebuildGrid);
+    void updateCatalogStatus();
     AssetCatalog const& activeCatalog() const noexcept {
         return engine_selected_?engine_catalog_:project_catalog_;
     }
@@ -129,6 +142,7 @@ private:
     bool engine_selected_=false;
     quint64 thumbnail_generation_=0;
     QString pending_reveal_;
+    QString pending_view_selection_;
     bool pending_reveal_for_scene_=false;
     bool editor_dock_mode_=false;
     bool catalog_ready_=false;
@@ -185,6 +199,7 @@ private:
     void scheduleThumbnails();
     void updateDetails();
     void completeReveal();
+    void completeViewStateRestore();
     void showMenu(QPoint pos);
     AssetRecord const* selectedSceneAsset() const;
     void createFolder();

@@ -32,6 +32,7 @@
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_material_timing_api.h>
 #include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_foliage_api.h>
 #include <northstarcpp/render_material_layers_api.h>
 #include <northstarcpp/render_layer_prewarm_api.h>
 #include <northstarcpp/render_rigid_residency_api.h>
@@ -39,6 +40,7 @@
 #include <northstarcpp/render_postfx_api.h>
 #include <northstarcpp/render_preview_api.h>
 #include <northstarcpp/render_skinning_api.h>
+#include <northstarcpp/render_deformation_api.h>
 #include <northstarcpp/render_lights_api.h>
 #include <northstarcpp/render_timing_api.h>
 #include <northstarcpp/render_frame_memory_api.h>
@@ -146,6 +148,38 @@ inline bool valid_api(NorthStarPhysicsRagdollMotorApi const& api) {
            api.suspend &&api.restore &&api.is_suspended &&api.plan_getup &&api.set_recovery &&
            api.submit_recovery_pose;
 }
+inline bool valid_api(NorthStarPhysicsRecoveryProbeApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RECOVERY_PROBE_ABI&&
+        api.size>=sizeof(NorthStarPhysicsRecoveryProbeApi)&&api.probe;
+}
+inline bool valid_api(NorthStarPhysicsRagdollAuditApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_AUDIT_ABI&&
+        api.size>=sizeof(NorthStarPhysicsRagdollAuditApi)&&api.read;
+}
+inline bool valid_api(NorthStarPhysicsFixedCallbackApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_FIXED_CALLBACK_ABI&&api.size>=sizeof(NorthStarPhysicsFixedCallbackApi)&&api.set;
+}
+inline bool valid_api(NorthStarPhysicsRagdollStepApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_STEP_ABI &&
+        api.size>=sizeof(NorthStarPhysicsRagdollStepApi)&&api.site&&api.servo;
+}
+inline bool valid_api(NorthStarPhysicsRagdollContactApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_CONTACT_ABI &&
+        api.size>=sizeof(NorthStarPhysicsRagdollContactApi)&&api.read;
+}
+inline bool valid_api(NorthStarPhysicsRagdollGeometryApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_GEOMETRY_ABI &&
+        api.size>=sizeof(NorthStarPhysicsRagdollGeometryApi) && api.create && api.observe;
+}
+inline bool valid_api(NorthStarPhysicsActiveRagdollApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_ACTIVE_RAGDOLL_ABI &&
+        api.size>=sizeof(NorthStarPhysicsActiveRagdollApi) &&
+        api.configure && api.drive && api.disable;
+}
+inline bool valid_api(NorthStarPhysicsRagdollDynamicsApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_DYNAMICS_ABI &&
+        api.size>=sizeof(NorthStarPhysicsRagdollDynamicsApi) && api.impulse_at;
+}
 inline bool valid_api(NorthStarPhysicsRagdollApi const& api) {
     return api.abi_version==NORTHSTARCPP_PHYSICS_RAGDOLL_ABI &&
         api.size>=sizeof(NorthStarPhysicsRagdollApi) &&
@@ -159,6 +193,9 @@ inline bool valid_api(NorthStarPhysicsVehicleOccupantsApi const& api) {
     return api.abi_version==NORTHSTARCPP_PHYSICS_VEHICLE_OCCUPANTS_ABI &&
            api.size>=sizeof(NorthStarPhysicsVehicleOccupantsApi) &&
            api.attach && api.exit && api.attached;
+}
+inline bool valid_api(NorthStarPhysicsTerrainSurfaceApi const& api) {
+    return api.abi_version==NORTHSTARCPP_PHYSICS_TERRAIN_SURFACE_ABI && api.upsert;
 }
 inline bool valid_api(NorthStarPhysicsTerrainApi const& api) {
     return api.abi_version==NORTHSTARCPP_PHYSICS_TERRAIN_ABI &&
@@ -329,6 +366,10 @@ inline bool valid_api(NorthStarRenderRigidResidencyApi const& api) {
         api.struct_size>=sizeof(NorthStarRenderRigidResidencyApi) &&
         api.release_meshes!=nullptr;
 }
+inline bool valid_api(NorthStarRenderFoliageApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_FOLIAGE_ABI &&
+           api.struct_size>=sizeof(NorthStarRenderFoliageApi) && api.set_frame;
+}
 inline bool valid_api(NorthStarRenderRigidInstancesApi const& api) {
     return api.abi_version==NORTHSTARCPP_RENDER_RIGID_INSTANCES_ABI &&
            api.struct_size>=sizeof(NorthStarRenderRigidInstancesApi) &&
@@ -348,6 +389,32 @@ inline bool valid_api(NorthStarRenderMaterialsApiV2 const& api)
 {
     return api.abi_version==NORTHSTARCPP_RENDER_MATERIALS_V2_ABI &&
            api.set_batches_v2;
+}
+
+inline bool valid_api(NorthStarRenderClothContactApi const& api){
+    return api.abi_version==NORTHSTARCPP_RENDER_CLOTH_CONTACT_ABI&&
+        api.struct_size>=sizeof(NorthStarRenderClothContactApi)&&api.submit_pose;
+}
+inline bool valid_api(NorthStarRenderGpuClothApi const& api){
+    return api.abi_version==NORTHSTARCPP_RENDER_GPU_CLOTH_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderGpuClothApi)&&api.register_mesh&&api.submit_pose;
+}
+inline bool valid_api(NorthStarRenderResidentTimingApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_RENDER_RESIDENT_TIMING_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderResidentTimingApi) && api.read;
+}
+inline bool valid_api(NorthStarRenderResidentSkinApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_RENDER_RESIDENT_SKIN_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderResidentSkinApi) && api.register_mesh;
+}
+
+inline bool valid_api(NorthStarRenderDeformationApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_RENDER_DEFORMATION_ABI &&
+        api.struct_size>=sizeof(NorthStarRenderDeformationApi) &&
+        api.begin_frame && api.has_mesh && api.register_mesh && api.submit_pose && api.stats;
 }
 
 inline bool valid_api(NorthStarRenderSkinnedMaterialsApi const& api)
@@ -402,6 +469,11 @@ inline bool valid_api(NorthStarAudioEnvironmentApi const& api)
     return api.abi_version==NORTHSTARCPP_AUDIO_ENVIRONMENT_ABI &&
         api.struct_size>=sizeof(NorthStarAudioEnvironmentApi) &&
         api.set_underwater;
+}
+inline bool valid_api(NorthStarAudioClockApi const& api)
+{
+    return api.abi_version==NORTHSTARCPP_AUDIO_CLOCK_ABI &&
+        api.struct_size>=sizeof(api) && api.get_voice_clock;
 }
 inline bool valid_api(NorthStarAudioVoicesApi const& api)
 {

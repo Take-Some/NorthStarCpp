@@ -302,7 +302,13 @@ void RendererState::set_rigid_instances(NorthStarRigidInstance const* source,UIN
             throw std::invalid_argument("Invalid rigid PBR factors");
         draw.params.factors[0]=mat.roughness;
         draw.params.factors[1]=mat.metallic;
-        draw.params.factors[2]=mat.unlit?1.f:0.f;
+        draw.params.factors[2]=mat.unlit?1.f:0.f;draw.params.factors[3]=float(northstar_material_shading_model(mat.reserved));
+        if((mat.reserved&0xffff0000u)==NORTHSTARCPP_RIGID_MATERIAL_TAG) {
+            const auto cutoff=(mat.reserved>>NORTHSTARCPP_RIGID_MATERIAL_ALPHA_SHIFT)&255u;
+            draw.params.present[1]=
+                ((mat.reserved&NORTHSTARCPP_RIGID_MATERIAL_ALPHA_MASK)?1u:0u) |
+                (cutoff<<1u);
+        }
         for(unsigned slot=0;slot<5;++slot) {
             auto const& image=mat.textures[slot];
             if(!image.rgba8&&!image.width&&!image.height&&!image.data_bytes)

@@ -151,9 +151,13 @@ inline TileLightGrid build_tile_lights(
 
         TilePlaneBounds upper{frusta.front().sides[0], frusta.front().sides[0]};
         TilePlaneBounds lower{frusta.front().sides[2], frusta.front().sides[2]};
+        TilePlaneBounds left{frusta.front().sides[3], frusta.front().sides[3]};
+        TilePlaneBounds right{frusta.front().sides[1], frusta.front().sides[1]};
         for (const auto& f : frusta) {
             upper.include(f.sides[0]);
             lower.include(f.sides[2]);
+            left.include(f.sides[3]);
+            right.include(f.sides[1]);
         }
 
         auto* row = grid.indices.data() + std::size_t(y) * grid.columns * light_tile_stride;
@@ -161,7 +165,14 @@ inline TileLightGrid build_tile_lights(
         for (std::uint32_t index = 0; index < count && remaining; ++index) {
             const auto& light = prepared[index];
             auto const offset = light.center_to_light;
-            if (!light.global && (upper.rejects(offset, light.radius) || lower.rejects(offset, light.radius)))
+            // Lateral rejection matters for large worlds: a light far beyond
+            // either screen edge must not visit every column of every row.
+            // Bound the actual tile planes rather than a separate viewport
+            // frustum, preserving conservative results even at partial edges.
+            if (!light.global && (upper.rejects(offset, light.radius) ||
+                                  lower.rejects(offset, light.radius) ||
+                                  left.rejects(offset, light.radius) ||
+                                  right.rejects(offset, light.radius)))
                 continue;
             for (std::uint32_t x = 0; x < grid.columns; ++x) {
                 auto* slot = row + std::size_t(x) * light_tile_stride;

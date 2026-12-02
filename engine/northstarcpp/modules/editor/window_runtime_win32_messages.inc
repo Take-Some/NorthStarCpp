@@ -235,7 +235,29 @@
             if(wparam==frame_timer && !editor && graphics &&
                startup_intro_.playing() && !IsIconic(window)) {
                 UiDocument intro;
-                if(startup_intro_.sample(Clock::now(),intro)) {
+                auto const intro_now=Clock::now();
+                auto const device_time=startup_intro_audio_?
+                    startup_intro_audio_->device_timeline_ms(intro_now):
+                    std::optional<std::uint32_t>{};
+                const bool intro_active=device_time?
+                    startup_intro_.sample_at(std::max(*device_time,
+                        startup_intro_.elapsed_ms()),intro):
+                    startup_intro_.sample(intro_now,intro);
+                if(intro_active) {
+                    // Report transitions only on an actual active clip change:
+                    // 0 -> first logo -> 2-logo overlap -> next logo -> game.
+                    auto const active=startup_intro_.active_logos();
+                    if(active!=startup_logo_last_active_) {
+                        std::string detail=
+                            "at_ms="+std::to_string(startup_intro_.elapsed_ms())+
+                            " active_count="+std::to_string(active.size());
+                        for(auto const index:active)
+                            detail+=" ["+std::to_string(index)+"]"+
+                                startup_intro_.config().cards[index].name;
+                        if(startup_report_)
+                            startup_report_->info("startup.timeline.clip",detail);
+                        startup_logo_last_active_=active;
+                    }
                     if(startup_intro_audio_) {
                         try {
                             startup_intro_audio_->tick(
@@ -249,30 +271,54 @@
                     // A single GPU clock controls 3 progressive ripple passes.
                     // The image is isolated from the cosmic backdrop.
                     bool logo_visible=false;
-                    float logo_phase=0.f;
+                    float logo_phase=0.f, logo_clip_seconds=4.3f;
                     float logo_loudness=0.f;
                     std::array<float,3> logo_onsets{.14f,.385f,.63f};
-                    if(!startup_intro_.config().cards.empty()) {
-                        auto const& card=startup_intro_.config().cards.front();
-                        if(!card.image.empty() &&
-                           startup_intro_.elapsed_ms()>=card.start_ms &&
-                           startup_intro_.elapsed_ms()<card.start_ms+card.duration_ms) {
-                            logo_visible=true;
-                            logo_phase=float(startup_intro_.elapsed_ms()-card.start_ms)/
-                                float(card.duration_ms);
-                            if(startup_intro_audio_) {
-                                auto const reactive=startup_intro_audio_->reactivity(
-                                    startup_intro_.elapsed_ms(),card.start_ms,
-                                    card.duration_ms);
-                                if(reactive.audio_locked) {
-                                    logo_loudness=reactive.loudness;
-                                    logo_onsets=reactive.onset_progress;
-                                }
+                    std::optional<std::array<float,3>> logo_spectrum;
+                    // The JSON logos array is authoritative: apply the
+                    // audio-reactive shader to whichever active logo explicitly
+                    // requests it, not to a hard-coded first/third card.
+                    for(auto const& card:startup_intro_.config().cards) {
+                        if(card.effect!="audio_ripple" || card.image.empty() ||
+                           startup_intro_.elapsed_ms()<card.start_ms ||
+                           startup_intro_.elapsed_ms()>=
+                               static_cast<std::uint64_t>(card.start_ms)+card.duration_ms)
+                            continue;
+                        logo_visible=true;
+                        logo_clip_seconds=float(card.duration_ms)/1000.f;
+                        logo_onsets={std::min(.56f/logo_clip_seconds,.95f),
+                            std::min(1.06f/logo_clip_seconds,.97f),
+                            std::min(1.94f/logo_clip_seconds,.99f)};
+                        logo_phase=float(startup_intro_.elapsed_ms()-card.start_ms)/
+                            float(card.duration_ms);
+                        if(startup_intro_audio_) {
+                            auto const reactive=startup_intro_audio_->reactivity(
+                                startup_intro_.elapsed_ms(),card.start_ms,
+                                card.duration_ms,device_time.has_value());
+                            if(reactive.audio_locked &&
+                               reactive.onset_progress[0]<reactive.onset_progress[1] &&
+                               reactive.onset_progress[1]<reactive.onset_progress[2]) {
+                                logo_visible=true;
+                                logo_loudness=reactive.loudness;
+                                logo_onsets=reactive.onset_progress;
+                                logo_spectrum=reactive.spectral;
                             }
                         }
+                        break;
                     }
+                    if(startup_intro_.config().volumetric_background) {
+                        auto const ms=startup_intro_.elapsed_ms();
+                        if(!logo_visible&&startup_intro_audio_) {
+                            auto const f=startup_intro_audio_->reactivity(ms,0,
+                                startup_intro_.total_duration_ms(),device_time.has_value());
+                            logo_loudness=f.loudness;logo_spectrum=f.spectral;
+                        }
+                        graphics->set_startup_volume(float(ms)/1000.f,
+                            startup_logos::volume_visibility(ms,startup_intro_.total_duration_ms()),
+                            startup_logos::gpu_logo_pose(startup_intro_.config(),ms));
+                    } else graphics->set_startup_volume();
                     graphics->set_startup_logo_reveal(
-                        logo_visible,logo_phase,logo_loudness,logo_onsets);
+                        logo_visible,logo_phase,logo_loudness,logo_onsets,logo_spectrum,logo_clip_seconds);
                     graphics->set_ui_document(std::move(intro));
                     Scene blank{};
                     blank.version=3;

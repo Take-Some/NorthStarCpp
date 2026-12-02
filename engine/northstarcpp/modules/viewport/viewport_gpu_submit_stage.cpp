@@ -58,8 +58,21 @@ bool Viewport::submit_gpu_frame(FrameContext& frame_context) {
         case MaterialStatus::shader_references_failed:
             throw state->module->error("Cannot bind material keys for shader reload");
         }
+        if(state->foliage_api && state->rigid_api) {
+            if(state->foliage_motion_scratch.size()!=state->rigid_draw_scratch.size())
+                throw std::runtime_error("Foliage motion stream lost rigid instance alignment");
+            if(!state->foliage_api->set_frame(state->renderer,&state->foliage_frame,
+                state->foliage_motion_scratch.empty()?nullptr:state->foliage_motion_scratch.data(),
+                static_cast<std::uint32_t>(state->foliage_motion_scratch.size())))
+                throw state->module->error("Cannot submit foliage motion frame");
+        }
+        const bool has_gpu_material_layers=std::any_of(
+            state->rigid_material_sources.begin(),state->rigid_material_sources.end(),
+            [](MaterialDefinition const* material) {
+                return material && !material->gpu_layers.empty();
+            });
         if(state->rigid_api && state->rigid_layers_api &&
-           !state->rigid_layer_backend_failed) {
+           !state->rigid_layer_backend_failed && has_gpu_material_layers) {
             if(!viewport_detail::submit_gpu_material_layers(
                 state->renderer,state->rigid_layers_api,
                 state->rigid_draw_scratch,state->rigid_material_sources,

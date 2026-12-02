@@ -40,7 +40,7 @@ const env={
 };
 vm.runInNewContext([
     read("ballistics.js"),read("damage.js"),
-    read("weapon.js"),read("catalog.js"),
+    read("profile_validation.js")+"\n"+read("weapon.js"),read("catalog.js"),
     "globalThis.Ballistics=WeaponBallistics;"+
     "globalThis.Weapon=Weapon;globalThis.WeaponController=WeaponController;"+
     "globalThis.Damage=WeaponDamage;"

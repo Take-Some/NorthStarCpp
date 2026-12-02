@@ -5,6 +5,40 @@
 #include <utility>
 
 namespace northstarcpp::viewport_detail {
+namespace {
+// Infer the neutral gaze from the real eye/head bind geometry. Imported RED4
+// skeletons use local -Z for the face while other rigs use +Z. A universal
+// mesh-space +Z assumption makes *both* pitch and yaw steer backwards.
+math::float3 anatomical_look_forward(Skeleton const& rig,
+                                    math::float3 fallback) {
+    auto head=rig.humanoid.head;
+    if(head>=rig.joints.size())head=rig.joint_index("Head");
+    if(head>=rig.joints.size())head=rig.joint_index("headb");
+    if(head>=rig.joints.size())head=rig.joint_index("head");
+    if(head>=rig.joints.size())return fallback;
+    std::pair<std::string_view,std::string_view> const eyes[]={
+        {"LeftEye","RightEye"},{"l_eyeball","r_eyeball"},
+        {"left_eye","right_eye"},{"eye_l","eye_r"}};
+    for(auto const& [left_name,right_name]:eyes) {
+        auto const left=rig.joint_index(left_name);
+        auto const right=rig.joint_index(right_name);
+        if(left>=rig.joints.size() || right>=rig.joints.size())continue;
+        SkeletonPose neutral(rig);
+        auto const& worlds=neutral.joints_world();
+        auto const pos=[](math::float4x4 const& transform) {
+            return transform.transform_position({0.f,0.f,0.f});
+        };
+        auto const from=pos(worlds[head]);
+        auto const to=(pos(worlds[left])+pos(worlds[right]))*.5f;
+        // A horizontal neutral basis ensures pitch=0 corresponds to looking
+        // straight ahead, not up toward the vertically higher eye sockets.
+        auto const direction=math::float3{to.x-from.x,0.f,to.z-from.z};
+        if(direction.valid() && direction.magnitude()>.015f)
+            return direction/direction.magnitude();
+    }
+    return fallback;
+}
+} // namespace
 void apply_distributed_lookat(SkeletalSceneFrame const& frame,
     std::uint64_t entity,Skeleton const& rig,SkeletonPose& pose,
     math::float4x4 const& rig_to_world,float dt,
@@ -39,6 +73,7 @@ void apply_distributed_lookat(SkeletalSceneFrame const& frame,
                     nodes.push_back({rig.joints[index].name,influence,radians,
                         local/local.magnitude()});
             };
+            mesh_forward_in_rig=anatomical_look_forward(rig,mesh_forward_in_rig);
             auto const neck=rig.humanoid.neck<rig.joints.size()
                 ? rig.humanoid.neck : rig.joint_index("neck");
             auto head=rig.humanoid.head;

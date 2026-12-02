@@ -7,7 +7,6 @@
 #include <northstarcpp/assets.hpp>
 #include <northstarcpp/shared_assets.hpp>
 #include "../models/character_asset_namespace.hpp"
-#include <limits>
 #include <cmath>
 #include <algorithm>
 #include <chrono>
@@ -288,110 +287,5 @@ NativeModelResource load_native_model_resource(
         }
     }
     return result;
-}
-void remap_skin_palette_to_mesh(
-    std::vector<math::float4x4>& output,
-    std::vector<math::float4x4> const& skeleton_palette,
-    math::float4x4 const& mesh_to_skeleton)
-{
-    if(skeleton_palette.empty() || skeleton_palette.size()>4096)
-        throw std::invalid_argument("Invalid source skin palette");
-    math::float4x4 skeleton_to_mesh;
-    if(!skeleton_to_mesh.try_invert(mesh_to_skeleton))
-        throw std::invalid_argument("Non-invertible YDD mesh-to-skeleton basis");
-    output.resize(skeleton_palette.size());
-    for(std::size_t i=0;i<skeleton_palette.size();++i)
-        output[i]=mesh_to_skeleton*skeleton_palette[i]*skeleton_to_mesh;
-}
-
-void skin_native_mesh_cpu_into(
-    MeshAsset& output, MeshAsset const& mesh, Skeleton const& skeleton,
-    std::vector<SkinWeights> const& weights,
-    std::vector<math::float4x4> const& palette,
-    std::vector<std::uint8_t> const* active_vertices)
-{
-    if(weights.size()!=mesh.vertices.size() ||
-       palette.size()!=skeleton.joints.size() ||
-       palette.empty() || palette.size()>4096)
-        throw std::invalid_argument("Native skinning palette or model mismatch");
-    if(active_vertices && active_vertices->size()!=mesh.vertices.size())
-        throw std::invalid_argument("Native skin vertex subset size mismatch");
-    // An actor's scratch mesh is initialized once per imported source.
-    // In the steady state, only skinned positions/normals are updated.
-    if(output.vertices.size()!=mesh.vertices.size() ||
-       output.indices.size()!=mesh.indices.size() ||
-       output.sections.size()!=mesh.sections.size())output=mesh;
-    for(std::size_t i=0;i<output.vertices.size();++i) {
-        // The first-person viewmodel uses only arm-weighted triangles.
-        // Never calculate hidden head, torso, leg or hair skin vertices.
-        if(active_vertices && !(*active_vertices)[i])continue;
-        auto const& influences=weights[i];
-        auto const& input=mesh.vertices[i];
-        Vector3 position{0.f,0.f,0.f};
-        Vector3 normal{0.f,0.f,0.f};
-        float sum=0.f;
-        for(unsigned j=0;j<8;++j) {
-            auto const w=influences.weights[j];
-            if(!std::isfinite(w) || w<0.f ||
-               (w>0.f && influences.joints[j]>=palette.size()))
-                throw std::invalid_argument("Invalid native skin influence");
-            if(w==0.f)continue;
-            auto const& matrix=palette[influences.joints[j]];
-            auto const moved=matrix.transform_position(input.position);
-            auto const direction=matrix.transform_direction(input.normal);
-            position.x+=moved.x*w;position.y+=moved.y*w;position.z+=moved.z*w;
-            normal.x+=direction.x*w;normal.y+=direction.y*w;normal.z+=direction.z*w;
-            sum+=w;
-        }
-        if(std::abs(sum-1.f)>0.01f)
-            throw std::invalid_argument("Native skin weights must sum to 1");
-        if(!std::isfinite(position.x)||!std::isfinite(position.y)||
-           !std::isfinite(position.z)||!std::isfinite(normal.x)||
-           !std::isfinite(normal.y)||!std::isfinite(normal.z))
-            throw std::invalid_argument("Native skin produced nonfinite geometry");
-        auto const len=std::sqrt(normal.x*normal.x+normal.y*normal.y+
-                                 normal.z*normal.z);
-        output.vertices[i].position=position;
-        if(len>1e-6f)
-            output.vertices[i].normal={normal.x/len,normal.y/len,normal.z/len};
-    }
-    auto first=std::size_t{0};
-    if(active_vertices) {
-        while(first<active_vertices->size() && !(*active_vertices)[first])++first;
-        if(first==active_vertices->size())
-            throw std::invalid_argument("Native skin vertex subset is empty");
-    }
-    output.minimum=output.maximum=output.vertices[first].position;
-    for(std::size_t i=first;i<output.vertices.size();++i) {
-        if(active_vertices && !(*active_vertices)[i])continue;
-        auto const& vertex=output.vertices[i];
-        output.minimum.x=std::min(output.minimum.x,vertex.position.x);
-        output.minimum.y=std::min(output.minimum.y,vertex.position.y);
-        output.minimum.z=std::min(output.minimum.z,vertex.position.z);
-        output.maximum.x=std::max(output.maximum.x,vertex.position.x);
-        output.maximum.y=std::max(output.maximum.y,vertex.position.y);
-        output.maximum.z=std::max(output.maximum.z,vertex.position.z);
-    }
-}
-MeshAsset skin_native_mesh_cpu(
-    MeshAsset const& mesh, Skeleton const& skeleton,
-    std::vector<SkinWeights> const& weights,
-    std::vector<math::float4x4> const& palette,
-    std::vector<std::uint8_t> const* active_vertices)
-{
-    MeshAsset result;
-    skin_native_mesh_cpu_into(result,mesh,skeleton,weights,palette,active_vertices);
-    return result;
-}
-MeshAsset skin_native_model_cpu(
-    NativeModelResource const& model,
-    std::vector<math::float4x4> const& palette)
-{
-    if(!model.has_skin())
-        throw std::invalid_argument("Native model has no decoded skin");
-    std::vector<math::float4x4> mesh_palette;
-    remap_skin_palette_to_mesh(mesh_palette,palette,model.mesh_to_skeleton);
-    return skin_native_mesh_cpu(model.mesh,*model.skeleton,
-                                model.vertex_skin,mesh_palette);
 }
 } // namespace northstarcpp

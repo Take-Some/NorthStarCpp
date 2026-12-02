@@ -1,5 +1,6 @@
 #include <northstarcpp/nac.hpp>
 #include <northstarcpp/editor_asset_catalog.hpp>
+#include <northstarcpp/editor_asset_catalog_api.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,6 +31,10 @@ int main(int argc,char** argv) {
         AssetCatalog catalog;
         catalog.scan(root);
         auto const* container=catalog.find("vehicle.nac");
+        AssetCatalogSnapshot snapshot(catalog);
+        check(find_asset_reference(catalog,"vehicle.nac")==container);
+        check(!find_asset_reference(snapshot,"engine-api://broken.nac"));
+        check(!find_asset_reference(catalog,"vehicle.nac@track-123"));
         check(container && container->directory && container->is_list_file() &&
               container->virtual_child_count==2);
         for(auto id: {42u,91u}) {
@@ -39,6 +44,8 @@ int main(int argc,char** argv) {
                   item->kind==AssetKind::audio && item->audio_track_id==id &&
                   !item->filename.empty() && item->audio_sample_rate!=0);
             check(item->asset_reference()=="vehicle.nac@track-"+std::to_string(id));
+            check(find_asset_reference(catalog,item->asset_reference())==item);
+            check(find_asset_reference(snapshot,item->asset_reference())==snapshot.find(path));
             check(catalog.backing_file(path)==root/"vehicle.nac");
             bool rejected=false;
             try{(void)catalog.resolve(path);}catch(std::invalid_argument const&){rejected=true;}
@@ -48,6 +55,16 @@ int main(int argc,char** argv) {
         check(broken && broken->kind==AssetKind::audio && !broken->directory);
         catalog.scan(root);
         check(catalog.find("vehicle.nac/track-42")!=nullptr);
+        AssetRecord member;
+        member.virtual_path="audio@v2.nac/cue@night";
+        member.container_path="audio@v2.nac";
+        member.entry_name="cue@night";
+        AssetRecord script;
+        script.virtual_path="scripts/init.js";
+        script.embedded_engine_api=true;
+        AssetCatalogSnapshot aliases({member,script});
+        check(find_asset_reference(aliases,member.asset_reference())==aliases.find(member.virtual_path));
+        check(find_asset_reference(aliases,script.asset_reference())==aliases.find(script.virtual_path));
         return 0;
     }catch(std::exception const& e) {
         std::cerr<<e.what()<<'\n';return 1;

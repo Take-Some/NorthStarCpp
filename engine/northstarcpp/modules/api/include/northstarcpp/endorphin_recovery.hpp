@@ -30,12 +30,15 @@ public:
     GetUpPose getup_pose() const noexcept {return pose_;}
     float quiet_seconds() const noexcept {return quiet_seconds_;}
     void update(RecoveryObservation const& observation,float dt) noexcept {
-        if(phase_!=Phase::Ragdoll &&phase_!=Phase::Settling)return;
+        if(phase_!=Phase::Ragdoll &&phase_!=Phase::Settling &&
+           phase_!=Phase::AwaitingGetUp)return;
         if(!std::isfinite(dt)||dt<=0.f||dt>.25f)return;
         if(!observation.ground_contact||
            !std::isfinite(observation.linear_speed_mps) ||
            !std::isfinite(observation.angular_speed_radps) ||
            !std::isfinite(observation.pelvis_height_m) ||
+           !std::isfinite(observation.forward_y) ||
+           !std::isfinite(observation.right_y) ||
            observation.linear_speed_mps>.28f ||
            observation.angular_speed_radps>.45f ||
            observation.pelvis_height_m>.72f) {
@@ -43,6 +46,7 @@ public:
             quiet_seconds_=0.f;
             return;
         }
+        if(phase_==Phase::AwaitingGetUp)return;
         phase_=Phase::Settling;
         quiet_seconds_+=dt;
         if(quiet_seconds_<.65f)return;

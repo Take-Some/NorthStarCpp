@@ -19,7 +19,10 @@ int main(int argc,char** argv) {
     try {
         fs::path const shared=fs::absolute(argv[1]);
         auto const options=startup_logos::load({},shared);
-        require(options.cards.size()==3,"Logo clip count !=3");
+        require(options.cards.size()==1,"Official intro must contain one logo only");
+        require(options.cards[0].name=="NORTHSTAR" && options.cards[0].hide_text &&
+                options.cards[0].subtitle.empty() && options.cards[0].credit.empty() &&
+                options.cards[0].transition=="cut","Unexpected technology credits");
         require(options.audio_cues.size()==1,"Expected single original logo soundtrack");
         require(options.background_image=="boot/boot.ytd@bootbg",
                 "Shared boot background is missing");
@@ -62,19 +65,19 @@ int main(int argc,char** argv) {
         audio.tick(timeline.elapsed_ms(),cues);
         require(audio.active_voice_count()==1,
                 "Audio provider did not play original logo NAC voice");
-        auto const reactive=audio.reactivity(2200,0,4300);
+        auto const reactive=audio.reactivity(2200,0,12300,true);
         require(reactive.audio_locked,
                 "GPU reactivity was not bound to the original NAC voice");
-        require(reactive.onset_progress[0]>.11f &&
-                reactive.onset_progress[0]<.18f &&
-                reactive.onset_progress[1]>.23f &&
-                reactive.onset_progress[1]<.30f &&
-                reactive.onset_progress[2]>.43f &&
-                reactive.onset_progress[2]<.52f,
-                "Detected audio rise times not transferred to GPU timeline");
+        require(std::abs(reactive.onset_progress[0]*12300.f-560.f)<.01f &&
+                std::abs(reactive.onset_progress[1]*12300.f-1060.f)<.01f &&
+                std::abs(reactive.onset_progress[2]*12300.f-1940.f)<.01f,
+                "Absolute musical accents changed with clip duration");
         require(reactive.loudness>.8f,
                 "Loud impact in logo.mp3 did not drive GPU RMS amplitude");
-        auto const quiet=audio.reactivity(250,0,4300);
+        require(reactive.spectral.has_value(),"FFT bands missing from audio frame");
+        require((*reactive.spectral)[0]!=(*reactive.spectral)[2],
+                "Spectral bands are not independent");
+        auto const quiet=audio.reactivity(250,0,12300,true);
         require(quiet.loudness<reactive.loudness*.2f,
                 "Audio crescendo not reflected in GPU intensity");
         auto const analysis_bytes=assets.read(options.audio_envelope);
@@ -88,19 +91,62 @@ int main(int argc,char** argv) {
         require(timeline.due_audio().empty(),"Original logo cue emitted twice");
         audio.tick(timeline.elapsed_ms(),{});
         require(timeline.sample(first+4400ms,frame),
-                "Technology clip missing from timeline");
+                "NorthStar logo missing during hold");
         require(timeline.due_audio().empty(),
                 "Legacy generated audio cues still exist");
         audio.tick(timeline.elapsed_ms(),{});
         require(timeline.sample(first+8350ms,frame),
-                "Credits clip missing from timeline");
+                "NorthStar logo missing during outro");
         require(timeline.due_audio().empty(),"Audio restarted unexpectedly");
         audio.tick(timeline.elapsed_ms(),{});
+        const auto score=startup_logos::AudioEnvelope::parse(analysis_json);
+        // Later cues are selected from real spectral rises, not arbitrary beats.
+        for(auto ms:{4100u,5720u,7080u}) {
+            auto before=score.bands_at(ms-100),after=score.bands_at(ms+100);
+            require(before&&after&&((*after)[1]>(*before)[1]+.025f||
+                                    (*after)[2]>(*before)[2]+.025f),
+                    "Later cinematic cue no longer aligns with a spectral rise");
+        }
+        require(score.level_at(8500)<score.level_at(7500)*.55f &&
+                score.level_at(10500)<.08f,"Audio coda timing changed");
+        require(startup_logos::gpu_logo_motion(options),"Official logo requires stable GPU transform");
+        UiDocument atlas_a,atlas_b;
+        require(timeline.sample_at(3000,atlas_a)&&timeline.sample_at(8000,atlas_b),
+                "Stable atlas timeline unavailable");
+        require(atlas_a==atlas_b,"Logo atlas re-rasterizes during GPU animation");
+        auto prior=startup_logos::gpu_logo_pose(options,0);
+        require(prior.has_value(),"Missing GPU pose");
+        for(unsigned ms=1;ms<12300;++ms) {
+            auto pose=startup_logos::gpu_logo_pose(options,ms);
+            require(pose.has_value()&&(*pose)[0]<=(*prior)[0]+0.000001f,
+                    "Logo scale reverses direction or jitters");
+            require(std::abs((*pose)[0]-(*prior)[0])<.0002f,
+                    "Logo scale has discontinuous steps");
+            prior=pose;
+        }
+        for(auto ms:{0u,560u,1060u,1940u,4300u,8400u,10850u,12299u}) {
+            require(timeline.sample_at(ms,frame),"Single shot ended early");
+            require(timeline.active_logos()==std::vector<std::size_t>{0},
+                    "Unexpected active logo");
+            unsigned images=0;
+            for(auto const& node:frame.nodes) {
+                if(node.kind==NORTHSTAR_UI_IMAGE)++images;
+                require(node.kind!=NORTHSTAR_UI_TEXT,"Unexpected text in official intro");
+            }
+            require(images==1,"Single shot lost or duplicated logo");
+        }
         timeline.skip();
         require(!timeline.sample(first+8400ms,frame),
                 "Skip did not stop timeline");
         audio.stop();
         require(audio.active_voice_count()==0,"Skip did not cancel soundtrack");
+        audio.seek(1940,options.audio_cues,120);
+        require(audio.active_voice_count()==1,"Seek did not restore active NAC voice");
+        require(audio.reactivity(2200,0,12300,true).audio_locked,
+                "Seek lost audio-reactive timeline");
+        audio.seek(12300,options.audio_cues);
+        require(audio.active_voice_count()==0,"Seek after clip end resurrected voice");
+
         std::cout<<"NorthStar startup NAC timeline PASS: original audio, VFS, time-cues, provider voices, fades, skip\n";
         return 0;
     }catch(std::exception const& error) {

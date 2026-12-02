@@ -7,7 +7,7 @@ and matching first RED4 MLSetup layer are preserved. Complete proprietary
 multilayer shader parity remains a separate acceptance criterion.
 """
 from __future__ import annotations
-import copy,hashlib,json,math,subprocess,sys
+import argparse,copy,hashlib,json,math,subprocess,sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 ROOT=Path(__file__).resolve().parents[2]
@@ -37,6 +37,9 @@ SETS={
     "street_scarf_goggles":["scarf_rogue","goggles_nomad"],
     "nomad_cap_goggles":["cap_player","goggles_nomad"],
     "punk_gold_goggles":["necklace_valentino","goggles_nomad"],
+    "street_cap_scarf":["cap_player","scarf_rogue"],
+    "nomad_full_gear":["cap_player","scarf_rogue","goggles_nomad"],
+    "urban_gold_gear":["necklace_valentino","cap_player","goggles_nomad"],
 }
 def canonical_template(reference:str,library:dict):
     name=Path(reference.replace("\\","/")).name+".json"
@@ -53,6 +56,10 @@ def colorscale(layer:dict, template:dict):
         raise ValueError("Invalid original colorScale")
     return color
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--set", action="append", choices=sorted(SETS), dest="selected")
+    args=parser.parse_args()
+    selected={key:SETS[key] for key in dict.fromkeys(args.selected or SETS)}
     inv=json.loads((WORK/"source_inventory.json").read_text("utf8"))["source_items"]
     source=json.loads((WORK/"source_material_dependencies.json").read_text("utf8"))["items"]
     setups=json.loads((WORK/"source_setup_layers.json").read_text("utf8"))
@@ -61,7 +68,9 @@ def main():
     _,native,world=hd.target_skeleton()
     meshes={}
     profiles={}
+    needed={tag for tags in selected.values() for tag in tags}
     for tag,(original,recipe) in ACCESSORIES.items():
+        if tag not in needed:continue
         data=inv[tag]["glb"]
         if len(data)!=1:raise FileNotFoundError("Missing unique source accessory "+tag)
         glb=Path(data[0]["path"])
@@ -84,7 +93,7 @@ def main():
     backup_prefix=(hd.PREFIX,hd.MATERIAL_BASE)
     shared_reports={}
     try:
-        for set_name,tags in SETS.items():
+        for set_name,tags in selected.items():
             prefix="characters/accessories/"+set_name
             hd.PREFIX=prefix
             hd.MATERIAL_BASE=prefix+"/materials/appearance.ymat@"
@@ -209,8 +218,16 @@ def main():
              "source_install_untouched":True}
     path=SHARED/"characters/accessories/catalog.json"
     path.parent.mkdir(parents=True,exist_ok=True)
+    if args.selected and path.exists():
+        previous=json.loads(path.read_text("utf8"))
+        previous["sets"].update(catalog["sets"])
+        catalog=previous
     path.write_text(json.dumps(catalog,indent=2,ensure_ascii=False)+"\n","utf8")
     report=WORK/"accessory_sets_report.json"
+    if args.selected and report.exists():
+        previous=json.loads(report.read_text("utf8"))
+        previous.update(shared_reports)
+        shared_reports=previous
     report.write_text(json.dumps(shared_reports,indent=2,ensure_ascii=False)+"\n","utf8")
     print("ACCESSORY_CATALOG",path,"COUNT",len(shared_reports),flush=True)
 if __name__=="__main__":main()

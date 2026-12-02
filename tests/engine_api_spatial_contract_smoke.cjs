@@ -13,7 +13,7 @@ const ecs=get("engine/northstarcpp/modules/api/include/northstarcpp/ecs.hpp");
 const physics=get("engine/northstarcpp/modules/api/include/northstarcpp/physics.hpp");
 const scene=get("engine/northstarcpp/modules/api/include/northstarcpp/scene_world.hpp");
 const jolt=get("engine/northstarcpp/modules/physics/jolt/jolt_math_bridge.hpp");
-const csm=get("engine/northstarcpp/modules/render/vulkan/renderer_csm.cpp");
+const csm=get("engine/northstarcpp/modules/render/vulkan/systems/shadows/renderer_csm.cpp");
 const posture=get("engine/northstarcpp/modules/animation/posture_ik.cpp");
 
 assert.equal((typings.match(/export\s+interface\s+Vector3\s*\{/g)||[]).length,1,

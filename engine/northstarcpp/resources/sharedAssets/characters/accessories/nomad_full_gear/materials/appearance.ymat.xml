@@ -1,0 +1,42 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="accessory_cap_player_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@cap_player_albedo" />
+      <Texture slot="normal" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@cap_player_normal" />
+      <Texture slot="roughness" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@cap_player_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.55" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="accessory_scarf_rogue_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@scarf_rogue_albedo" />
+      <Texture slot="normal" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@scarf_rogue_normal" />
+      <Texture slot="roughness" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@scarf_rogue_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.55" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="accessory_goggles_nomad_0" shader="pbr.default">
+    <Surface blend="opaque" two_sided="true" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@goggles_nomad_albedo" />
+      <Texture slot="normal" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@goggles_nomad_normal" />
+      <Texture slot="roughness" ref="characters/accessories/nomad_full_gear/textures/appearance.ytd@goggles_nomad_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value="0.55" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

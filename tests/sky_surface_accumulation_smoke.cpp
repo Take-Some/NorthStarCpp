@@ -66,6 +66,20 @@ int main() {
         check(windy_surface.sample(street.position).puddle_depth_mm<
               calm_surface.sample(street.position).puddle_depth_mm,
               "Wind-driven wet-surface drying not applied");
+        // Humidity slows evaporation; climate changes reach cells even
+        // when no new precipitation/geometry contacts are available.
+        vfx::WeatherSurfaceAccumulation dry_air,humid_air,remote_snow;
+        auto dry=conditions,humid=conditions;
+        dry.relative_humidity=.15f; humid.relative_humidity=.95f;
+        dry_air.deposit(street,dry,.25f);humid_air.deposit(street,humid,.25f);
+        for(int i=0;i<3;++i){dry_air.advance(.25f);humid_air.advance(.25f);}
+        check(dry_air.sample(street.position).puddle_depth_mm<
+              humid_air.sample(street.position).puddle_depth_mm,"Humidity must slow drying");
+        for(int i=0;i<120;++i)remote_snow.deposit(balcony,snow,.25f);
+        const auto frozen=remote_snow.sample(balcony.position).snow_depth_cm;
+        for(int i=0;i<500;++i)remote_snow.advance(.25f,&heated,5.f);
+        check(remote_snow.sample(balcony.position).snow_depth_cm<frozen,
+              "Snow in a resident cell must melt without a new contact");
         bool invalid_surface_wind=false;
         try{windy_surface.set_wind_speed(-2.f);}
         catch(std::invalid_argument const&){invalid_surface_wind=true;}

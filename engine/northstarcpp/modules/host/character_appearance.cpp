@@ -148,8 +148,12 @@ std::string CharacterAppearanceRegistry::equip(
     std::lock_guard lock(mutex_);
     AppearanceSnapshot next;
     auto found=active_.find(entity_id);
-    if(found!=active_.end())next=versions_.at(found->second);
-    else {
+    if(found!=active_.end()) {
+        auto const& current=versions_.at(found->second);
+        if(current.parts[static_cast<std::size_t>(slot)]==part)
+            return found->second;
+        next=current;
+    } else {
         for(std::size_t i=0;i<appearance_slot_count-1;++i)
             next.parts[i].model=baseline;
     }
@@ -165,7 +169,9 @@ std::string CharacterAppearanceRegistry::unequip(
     std::lock_guard lock(mutex_);
     auto actor=active_.find(entity_id);
     if(actor==active_.end())return {};
-    AppearanceSnapshot next=versions_.at(actor->second);
+    auto const& current=versions_.at(actor->second);
+    if(current.parts[static_cast<std::size_t>(slot)].model.empty())return actor->second;
+    AppearanceSnapshot next=current;
     next.parts[static_cast<std::size_t>(slot)]={};
     if(std::none_of(next.parts.begin(),next.parts.end(),
                     [](auto const& p){return !p.model.empty();})) {

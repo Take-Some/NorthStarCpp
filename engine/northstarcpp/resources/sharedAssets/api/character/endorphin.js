@@ -197,8 +197,8 @@
         static #wrap(angle) { return Math.atan2(Math.sin(angle), Math.cos(angle)); }
 
         static canProbe() {
-            return typeof engine !== "undefined" &&
-                typeof engine.physics?.queries?.sweepSphere === "function";
+            return typeof Capabilities !== "undefined" &&
+                Capabilities.has("physics.sweepSphere");
         }
 
         static probeSupport(position, index) {

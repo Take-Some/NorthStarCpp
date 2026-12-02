@@ -8,7 +8,7 @@
             Script:"northstar.script"
         });
         static available(operation="get") {
-            return typeof engine.ecs?.entities?.[operation]==="function";
+            return typeof operation==="string" && Capabilities.has("ecs."+operation);
         }
         static #id(entity) {
             if(typeof entity==="string" && /^[0-9]{1,20}$/.test(entity))
@@ -28,10 +28,8 @@
             return ECS.#names[name]??name;
         }
         static #require(method) {
-            const provider=engine.ecs?.entities?.[method];
-            if(typeof provider!=="function")
-                throw new EngineCapabilityError("ecs."+method);
-            return provider.bind(engine.ecs.entities);
+            Capabilities.require("ecs."+method);
+            return engine.ecs.entities[method].bind(engine.ecs.entities);
         }
         static has(entity,name) {
             return Boolean(ECS.#require("has")(
@@ -57,16 +55,16 @@
             const keys=typeof components==="string"?[components]:components;
             if(!Array.isArray(keys) || !keys.length || keys.length>32)
                 throw new TypeError("ECS query needs 1..32 component names");
-            const method=ECS.#require("query");
             // Native bridge currently handles one component per call.
             // Set intersection preserves stable IDs and avoids scene rescans.
             const names=keys.map(ECS.#component);
-            if(typeof engine.ecs?.entities?.queryMany==="function") {
+            if(Capabilities.has("ecs.queryMany")) {
                 const ids=engine.ecs.entities.queryMany(...names);
                 if(!Array.isArray(ids))
                     throw new TypeError("Native ECS multi-query returned invalid IDs");
                 return Object.freeze(ids.map(String));
             }
+            const method=ECS.#require("query");
             let ids=null;
             for(const name of names) {
                 const batch=method(name);

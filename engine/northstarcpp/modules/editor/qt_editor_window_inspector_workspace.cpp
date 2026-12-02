@@ -896,7 +896,7 @@ void QtEditorWindow::setupInspectorAndWorkspace(
         connect(action,&QAction::triggered,detailsScroll,[detailsScroll,header] {
             header->setChecked(true);
             QTimer::singleShot(0,detailsScroll,[detailsScroll,header]{
-                detailsScroll->ensureWidgetVisible(header,0,8);
+                revealInspectorGroup(detailsScroll,header);
             });
         });
     }
@@ -1039,19 +1039,31 @@ void QtEditorWindow::setupInspectorAndWorkspace(
 
     auto* newContent=viewMenu->addAction("New Content Browser Tab");
     newContent->setObjectName("newContentBrowserTabAction");
-    connect(newContent,&QAction::triggered,this,[this] {
+    auto addContentTab=[this](bool fromDrawer) {
+        if(embeddedPlay_ || !browser_)return;
         for(int i=2;i<=9;++i) {
             QString id=QString("contentDockInstance%1").arg(i);
-            if(!findChild<QDockWidget*>(id)) {
-                createContentBrowserTab(id,true);return;
+            if(findChild<QDockWidget*>(id))continue;
+            auto* content=createContentBrowserTab(id,true);
+            if(content && fromDrawer && contentDrawer_) {
+                content->restoreViewState(contentDrawer_->contentBrowser()->captureViewState());
+                contentDrawer_->hide();
             }
+            return;
         }
-    });
+        statusBar()->showMessage("Content Browser tab limit reached. Close a tab first.",4000);
+    };
+    connect(newContent,&QAction::triggered,this,[addContentTab]{addContentTab(false);});
+    connect(contentDrawer_->dockButton(),&QPushButton::clicked,this,
+            [addContentTab]{addContentTab(true);});
     auto* findSelected=assetMenu->addAction("Find Actor Asset in Content Browser");
     findSelected->setObjectName("findSelectedActorAssetAction");
+    findSelected->setShortcut(QKeySequence(Qt::CTRL|Qt::Key_B));
+    findSelected->setShortcutContext(Qt::WindowShortcut);
+    findSelected->setToolTip("Find the selected actor's asset in the Content Browser (Ctrl+B)");
     connect(findAssetButton,&QToolButton::clicked,findSelected,&QAction::trigger);
     connect(findSelected,&QAction::triggered,this,[this] {
-        if(selection_<0 || std::size_t(selection_)>=scene_.objects.size())
+        if(embeddedPlay_ || selection_<0 || std::size_t(selection_)>=scene_.objects.size())
             return;
         auto const& asset=scene_.objects[std::size_t(selection_)].node.asset;
         if(!asset.empty())showContentBrowser(from8(asset));

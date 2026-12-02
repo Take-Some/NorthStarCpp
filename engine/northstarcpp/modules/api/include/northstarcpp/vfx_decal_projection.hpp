@@ -18,6 +18,7 @@ struct DecalVertex {
 struct DecalProjection {
     DecalPoint center{},normal{0,1,0};
     float half_width=.05f,half_height=.05f,half_depth=.055f;
+    DecalPoint forward{}; // Optional authored sole direction.
 };
 struct DecalProjectedVertex {
     DecalPoint point{};
@@ -70,7 +71,9 @@ inline std::size_t project_triangle(DecalProjection const& projection,
     if(std::abs(dot(normal,tri_normal))<.35f)return 0;
     auto const guide=std::abs(normal.y)>.92f?
         DecalPoint{1.f,0.f,0.f}:DecalPoint{0.f,1.f,0.f};
-    const auto tangent=normalized(cross(guide,normal));
+    const auto forward=sub(projection.forward,mul(normal,dot(projection.forward,normal)));
+    const auto tangent=dot(forward,forward)>.01f?
+        normalized(cross(forward,normal)):normalized(cross(guide,normal));
     const auto bitangent=normalized(cross(normal,tangent));
     std::vector<DecalVertex> poly;
     poly.reserve(12);

@@ -1,0 +1,63 @@
+{
+  "schema": "northstar.wardrobe.eye_wetness_qa.v1",
+  "items": [
+    {
+      "id": "female_head_young_wetness",
+      "category": "WetnessQA",
+      "model": "characters/wardrobe/WetnessQA/female_head_young_wetness.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "face_components\\base\\characters\\head\\wa\\h0_009_wa_c__young\\he_009_wa_c__young.mesh"
+      ],
+      "sections": [
+        "face_young_skinned",
+        "face_young_detail_skinned",
+        "face_eyes_skinned",
+        "face_eyelashes_skinned",
+        "face_oral_skinned",
+        "neck_skinned",
+        "face_wetness_skinned"
+      ],
+      "vertices": 10222,
+      "triangles": 17446,
+      "sha256": "4691c948976bb61de3ce26720d2c7b977a7b6b803ff393b47c4fe25868683140",
+      "originalShellSha256": "accd6cba5ca9c08b7269e4fde6a7214e697579fb7b6414c6dba446c2bd4aa43e",
+      "wetnessVertices": 154,
+      "wetnessTriangles": 240,
+      "sourceMaterial": "h0_009_wa_c__young_eyelashes_eyeWetness_MAT1",
+      "provider": "D3D11 experimental",
+      "refraction": false,
+      "automaticAdmission": false
+    },
+    {
+      "id": "female_head_middle_wetness",
+      "category": "WetnessQA",
+      "model": "characters/wardrobe/WetnessQA/female_head_middle_wetness.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "face_components\\base\\characters\\head\\wa\\h0_021_wa_c__middle\\he_021_wa_c__middle.mesh"
+      ],
+      "sections": [
+        "face_middle_skinned",
+        "face_eyes_skinned",
+        "face_eyelashes_skinned",
+        "face_oral_skinned",
+        "neck_skinned",
+        "face_wetness_skinned"
+      ],
+      "vertices": 10272,
+      "triangles": 17446,
+      "sha256": "afccf800aa7258d4610b805ae2bb2e6ad9d4a7d172fa65359270126143a01143",
+      "originalShellSha256": "272884b1247ebbf1dfd17bb4e2f4d062b8138252021766e7e36af3b5d1013717",
+      "wetnessVertices": 152,
+      "wetnessTriangles": 240,
+      "sourceMaterial": "eyeWetness_MAT8",
+      "provider": "D3D11 experimental",
+      "refraction": false,
+      "automaticAdmission": false
+    }
+  ],
+  "automaticAdmission": false
+}

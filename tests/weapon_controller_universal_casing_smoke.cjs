@@ -35,7 +35,7 @@ const ctx={
     }},
     Scene:{get:()=>null},
 };
-vm.runInNewContext(read("effects.js")+"\n"+read("weapon.js")+
+vm.runInNewContext(read("effects.js")+"\n"+read("profile_validation.js")+"\n"+read("weapon.js")+
     "\nglobalThis.Controller=WeaponController;globalThis.Effects=WeaponEffects;",ctx);
 const defaultProfile={
     enabled:true,prefab:"prefabs/weapon/pistol.nprefab",

@@ -876,22 +876,35 @@ public:
         one->setObjectName("textAssetReplaceOne");
         auto* all=new QPushButton("Replace All",this);
         all->setObjectName("textAssetReplaceAll");
+        auto* previous=new QPushButton("Find Previous",this);
+        previous->setObjectName("textAssetFindPrevious");
+        searchRow->addWidget(previous);
         searchRow->addWidget(next);
         searchRow->addWidget(one);
         searchRow->addWidget(all);
         one->setEnabled(!readOnly_);
         all->setEnabled(!readOnly_);
         layout->addLayout(searchRow);
+        connect(previous,&QPushButton::clicked,this,[this]{findNext(QTextDocument::FindBackward);});
         connect(next,&QPushButton::clicked,this,[this]{findNext();});
+        auto bindSearch=[this](QKeySequence::StandardKey key,QTextDocument::FindFlags flags) {
+            auto* shortcut=new QShortcut(key,this);
+            shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+            connect(shortcut,&QShortcut::activated,this,[this,flags]{findNext(flags);});
+        };
+        bindSearch(QKeySequence::FindNext,{});
+        bindSearch(QKeySequence::FindPrevious,QTextDocument::FindBackward);
         connect(find_,&QLineEdit::returnPressed,this,[this]{findNext();});
         connect(one,&QPushButton::clicked,this,[this]{replaceOne();});
         connect(all,&QPushButton::clicked,this,[this]{replaceAll();});
-        auto* findShortcut=new QShortcut(QKeySequence::Find,source_);
+        auto* findShortcut=new QShortcut(QKeySequence::Find,this);
         findShortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(findShortcut,&QShortcut::activated,this,[this]{
             find_->setFocus();find_->selectAll();
         });
-        auto* replaceShortcut=new QShortcut(QKeySequence("Ctrl+H"),source_);
+        auto* replaceShortcut=new QShortcut(QKeySequence("Ctrl+H"),this);
+        replace_->setEnabled(!readOnly_);
+        replaceShortcut->setEnabled(!readOnly_);
         replaceShortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(replaceShortcut,&QShortcut::activated,this,[this]{
             replace_->setFocus();replace_->selectAll();
@@ -1054,19 +1067,24 @@ public:
         if(canClose())QDialog::reject();
     }
 private:
-    bool findNext() {
-        QString const needle=find_->text();
+    bool findNext(QTextDocument::FindFlags flags={}) {
+        const QString needle=find_->text();
         if(needle.isEmpty())return false;
-        // QTextDocument search is literal by default; wrap once at EOF.
-        if(!source_->find(needle)) {
-            auto cursor=source_->textCursor();
-            cursor.movePosition(QTextCursor::Start);
-            source_->setTextCursor(cursor);
-            if(!source_->find(needle)) {
-                status_->setText("No matches: "+needle);
-                return false;
-            }
+        auto* document=source_->document();
+        auto cursor=source_->textCursor();
+        auto match=document->find(needle,cursor,flags);
+        if(match.isNull()) {
+            cursor.movePosition(flags.testFlag(QTextDocument::FindBackward)
+                ? QTextCursor::End : QTextCursor::Start);
+            match=document->find(needle,cursor,flags);
         }
+        if(match.isNull()) {
+            status_->setText("No matches: "+needle);
+            return false;
+        }
+        tabs_->setCurrentWidget(source_);
+        source_->setTextCursor(match);
+        source_->ensureCursorVisible();
         source_->setFocus();
         return true;
     }
@@ -1075,7 +1093,7 @@ private:
         auto cursor=source_->textCursor();
         if(!cursor.hasSelection() ||
            cursor.selectedText().compare(find_->text(),Qt::CaseInsensitive)!=0) {
-            findNext();
+            if(!findNext())return;
             cursor=source_->textCursor();
         }
         if(cursor.hasSelection())cursor.insertText(replace_->text());

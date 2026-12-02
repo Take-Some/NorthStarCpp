@@ -6,6 +6,7 @@
 #include <QPalette>
 #include <QDockWidget>
 #include <QFormLayout>
+#include <QFontMetrics>
 #include <QGroupBox>
 #include <QImage>
 #include <QLabel>
@@ -15,6 +16,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTreeWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <iostream>
 #include <stdexcept>
@@ -67,6 +69,18 @@ int main(int argc,char** argv) {
             elements.form->addRow(
                 QString("Actor Property %1").arg(index),field);
         }
+        // Spanning group headings share the width of genuinely wide fields.
+        // This reproduces the narrow Details dock used by the editor.
+        auto* transformHeader=new QToolButton(elements.content);
+        transformHeader->setText("Transform");
+        transformHeader->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        transformHeader->setArrowType(Qt::DownArrow);
+        transformHeader->setStyleSheet("text-align: left;");
+        transformHeader->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        elements.form->addRow(transformHeader);
+        auto* wideField=new QLineEdit(elements.content);
+        wideField->setMinimumWidth(620);
+        elements.form->addRow("Position",wideField);
         auto* ecs=new QGroupBox("ECS Components",elements.content);
         auto* ecsLayout=new QVBoxLayout(ecs);
         auto* records=new QTreeWidget(ecs);
@@ -136,10 +150,45 @@ int main(int argc,char** argv) {
                   action.y()+apply->height()>0,
                   "Apply Object Properties is unreachable by scrolling");
         }
+        // Go to Group must reveal the heading and label column at 320 px,
+        // even when the user had scrolled horizontally to a wide field.
+        inspector->setFixedWidth(320);
+        editor.resize(900,460);
+        QCoreApplication::processEvents(QEventLoop::AllEvents,50);
+        auto* horizontal=elements.scroll->horizontalScrollBar();
+        auto* vertical=elements.scroll->verticalScrollBar();
+        auto* viewport=elements.scroll->viewport();
+        check(inspector->width()==320 &&
+              transformHeader->width()>viewport->width() &&
+              horizontal->maximum()>horizontal->minimum(),
+              "Narrow Details group test did not create horizontal overflow");
+        horizontal->setValue(horizontal->maximum());
+        vertical->setValue(vertical->maximum());
+        check(transformHeader->mapTo(viewport,QPoint(0,0)).x()<0,
+              "Narrow Details group test did not start horizontally scrolled");
+        revealInspectorGroup(elements.scroll,transformHeader);
+        QCoreApplication::processEvents(QEventLoop::AllEvents,50);
+        auto const heading=transformHeader->mapTo(viewport,QPoint(0,0));
+        auto* positionLabel=elements.form->labelForField(wideField);
+        check(positionLabel!=nullptr,"Position property label is missing");
+        auto const label=positionLabel->mapTo(viewport,QPoint(0,0));
+        check(horizontal->value()==horizontal->minimum() &&
+              heading.x()>=0 &&
+              heading.x()+transformHeader->fontMetrics().horizontalAdvance(
+                  transformHeader->text())+32<=viewport->width() &&
+              label.x()>=0 && label.x()+positionLabel->width()<=viewport->width(),
+              "Go to Group clips its heading or property labels in a narrow dock");
+        check(heading.y()>=0 &&
+              heading.y()+transformHeader->height()<=viewport->height(),
+              "Go to Group did not reveal the requested heading vertically");
+        horizontal->setValue(horizontal->maximum());
+        check(horizontal->value()>horizontal->minimum(),
+              "Go to Group removed access to wide property fields");
         check(inspector->minimumHeight()<=80,
               "Inspector enforces full form height on dock splitter");
         std::cout<<"PASS: Qt Inspector dark palette, scroll viewport and form, "
                     "ECS and action reachability, three viewport sizes, "
+                    "320 px group navigation with wide fields, "
                     "no ContentBrowser overlap\n";
         return 0;
     }catch(std::exception const& error) {

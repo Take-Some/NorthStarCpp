@@ -1,0 +1,68 @@
+{
+  "schema": "northstar.wardrobe.female_hair_detail.v1",
+  "items": [
+    {
+      "id": "female_hair_corpo_bun",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/female_hair_corpo_bun.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_028_wa__corpo_bun\\hh_028_wa__corpo_bun.mesh"
+      ],
+      "sections": [
+        "hair_corpo_bun_cards_skinned",
+        "hair_corpo_bun_cap_skinned"
+      ],
+      "vertices": 9210,
+      "triangles": 9220,
+      "sha256": "d82adc419e799d4e86e18e6df8ce01000cc4d2119a70c15e37cae35c3705155b",
+      "hairFit": "unknown",
+      "sourceLOD": "LOD1",
+      "hairProfile": "black_carbon",
+      "sourceMeshSha256": "f7cd7cefb5d2e6cfa0cf5237804e1e5ec990ad56c2989496717b377e8ed5515a",
+      "sourceGlbSha256": "74aef981ff1e622a6dcabdd9cc3dc5a01e65344dfcd11bd7057b05181a0baee8",
+      "sourceAppearance": [
+        "black_carbon_cards",
+        "black_carbon_cap"
+      ],
+      "materialApproximation": "source HP baked PBR; shared original strand atlas",
+      "originalDynamicsPreserved": false,
+      "mappedExtraWeight": [
+        0.0,
+        0.3493929283640999
+      ]
+    },
+    {
+      "id": "female_hair_dual_braids",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/female_hair_dual_braids.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_048_ma__dual_braids\\hh_048_wa__dual_braids.mesh"
+      ],
+      "sections": [
+        "hair_dual_braids_cards_skinned"
+      ],
+      "vertices": 15756,
+      "triangles": 13506,
+      "sha256": "40e2084abfa721ce29c2072f083129cbbfdbac78f7f1f5b25681d9fb39bedb8b",
+      "hairFit": "unknown",
+      "sourceLOD": "LOD1",
+      "hairProfile": "black_carbon",
+      "sourceMeshSha256": "ab189c4b25af0cd56fe3328c46d20b2a80cf06eadca9f436b2a1b68e27a60d9c",
+      "sourceGlbSha256": "b50d0afb0ce6ef3ad0f2bb35c1189fb61e4642786f8f6473c785415ebd5e9a9f",
+      "sourceAppearance": [
+        "black_carbon_cards"
+      ],
+      "materialApproximation": "source HP baked PBR; shared original strand atlas",
+      "originalDynamicsPreserved": false,
+      "mappedExtraWeight": [
+        0.22651628774718938
+      ]
+    }
+  ],
+  "visualCombinationApproval": false,
+  "red4ShaderParity": false
+}

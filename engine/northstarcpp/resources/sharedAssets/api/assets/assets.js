@@ -40,7 +40,7 @@
         }
         static available(kind) {
             if(kind==="prefab"||kind==="ui")return true;
-            return typeof engine.assets?.files?.open==="function";
+            return Capabilities.has("assets.open");
         }
         static prefab(path,options={}) {
             return Factory.prefab(path,options);

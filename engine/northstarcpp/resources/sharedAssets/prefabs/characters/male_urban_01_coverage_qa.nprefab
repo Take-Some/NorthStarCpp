@@ -1,0 +1,9 @@
+NorthStarCpp.Scene 3
+scene "Male Coverage QA"
+streaming 150 220 1
+stream_budget 64 64
+layer "Default" 1
+entity 1 0 "Male Coverage QA" "Default" "" "" "characters/humanoid/variants/male_urban_01_coverage/models/male_urban_01_coverage.ydd" 0 0 0 1.00 67A0C0 0 0 0 0 0 1 1 1 0 1000000 1 0
+component 1 "engine.model.animation" 1 "636861726163746572732f68756d616e6f69642f6d616c655f626173652f616e696d6174696f6e732f69646c652e7963644069646c65"
+component 1 "northstar.animation.default" 1 "636861726163746572732f68756d616e6f69642f6d616c655f626173652f616e696d6174696f6e732f69646c652e7963644069646c65"
+component 1 "northstar.character.deformation" 1 "616e61746f6d6963616c5f636f72726563746976652e7631"

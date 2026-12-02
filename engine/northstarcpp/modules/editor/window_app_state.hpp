@@ -9,6 +9,7 @@ struct AppRuntimeState {
     Options config;
     // Presented in the existing renderer before the first gameplay frame.
     startup_logos::Sequence startup_intro_;
+    std::vector<std::size_t> startup_logo_last_active_;
     std::unique_ptr<startup_logos::AudioPlayback> startup_intro_audio_;
     diagnostics::StartupReport* startup_report_=nullptr;
     bool runtime_faulted = false;
@@ -168,6 +169,9 @@ struct AppRuntimeState {
         float replanning_delay=0.f;
         bool route_partial=false;
         bool route_failed=false;
+        bool arrived=false;
+        bool steering_blocked=false;
+        unsigned route_failures=0;
         std::optional<navigation::FormationSlot> follow;
         float follow_travel_seconds=0.f;
 
@@ -176,12 +180,18 @@ struct AppRuntimeState {
             path.clear();
             path_cursor=0;
             route_failed=false;
+            route_partial=false;
+            arrived=false;
+            steering_blocked=false;
+            route_failures=0;
             replanning_delay=0.f;
             stall_seconds=0.f;
             follow_travel_seconds=0.f;
         }
     };
     std::unordered_map<std::uint64_t,NpcRuntime> script_ai_controllers;
+    navigation::NpcGroups npc_groups;
+    std::unordered_map<std::uint64_t,navigation::FormationTrail> npc_group_trails;
     navigation::CrowdNeighborhood npc_crowd_neighborhood;
     navigation::NavigationWorkBudget npc_navigation_work;
     std::vector<std::pair<std::uint64_t,gameplay::PossessionEvent>> npc_controller_event_scratch;

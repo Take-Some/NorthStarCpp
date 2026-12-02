@@ -152,8 +152,8 @@ void QtEditorWindow::setupOutlinerPanel(
     outlinerSearch_->setObjectName("outlinerSearch");
     outlinerSearch_->setPlaceholderText("Search actors...");
     outlinerSearch_->setToolTip(
-        "Search actor names, layers, assets, and IDs. Use quotes for a phrase, "
-        "- to exclude a term, or filters such as type:light and is:hidden.");
+        "Search actor names, layers, assets, and IDs. Use name:, layer:, asset:, "
+        "id:, type:, or is: filters. Quote phrases and prefix - to exclude.");
     outlinerSearch_->setClearButtonEnabled(true);
     outlinerSearch_->setMinimumHeight(30);
     searchLayout->addWidget(outlinerSearch_,1);
@@ -286,74 +286,43 @@ void QtEditorWindow::setupOutlinerPanel(
     outliner_->setDropIndicatorShown(true);
     outliner_->setDragDropMode(QAbstractItemView::InternalMove);
     outliner_->setDefaultDropAction(Qt::MoveAction);
-    static_cast<ActorTreeWidget*>(outliner_)->moveActor=
-        [this](int actorIndex,int targetIndex,QString targetLayer) {
-        if(actorIndex<0 || std::size_t(actorIndex)>=scene_.objects.size())
-            return;
-        if(targetIndex>=0 && std::size_t(targetIndex)>=scene_.objects.size())
-            return;
-        if(actorIndex==targetIndex)return;
-        auto targetId=targetIndex>=0?
-            scene_.objects[std::size_t(targetIndex)].node.id:std::uint64_t{0};
-        // Detect cycles using stable IDs, before recording undo history.
-        if(targetId) {
-            auto selectedId=scene_.objects[std::size_t(actorIndex)].node.id;
-            std::unordered_map<std::uint64_t,std::uint64_t> parents;
-            parents.reserve(scene_.objects.size());
-            for(auto const& object:scene_.objects)
-                parents.emplace(object.node.id,object.node.parent);
-            for(std::size_t steps=0;targetId && steps<=scene_.objects.size();++steps) {
-                if(targetId==selectedId) {
-                    log("Cannot attach an actor beneath its descendant.");
-                    return;
-                }
-                auto it=parents.find(targetId);
-                if(it==parents.end())break;
-                targetId=it->second;
-            }
-        }
-        auto newParent=targetIndex>=0?
-            scene_.objects[std::size_t(targetIndex)].node.id:std::uint64_t{0};
-        auto newLayer=targetIndex>=0?
-            scene_.objects[std::size_t(targetIndex)].node.layer:
-            targetLayer.isEmpty()?
-                scene_.objects[std::size_t(actorIndex)].node.layer:
-                utf8(targetLayer);
-        if(scene_.objects[std::size_t(actorIndex)].node.parent==newParent &&
-           scene_.objects[std::size_t(actorIndex)].node.layer==newLayer)
-            return;
-        auto const actorId=scene_.objects[std::size_t(actorIndex)].node.id;
-        if(scene_.version<3 || !actorId) {
-            editScene([actorIndex,newParent,newLayer](Scene& scene) {
-                scene.objects[std::size_t(actorIndex)].node.parent=newParent;
-                scene.objects[std::size_t(actorIndex)].node.layer=newLayer;
-            },actorIndex);
-            return;
-        }
-        EditorCommandBatch batch;
-        batch.expected_revision=scene_api_revision_;
-        if(scene_.objects[std::size_t(actorIndex)].node.parent!=newParent) {
-            EditorCommand command;
-            command.kind=EditorCommandKind::set_parent;
-            command.entity_id=actorId;
-            command.related_entity_id=newParent;
-            batch.operations.push_back(std::move(command));
-        }
-        if(scene_.objects[std::size_t(actorIndex)].node.layer!=newLayer) {
-            EditorCommand command;
-            command.kind=EditorCommandKind::set_layer;
-            command.entity_id=actorId;
-            command.text=newLayer;
-            batch.operations.push_back(std::move(command));
-        }
+    auto* actorTree=static_cast<ActorTreeWidget*>(outliner_);
+    actorTree->sceneRevision=[this] {return scene_api_revision_;};
+    auto moveActors=[this](OutlinerReparentRequest const& request) {
         try {
+            auto plan=planOutlinerReparent(scene_,request,scene_api_revision_);
+            if(plan.changes.empty())return;
+            if(scene_.version<3) {
+                editScene([changes=std::move(plan.changes)](Scene& scene) {
+                    for(auto const& change:changes) {
+                        scene.objects[change.index].node.parent=change.parent;
+                        scene.objects[change.index].node.layer=change.layer;
+                    }
+                });
+                return;
+            }
             auto service=engine_api_registry_->resolve<IEditorCommandsApi>(
                 "engine.editor.commands",api::ApiContext::editor);
             if(!service)throw std::runtime_error("Editor Commands unavailable");
-            service->execute(batch);
+            service->execute(plan.batch);
         }catch(std::exception const& e) {
-            log("Outliner move rejected: "+QString::fromUtf8(e.what()));
+            auto const message="Outliner move rejected: "+QString::fromUtf8(e.what());
+            log(message);
+            statusBar()->showMessage(message,6000);
         }
+    };
+    actorTree->moveActors=moveActors;
+    actorTree->moveActor=[this,moveActors](int actorIndex,int targetIndex,QString targetLayer) {
+        if(actorIndex<0 || std::size_t(actorIndex)>=scene_.objects.size() ||
+           (targetIndex>=0 && std::size_t(targetIndex)>=scene_.objects.size()))return;
+        OutlinerReparentRequest request;
+        request.expected_revision=scene_api_revision_;
+        request.actors.push_back({scene_.objects[std::size_t(actorIndex)].node.id,actorIndex});
+        request.actor_target=targetIndex>=0;
+        if(request.actor_target)
+            request.target={scene_.objects[std::size_t(targetIndex)].node.id,targetIndex};
+        request.target_layer=utf8(targetLayer);
+        moveActors(request);
     };
     static_cast<ActorTreeWidget*>(outliner_)->toggleVisibility=[this](int index) {
         if(index<0 || std::size_t(index)>=scene_.objects.size())return;

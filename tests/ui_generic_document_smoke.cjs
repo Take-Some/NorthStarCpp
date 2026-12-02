@@ -1,4 +1,4 @@
-// Contract regression: engine.ui.apply receives only generic UI documents.
+// Contract regression: engine.ui.documents.apply receives only generic UI documents.
 // No gameplay concepts, mission state, health, or advertising logic in C++.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -15,8 +15,8 @@ assert.ok(start>=0&&end>start,"UI SDK class missing");
 const documents=[];
 const engine={
     ui:{
-        apply:document=>{documents.push(document);return null;},
-        setTitle:()=>null
+        documents:{apply:document=>{documents.push(document);return null;}},
+        viewport:{setTitle:()=>null}
     }
 };
 const UI=vm.runInNewContext(bootstrap.slice(start,end)+"\nUI;",{engine});

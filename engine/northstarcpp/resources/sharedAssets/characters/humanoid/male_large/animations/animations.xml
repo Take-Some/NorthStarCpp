@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf8'?>
+<AnimationLibrary version="1" character="male_large">
+  <Animation name="idle" source="characters/humanoid/male_large/animations/idle.ycd" clip="idle" />
+  <Animation name="walk" source="characters/humanoid/male_large/animations/walk.ycd" clip="walk" />
+  <Animation name="walk_backward" source="characters/humanoid/male_large/animations/walk_backward.ycd" clip="walk_backward" />
+  <Animation name="run" source="characters/humanoid/male_large/animations/run.ycd" clip="run" />
+  <Animation name="walk_start" source="characters/humanoid/male_large/animations/walk_start.ycd" clip="walk_start" />
+  <Animation name="walk_stop" source="characters/humanoid/male_large/animations/walk_stop.ycd" clip="walk_stop" />
+  <Animation name="walk_upstairs" source="characters/humanoid/male_large/animations/walk_upstairs.ycd" clip="walk_upstairs" />
+  <Animation name="walk_downstairs" source="characters/humanoid/male_large/animations/walk_downstairs.ycd" clip="walk_downstairs" />
+  <Animation name="turn_left" source="characters/humanoid/male_large/animations/turn_left.ycd" clip="turn_left" />
+  <Animation name="turn_right" source="characters/humanoid/male_large/animations/turn_right.ycd" clip="turn_right" />
+</AnimationLibrary>

@@ -21,3 +21,8 @@ distributable/
 
 # Local third-party game audio (GTA V). Never commit or redistribute without rights.
 /engine/northstarcpp/resources/sharedAssets/audio/weather/*.nac
+
+# Local source backups from engine development
+/.water-system-backup/
+/tools/foliage_motion_backups/
+/engine/northstarcpp/modules/render/vulkan/renderer_private.hpp.before-alpha-signature

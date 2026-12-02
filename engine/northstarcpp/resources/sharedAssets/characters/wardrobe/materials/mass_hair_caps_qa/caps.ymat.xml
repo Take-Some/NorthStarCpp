@@ -1,0 +1,36 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="cp77_male_mohawk_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_hair_caps_qa/caps.ytd@cp77_male_mohawk_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_afrohawk_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_hair_caps_qa/caps.ytd@cp77_male_afrohawk_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_afrohawk_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_hair_caps_qa/caps.ytd@cp77_female_afrohawk_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

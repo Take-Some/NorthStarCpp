@@ -1,0 +1,131 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="head_young" shader="pbr.skin">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@skin_pale" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@normal_young" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@skin_rm" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1.0" />
+    </Params>
+  </Material>
+  <Material name="head_older" shader="pbr.skin">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@skin_older" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@normal_older" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@skin_rm" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1.0" />
+    </Params>
+  </Material>
+  <Material name="cards_black_carbon" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@cards_black_carbon" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="pompadour_black_carbon_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@pompadour_black_carbon_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="scavenger_black_carbon_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@scavenger_black_carbon_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="cards_brown_medium" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@cards_brown_medium" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="pompadour_brown_medium_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@pompadour_brown_medium_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="scavenger_brown_medium_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@scavenger_brown_medium_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="cards_ginger_copper" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@cards_ginger_copper" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="pompadour_ginger_copper_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@pompadour_ginger_copper_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+  <Material name="scavenger_ginger_copper_cap" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/male_diversity/appearance.ytd@scavenger_ginger_copper_cap" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value=".42" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

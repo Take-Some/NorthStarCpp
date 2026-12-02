@@ -155,7 +155,9 @@ void RendererState::draw(NorthStarRenderFrame const& frame){
         }
         draw_authored_materials();
         draw_skinned_materials();
+        draw_resident_characters();
         draw_character();
+        draw_resident_wetness(eye.x,eye.y,eye.z);
         if (frame.first_person && frame.player_max_health != 0u) {
             context->IASetInputLayout(layout.get());
             context->IASetVertexBuffers(0,1,&buffer,&stride,&offset);
@@ -164,9 +166,11 @@ void RendererState::draw(NorthStarRenderFrame const& frame){
             draw_fps_overlay(frame);
         }
 
+        if(resident_capture_requested)capture_frame();
         if (frame.verify_pixels)
             verify_frame(frame.verify_pixels);
         check(swap_chain->Present(1, 0), "Present viewport frame");
+        for(auto id:resident_active)resident_poses.at(id)->rendered=resident_frame;
     }
 
 }

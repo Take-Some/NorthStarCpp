@@ -1,0 +1,63 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="head" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@head_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@head_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@head_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="skin" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@skin_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@skin_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@skin_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="shirt" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@shirt_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@shirt_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@shirt_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="pants" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@pants_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@pants_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@pants_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="boots" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@boots_albedo" />
+      <Texture slot="normal" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@boots_normal" />
+      <Texture slot="roughness" ref="characters/humanoid/variants/male_urban_01_coverage/textures/appearance.ytd@boots_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

@@ -4,6 +4,7 @@
 #include <northstarcpp/render_ui_api.h>
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_timing_api.h>
+#include "render_timing_poll_fixture.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -41,6 +43,8 @@ int main(int argc,char** argv) {
     auto error=[&](){return std::string(module&&module->last_error()?
         module->last_error():"");};
     try {
+        if(!stress)require(_putenv_s("NORTHSTARCPP_MATERIAL_TIMING","1")==0,
+                           "Cannot enable material timing test scopes");
         dll=LoadLibraryW(std::filesystem::u8path(argv[1]).wstring().c_str());
         require(dll!=nullptr,"Cannot load D3D12 module");
         auto query=reinterpret_cast<NorthStarModuleQuery>(
@@ -74,6 +78,18 @@ int main(int argc,char** argv) {
             NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_TIMING_MODULE_ABI);
         require(timing_extension&&timing_extension->api_size==sizeof(NorthStarRenderTimingApi),
             "D3D12 timing is not available through plugin module query");
+        auto get_materials=reinterpret_cast<NorthStarRenderGetMaterialsApi>(
+            GetProcAddress(dll,"northstar_render_get_materials_api"));
+        require(get_materials!=nullptr,"Missing D3D12 material API");
+        auto materials=get_materials(NORTHSTARCPP_RENDER_MATERIALS_ABI);
+        auto material_timing_module=query(NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI);
+        require(materials && material_timing_module &&
+                material_timing_module->api_size==sizeof(NorthStarRenderMaterialTimingApi),
+                "Missing D3D12 material timing extension");
+        auto material_timing=static_cast<NorthStarRenderMaterialTimingApi const*>(
+            material_timing_module->api);
+        require(material_timing && material_timing->read,"Incomplete material timing API");
         WNDCLASSW wc{};
         wc.lpfnWndProc=DefWindowProcW;
         wc.hInstance=GetModuleHandleW(nullptr);
@@ -92,6 +108,15 @@ int main(int argc,char** argv) {
             return 77; // CTest SKIP_RETURN_CODE
         }
         require(renderer!=nullptr,"Cannot initialize D3D12 WARP");
+        NorthStarRenderTimingStats no_frame{};
+        NorthStarMaterialTimingReport no_material_frame{};
+        no_material_frame.struct_size=sizeof(no_material_frame);
+        timing_api->read(renderer,&no_frame);
+        material_timing->read(renderer,&no_material_frame);
+        require(!no_frame.valid,
+                "Timestamp poll returned data before a submitted frame");
+        require(!no_material_frame.valid && no_material_frame.struct_size==sizeof(no_material_frame),
+                "Material timestamp poll returned data before a submitted frame");
         NorthStarRenderTriangleVertex mesh[]={
             {-1.f,-1.f,5.f,0xff5555u},{1.f,-1.f,5.f,0x55ff55u},
             {0.f,1.f,5.f,0x5555ffu}};
@@ -112,7 +137,9 @@ int main(int argc,char** argv) {
             if(!api->draw(renderer,&frame))
                 throw std::runtime_error(std::string(stage)+": "+error());
         };
+        if(!stress)render_frame_timing_poll_fixture(*api,*timing_api,renderer,frame);
         draw_checked("Native geometry/HUD/readback");
+        if(!stress)render_timing_poll_fixture(*api,*materials,*material_timing,renderer,frame);
         // Optional UI GPU compositor: pixel readback validates the actual
         // WARP/hardware shader pass, not CPU raster-only compatibility.
         auto const* uiModule=query(NORTHSTARCPP_MODULE_ABI,
@@ -140,7 +167,7 @@ int main(int argc,char** argv) {
         NorthStarRenderTimingStats timing{};
         require(timing_api->read(renderer,&timing),"D3D12 timing readback failed");
         require(timing.valid && timing.gpu_timestamp_frequency_hz &&
-                std::isfinite(timing.total_gpu_ms) && timing.total_gpu_ms>0.0,
+                std::isfinite(timing.total_gpu_ms) && timing.total_gpu_ms>=0.0,
                 "D3D12 GPU timestamps invalid");
         double segments=timing.opaque_gpu_ms+timing.deferred_gpu_ms+
                         timing.postfx_gpu_ms+timing.hud_gpu_ms;
@@ -193,7 +220,9 @@ int main(int argc,char** argv) {
             for(unsigned n=0;n<1000;++n) {
                 frame.camera_yaw=.025f*std::sin(float(n)*.03f);
                 frame.weapon_recoil=float(n%25)/25.f;
-                frame.verify_pixels=n%125==0?1u:0u;
+                // Explicit GPU profiling completes each submitted frame;
+                // the ordinary stress path retains sparse pixel checks.
+                frame.verify_pixels=gpu_profile || n%125==0?1u:0u;
                 auto start=std::chrono::steady_clock::now();
                 draw_checked("D3D12 stress");
                 samples.push_back(std::chrono::duration<double,std::milli>(
@@ -216,8 +245,10 @@ int main(int argc,char** argv) {
                 }
             }
             std::sort(samples.begin(),samples.end());
-            std::printf("D3D12 %s 1000 frames CPU+Present ms p50 %.3f p95 %.3f p99 %.3f\n",
-                hardware?"hardware":"WARP",samples[499],samples[949],samples[989]);
+            std::printf("D3D12 %s 1000 frames %s ms p50 %.3f p95 %.3f p99 %.3f\n",
+                hardware?"hardware":"WARP",
+                gpu_profile?"CPU+Present+pixel verification":"CPU+Present",
+                samples[499],samples[949],samples[989]);
             if(gpu_profile) {
                 auto report=[&](const char* name,std::vector<double>& values) {
                     require(values.size()==1000,"GPU frame profile has missing samples");

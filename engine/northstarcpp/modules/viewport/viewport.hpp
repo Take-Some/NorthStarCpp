@@ -23,6 +23,7 @@
 
 #include <northstarcpp/scene.hpp>
 #include <northstarcpp/render_postfx_api.h>
+#include <northstarcpp/render_deformation_api.h>
 #include <northstarcpp/render_preview_api.h>
 #include "viewport_preview_settings.hpp"
 #include <northstarcpp/render_timing_api.h>
@@ -68,6 +69,8 @@ struct ViewportGizmo {
     int grid_width=1280;
     int grid_height=720;
     float length=2.4f; // constant screen-relative handle length per view
+    // Keep authoring/picking context while hiding unbound actor helpers.
+    bool show_actor_markers=true;
 };
 
 // Per-frame CPU submission statistics for Editor diagnostics and regression
@@ -122,6 +125,8 @@ public:
         std::uint32_t width=0,height=0;
         std::vector<std::uint8_t> rgba;
     };
+    std::optional<NorthStarDeformStats> resident_deformation_stats() const;
+    std::optional<NorthStarResidentTimingStats> resident_gpu_timing() const;
     bool request_scene_frame_capture();
     std::optional<CapturedFrame> read_scene_frame_capture() const;
 
@@ -161,7 +166,11 @@ public:
     // blur/ripple never distorts the separately drawn background.
     void set_startup_logo_reveal(
         bool enabled,float progress=0.f,float loudness=0.f,
-        std::array<float,3> audio_onsets={.14f,.385f,.63f});
+        std::array<float,3> audio_onsets={.14f,.385f,.63f},
+        std::optional<std::array<float,3>> spectrum=std::nullopt,
+        float clip_seconds=4.3f);
+    void set_startup_volume(float seconds=-1.f,float visibility=1.f,
+        std::optional<std::array<float,2>> logo_pose=std::nullopt);
     // Restore provider-default GPU UI shaders/material regions after
     // a transient host overlay (e.g. startup credits). The next
     // project UI document may select its own shader through VFS.

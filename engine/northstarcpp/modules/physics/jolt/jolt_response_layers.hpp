@@ -2,11 +2,14 @@
 // ObjectLayer is a compact profile ID, not a packed 16x2-bit response mask.
 #pragma once
 #include <northstarcpp/physics_plugin.h>
+#include <northstarcpp/physics_ragdoll_plugin.h>
+#include <atomic>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
 #include <northstarcpp/physics_contact_impacts_plugin.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -119,6 +122,17 @@ class Events final:public j::ContactListener {
     }
     Registry const& registry_;
     std::mutex mutex_;
+    struct TrackedPart {uint64_t actor;uint32_t part;};
+    struct Solved {uint64_t actor;NorthStarRagdollContact contact;};
+    mutable std::mutex solved_mutex_;
+    std::atomic<bool> track_solved_{false};
+    std::unordered_map<uint32_t,TrackedPart> tracked_;
+    std::vector<Solved> solved_;
+    bool solved_overflow_=false;
+    float solved_dt_=1.f/120.f;
+    static void xyz(float* dst,auto const& v) {
+        dst[0]=float(v.GetX());dst[1]=float(v.GetY());dst[2]=float(v.GetZ());
+    }
     std::unordered_map<std::uint64_t,Active> active_;
     std::deque<NorthStarPhysicsContactEvent> queue_;
     std::deque<NorthStarPhysicsImpactEvent> impact_queue_;
@@ -127,10 +141,68 @@ class Events final:public j::ContactListener {
         queue_.push_back(event);
     }
     void sensor(j::Body const& a,j::Body const& b,j::ContactSettings& settings) {
-        settings.mIsSensor=registry_.pair_overlap(a.GetObjectLayer(),b.GetObjectLayer());
+        settings.mIsSensor=settings.mIsSensor||registry_.pair_overlap(a.GetObjectLayer(),b.GetObjectLayer());
     }
 public:
-    explicit Events(Registry const& registry):registry_(registry){}
+    explicit Events(Registry const& registry):registry_(registry){solved_.reserve(8192);}
+    // Registration and frame reset run only at the simulation barrier.
+    void track_ragdoll(uint64_t actor,j::Ragdoll const& rag) {
+        std::lock_guard lock(solved_mutex_);
+        for(uint32_t i=0;i<rag.GetBodyCount();++i)
+            tracked_.emplace(rag.GetBodyID(i).GetIndexAndSequenceNumber(),TrackedPart{actor,i});
+        track_solved_.store(!tracked_.empty(),std::memory_order_release);
+    }
+    void untrack_ragdoll(uint64_t actor) {
+        std::lock_guard lock(solved_mutex_);
+        for(auto i=tracked_.begin();i!=tracked_.end();)
+            if(i->second.actor==actor)i=tracked_.erase(i);else ++i;
+        solved_.erase(std::remove_if(solved_.begin(),solved_.end(),
+            [&](auto const& s){return s.actor==actor;}),solved_.end());
+        track_solved_.store(!tracked_.empty(),std::memory_order_release);
+    }
+    void begin_solved_tick(float dt) {
+        std::lock_guard lock(solved_mutex_);
+        solved_.clear();solved_overflow_=false;solved_dt_=dt;
+    }
+    static void solved_contact(j::ContactListener* listener,j::Body const& a,j::Body const& b,
+            j::RVec3Arg pa,j::RVec3Arg pb,j::Vec3Arg normal,float impulse,float friction) noexcept {
+        // The provider installs only its own Events listeners in its Jolt worlds.
+        auto& self=*static_cast<Events*>(listener);
+        if(!self.track_solved_.load(std::memory_order_acquire))return;
+        if(!std::isfinite(impulse)||impulse<=0.f||!std::isfinite(friction))return;
+        std::lock_guard lock(self.solved_mutex_);
+        auto ia=self.tracked_.find(a.GetID().GetIndexAndSequenceNumber());
+        auto ib=self.tracked_.find(b.GetID().GetIndexAndSequenceNumber());
+        if(ia!=self.tracked_.end()&&ib!=self.tracked_.end()&&ia->second.actor==ib->second.actor)return;
+        auto emit=[&](auto it,j::Body const& support,j::RVec3Arg point,j::Vec3Arg n){
+            if(it==self.tracked_.end()||support.IsSensor())return;
+            if(self.solved_.size()>=8192){self.solved_overflow_=true;return;}
+            NorthStarRagdollContact c{};
+            c.part=it->second.part;c.support_body=support.GetID().GetIndexAndSequenceNumber();
+            xyz(c.point,point);xyz(c.normal,n);xyz(c.support_velocity,support.GetPointVelocity(point));
+            c.normal_impulse_ns=impulse;c.friction=friction;c.step_seconds=self.solved_dt_;
+            for(unsigned i=0;i<3;++i)
+                if(!std::isfinite(c.point[i])||!std::isfinite(c.normal[i])||
+                   !std::isfinite(c.support_velocity[i]))return;
+            self.solved_.push_back({it->second.actor,c});
+        };
+        emit(ia,b,pb,-normal);emit(ib,a,pa,normal);
+    }
+    bool read_solved(uint64_t actor,NorthStarRagdollContact* out,uint32_t capacity,uint32_t& written) const {
+        std::lock_guard lock(solved_mutex_);written=0;
+        if(solved_overflow_)return false;
+        for(auto const& sample:solved_)if(sample.actor==actor){
+            if(written==capacity){written=0;return false;}
+            out[written++]=sample.contact;
+        }
+        // Stable ordering independent of island job scheduling.
+        std::sort(out,out+written,[](auto const& a,auto const& b){
+            if(a.part!=b.part)return a.part<b.part;
+            if(a.support_body!=b.support_body)return a.support_body<b.support_body;
+            for(unsigned i=0;i<3;++i)if(a.point[i]!=b.point[i])return a.point[i]<b.point[i];
+            return a.normal_impulse_ns<b.normal_impulse_ns;
+        });return true;
+    }
     void OnContactAdded(j::Body const& a,j::Body const& b,
                         j::ContactManifold const& manifold,j::ContactSettings& settings) override {
         sensor(a,b,settings);

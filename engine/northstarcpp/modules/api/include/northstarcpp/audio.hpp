@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,9 @@ public:
 
     std::string provider_name() const;
     bool supports_voices() const noexcept;
+    bool supports_device_clock() const noexcept;
+    std::optional<NorthStarAudioVoiceClock> voice_clock(
+        NorthStarAudioVoiceId voice) const noexcept;
     bool supports_environment_filter() const noexcept;
     bool set_underwater(float wet);
 
@@ -56,6 +60,15 @@ public:
     NorthStarAudioVoiceId play_nac_track(std::vector<std::uint8_t> const& nac_bytes,
                                         std::uint32_t track_id,
                                         NorthStarAudioVoiceOptions options);
+    // Exact source PCM frame range. The provider receives only complete,
+    // interleaved frames starting at first_frame; no provider ABI change.
+    NorthStarAudioVoiceId play_pcm_range(NorthStarPcm16 const& pcm,
+        std::uint64_t first_frame,std::uint64_t frame_count,
+        NorthStarAudioVoiceOptions const& options);
+    NorthStarAudioVoiceId play_nac_track_at_ms(
+        std::vector<std::uint8_t> const& nac_bytes,std::uint32_t track_id,
+        NorthStarAudioVoiceOptions options,std::uint64_t offset_ms,
+        std::uint64_t limit_ms=0);
     void stop_voice(NorthStarAudioVoiceId voice);
     void set_voice_gain(NorthStarAudioVoiceId voice, float gain);
     void set_voice_position(NorthStarAudioVoiceId voice, NorthStarAudioVector3 position);

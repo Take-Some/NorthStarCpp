@@ -63,7 +63,7 @@
       "domain": "Audio / UI",
       "name": "Recorded NAC weather playback synchronized with SkyEnvironment",
       "status": "partial",
-      "verification": "targeted_pass_2026-11-23",
+      "verification": "source+test_defined",
       "sources": [
         "engine/northstarcpp/resources/sharedAssets/api/sky/weather_audio.js",
         "engine/northstarcpp/resources/sharedAssets/api/northstar/bootstrap.js"
@@ -72,12 +72,12 @@
         "tests/weather_audio_recorded_smoke.cjs",
         "tests/weather_audio_native_smoke.py"
       ],
-      "owner_doc": "docs/environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md",
+      "owner_doc": "docs/audio/GTAV_WEATHER_AUDIO_LOCAL_IMPORT.md",
       "modules": [
         "audio_northstar",
         "host"
       ],
-      "limit": "Recorded NAC playback tested in Player; subjective acoustic acceptance and third-party distribution rights remain outstanding. Procedural weather sound generator removed."
+      "limit": "Local report covers script-injected Player playback; built-in production SDK startup, subjective acoustic acceptance and third-party distribution rights remain outstanding. Procedural weather sound generator removed."
     },
     {
       "id": "editor.api",
@@ -107,7 +107,9 @@
       "status": "partial",
       "verification": "source+test_defined",
       "sources": [
-        "engine/northstarcpp/modules/editor/qt_content_browser.cpp"
+        "engine/northstarcpp/modules/editor/qt_content_browser.cpp",
+        "engine/northstarcpp/modules/editor/qt_content_browser.hpp",
+        "engine/northstarcpp/modules/editor/qt_editor_window_inspector_workspace.cpp"
       ],
       "tests": [
         "tests/editor_asset_thumbnails_smoke.cpp",
@@ -165,11 +167,15 @@
       "status": "partial",
       "verification": "source+test_defined",
       "sources": [
-        "engine/northstarcpp/modules/editor/qt_editor_main.cpp"
+        "engine/northstarcpp/modules/editor/qt_editor_main.cpp",
+        "engine/northstarcpp/modules/editor/qt_editor_viewport.cpp",
+        "engine/northstarcpp/modules/editor/editor_outliner_reparent.hpp",
+        "engine/northstarcpp/modules/editor/qt_editor_window_outliner.cpp"
       ],
       "tests": [
         "tests/qt_editor_workflow_ux_smoke.cpp",
-        "tests/qt_editor_gizmo_smoke.cpp"
+        "tests/qt_editor_gizmo_smoke.cpp",
+        "tests/editor_outliner_reparent_smoke.cpp"
       ],
       "owner_doc": "docs/CURRENT_STATUS.md",
       "modules": [
@@ -268,7 +274,6 @@
         "engine/northstarcpp/resources/sharedAssets/api/character/services.js",
         "engine/northstarcpp/resources/sharedAssets/api/scene/Prefab.js",
         "engine/northstarcpp/resources/sharedAssets/api/assets/assets.js",
-        "engine/northstarcpp/resources/sharedAssets/characters/abby/character.xml",
         "engine/northstarcpp/modules/editor/asset_catalog.cpp"
       ],
       "tests": [
@@ -281,7 +286,7 @@
         "host",
         "editor"
       ],
-      "limit": "XML/profile and catalog QA passed; ICE native playback, full rig retarget parity and GUI visual acceptance remain unverified."
+      "limit": "Historical XML/profile and catalog QA passed on 2026-11-19; ICE native playback, full rig retarget parity and GUI visual acceptance remain unverified. The Abby XML fixture is absent from the current checkout; the named Abby-based regressions have not been revalidated against current shared characters."
     },
     {
       "id": "foundation.diagnostics",
@@ -595,7 +600,7 @@
     {
       "id": "physics.bullet",
       "domain": "Physics / Gameplay",
-      "name": "Optional legacy Bullet provider",
+      "name": "Retained legacy Bullet provider source",
       "status": "experimental",
       "verification": "source_only",
       "sources": [
@@ -603,10 +608,8 @@
       ],
       "tests": [],
       "owner_doc": "docs/architecture/ARCHITECTURE.md",
-      "modules": [
-        "physics_bullet"
-      ],
-      "limit": "Disabled in default CMake builds; do not advertise as production-selected physics."
+      "modules": [],
+      "limit": "Retained source is not a registered or buildable provider in the current CMake configuration. Jolt is the only supported physics provider."
     },
     {
       "id": "physics.jolt",
@@ -652,7 +655,7 @@
       "status": "partial",
       "verification": "source+test_defined",
       "sources": [
-        "engine/northstarcpp/modules/render/shared/sky_cloud_temporal.hpp"
+        "engine/northstarcpp/modules/render/shared/sky/sky_cloud_temporal.hpp"
       ],
       "tests": [
         "tests/sky_cloud_temporal_smoke.cpp"
@@ -707,7 +710,7 @@
       "status": "partial",
       "verification": "source+test_defined",
       "sources": [
-        "engine/northstarcpp/modules/render/vulkan/deferred_resolve.frag"
+        "engine/northstarcpp/builtInShaders/vulkan/deferred/deferred_resolve.frag"
       ],
       "tests": [
         "tests/renderer_gbuffer_parity_gpu.py"
@@ -748,7 +751,7 @@
       "status": "partial",
       "verification": "source+test_defined",
       "sources": [
-        "engine/northstarcpp/modules/render/shared/render_graph.hpp"
+        "engine/northstarcpp/modules/render/shared/graph/render_graph.hpp"
       ],
       "tests": [
         "tests/render_graph_smoke.cpp",
@@ -812,7 +815,7 @@
       "status": "partial",
       "verification": "targeted_pass_2026-11-19",
       "sources": [
-        "engine/northstarcpp/modules/render/shared/visibility_pass.hpp",
+        "engine/northstarcpp/modules/render/shared/occlusion/visibility_pass.hpp",
         "engine/northstarcpp/modules/viewport/viewport_draw.cpp"
       ],
       "tests": [

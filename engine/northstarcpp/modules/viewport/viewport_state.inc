@@ -53,6 +53,11 @@ struct Viewport::State {
             rigid_api->struct_size<sizeof(NorthStarRenderRigidInstancesApi) ||
             !rigid_api->upload_mesh || !rigid_api->clear_meshes ||
             !rigid_api->set_instances || !rigid_api->read_stats))rigid_api=nullptr;
+        foliage_api=rigid_api?module->query_extension<NorthStarRenderFoliageApi>(
+            NORTHSTARCPP_RENDER_FOLIAGE_MODULE_ABI):nullptr;
+        if(foliage_api && (foliage_api->abi_version!=NORTHSTARCPP_RENDER_FOLIAGE_ABI ||
+            foliage_api->struct_size<sizeof(NorthStarRenderFoliageApi) ||
+            !foliage_api->set_frame))foliage_api=nullptr;
         rigid_layers_api=rigid_api?
             module->query_extension<NorthStarRenderRigidLayersApi>(
                 NORTHSTARCPP_RENDER_RIGID_LAYERS_MODULE_ABI):nullptr;
@@ -553,9 +558,41 @@ struct Viewport::State {
                 // The three rise times occupy the available 12-float ABI
                 // without any provider-specific ABI changes.
                 fx.pressed=startup_logo_loudness;fx.primary=8.f;
+                // Variant 9: motion.x carries three UNORM8 spectral bins.
+                // A packed 24-bit integer is exactly representable in FP32.
+                if(startup_logo_spectrum) {
+                    std::uint32_t packed=0;
+                    for(unsigned i=0;i<3;++i)
+                        packed|=static_cast<std::uint32_t>(
+                            std::lround((*startup_logo_spectrum)[i]*255.f))<<(8*i);
+                    fx.seconds=static_cast<float>(packed);
+                    fx.primary=9.f;
+                }
                 fx.origin_slot=startup_logo_onsets[0];
                 fx.seed=startup_logo_onsets[1];
                 fx.layered=1.f;fx.reserved=startup_logo_onsets[2];
+            }
+            if(startup_volume_seconds>=0.f) {
+                fx.primary=startupOverlay?11.f:10.f;
+                fx.x=startup_volume_visibility;
+                fx.y=startup_logo_clip_seconds;
+                fx.height=startup_volume_seconds;
+                if(startupOverlay && startup_gpu_logo_pose) {
+                    // Mode 12: motion.y is opacity, rect.z is scale;
+                    // the absolute playhead in rect.w drives all effects.
+                    fx.primary=12.f;
+                    fx.width=(*startup_gpu_logo_pose)[0];
+                    fx.strength=(*startup_gpu_logo_pose)[1];
+                }
+                fx.pressed=startup_logo_loudness;
+                fx.seconds=0.f;
+                if(startup_logo_spectrum) {
+                    std::uint32_t packed=0;
+                    for(unsigned i=0;i<3;++i)
+                        packed|=static_cast<std::uint32_t>(
+                            std::lround((*startup_logo_spectrum)[i]*255.f))<<(8*i);
+                    fx.seconds=static_cast<float>(packed);
+                }
             }
             if(!ui_effects_api->set_hover_fx(renderer,&fx))
                 throw module->error("Cannot update UI hover shader parameters");
@@ -770,6 +807,7 @@ struct Viewport::State {
         material_api_v2=module->query_extension<NorthStarRenderMaterialsApiV2>(
             NORTHSTARCPP_RENDER_MATERIALS_V2_MODULE_ABI);
         rigid_api=nullptr;
+        foliage_api=nullptr;
         rigid_layers_api=nullptr;
         rigid_residency_api=nullptr;
         uploaded_rigid_meshes.clear();
@@ -820,9 +858,13 @@ struct Viewport::State {
     std::string ui_materials_serialized;
     std::uint32_t ui_materials_reported_count=0;
     bool ui_project_shaders_loaded=false;
+    float startup_volume_seconds=-1.f, startup_volume_visibility=1.f;
+    float startup_logo_clip_seconds=4.3f;
+    std::optional<std::array<float,2>> startup_gpu_logo_pose;
     bool startup_logo_reveal_enabled=false;
     float startup_logo_reveal_progress=0.f;
     float startup_logo_loudness=0.f;
+    std::optional<std::array<float,3>> startup_logo_spectrum;
     std::array<float,3> startup_logo_onsets{.14f,.385f,.63f};
     std::string ui_shader_spirv_reference;
     std::unique_ptr<Module> ui_module;
@@ -883,6 +925,9 @@ struct Viewport::State {
     NorthStarRenderMaterialsApi const* material_api = nullptr;
     NorthStarRenderMaterialsApiV2 const* material_api_v2=nullptr;
     NorthStarRenderRigidInstancesApi const* rigid_api=nullptr;
+    NorthStarRenderFoliageApi const* foliage_api=nullptr;
+    NorthStarFoliageFrame foliage_frame{};
+    std::vector<NorthStarRigidFoliageMotion> foliage_motion_scratch;
     NorthStarRenderRigidLayersApi const* rigid_layers_api=nullptr;
     NorthStarRenderLayerPrewarmApi const* layer_prewarm_api=nullptr;
     std::unordered_map<std::string,NativeModelResource> predictive_models;
@@ -893,12 +938,15 @@ struct Viewport::State {
     NorthStarRenderRigidResidencyApi const* rigid_residency_api=nullptr;
     bool try_stage_rigid_section(std::string const& resource_path,MeshAsset const& mesh,
         std::string const& material,std::size_t begin,std::size_t count,
-        std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size);
+        std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size,
+        render::weather::FoliageWindDeformer const& foliage);
     std::unordered_set<std::string> uploaded_rigid_meshes;
     std::unordered_map<std::string,std::uint32_t> rigid_inactive_frames;
     std::unordered_set<std::string> rejected_rigid_meshes;
     // Cached per material reference; alpha inspection is done once per VFS mount.
     std::unordered_map<std::string,bool> rigid_opaque_materials;
+    // Per-entity hysteresis prevents foliage LOD oscillation at distance boundaries.
+    std::unordered_map<std::uint64_t,std::uint8_t> grass_lod_state;
     struct PreviewMaterialCacheEntry {
         std::array<float,13> transform{};
         MeshAsset const* source=nullptr;
@@ -948,6 +996,8 @@ struct Viewport::State {
     };
     PreparedSceneMaterials prepare_scene_materials(bool& pick_complete);
     std::unordered_map<std::string,MaterialDefinition> cached_materials;
+    std::array<std::string,4> terrain_splat_refs{};
+    std::uint64_t terrain_splat_signature=0;
     render::SceneLightDecodeCache light_decode_cache;
     // Failed resources are quarantined for this VFS mount, not retried in
     // every frame. Changing mounted asset sources clears the quarantine.
@@ -1011,11 +1061,18 @@ struct Viewport::State {
         std::unordered_map<std::string,SkeletalClip> clips;
         std::unique_ptr<AsyncYcdClipLoader> graph_loader;
         std::unordered_set<std::string> invalid_clips;
+        std::unique_ptr<deformation::GarmentCorrective> garment_corrective;
+        uint64_t resident_mesh_key=0,resident_skin_mesh_key=0,resident_cloth_mesh_key=0;
+        bool resident_cloth_unavailable=false;
+        bool compact_skin_attempted=false;
+        std::optional<deformation::CompactSkinSections> compact_skin_sections;
         std::optional<viewport_detail::PreparedSkinSections> gpu_sections;
         std::optional<viewport_detail::PreparedSkinSections> gpu_arm_sections;
         std::optional<viewport_detail::PreparedSkinSections> gpu_body_sections;
     };
     std::unordered_map<std::string,NativeRig> cached_native_skins;
+    uint64_t next_resident_mesh_key=1;
+    bool resident_backend_failed=false;
     struct NativePlayback {
         std::string clip_reference;
         std::string graph_path;
@@ -1071,6 +1128,15 @@ struct Viewport::State {
         std::vector<std::uint8_t> original_pistol_keyed;
         std::unique_ptr<SkeletonPose> pose;
         endorphin::RagdollPoseBridge ragdoll;
+        endorphin::RigProfile ragdoll_profile;
+        float ragdoll_active_elapsed=0.f;
+        bool ragdoll_muscles_on=false;
+        float ragdoll_balance_gain=1.f;
+        bool ragdoll_has_solver_support=false;
+        bool ragdoll_step_candidate_reported=false;
+        endorphin::StepExecution ragdoll_step;
+        bool ragdoll_fixed_started=false;
+        math::float3 ragdoll_forward{0,0,1},ragdoll_right{1,0,0};
         endorphin::RecoveryController ragdoll_recovery;
         bool ragdoll_missing_getup_reported=false;
         std::uint32_t ragdoll_skinned_frames=0;
@@ -1086,10 +1152,19 @@ struct Viewport::State {
         // YCD pose, world transforms, project-specific game scripts and VFS.
         CharacterSecondaryMotion secondary_motion;
         Vector3 secondary_previous_world{};
+        math::float4x4 secondary_previous_model_world;
         bool secondary_world_valid=false;
+        bool secondary_authored_hair=false;
+        std::size_t secondary_qa_frames=0;
+        float secondary_qa_elapsed=0.f;
+        double secondary_cost_ms=0.;
         MeshAsset cpu_mesh; // Persistent, per-actor scratch with cached topology.
         // Reusable basis-correct skin palette for both CPU and GPU renderers.
         std::vector<math::float4x4> mesh_space_palette;
+        std::vector<math::float4x4> deformation_palette;
+        std::vector<float> resident_palette_scratch;
+        bool advanced_deformation_reported=false;
+        std::uint64_t skin_eligibility_qa_frames=0; // QA-only attempted-frame counter
     };
     std::unordered_map<std::uint64_t,NativePlayback> native_playback;
     struct ScriptAnimationOverride {

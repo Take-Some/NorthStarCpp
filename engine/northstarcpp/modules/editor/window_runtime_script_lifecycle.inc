@@ -261,6 +261,15 @@
         auto const old_character_pose=script_character_pose;
         auto const old_character_dirty=script_character_dirty;
         auto const old_character_renderable=script_character_renderable;
+        // Candidate start callbacks can issue navigation/group commands before
+        // the new JS context is accepted. Keep the prior value-owned state.
+        auto old_ai_controllers=script_ai_controllers;
+        auto old_npc_groups=npc_groups;
+        auto old_npc_group_trails=npc_group_trails;
+        // Clearing candidate controllers also removes their mesh overrides.
+        // Preserve those maps so rejecting reload cannot lose an existing clip.
+        auto old_model_animations=script_model_animations;
+        auto old_model_animation_rates=script_model_animation_rates;
         auto const previous_context_epoch=script_context_epoch;
         try {
             script_entry_exists=fs::is_regular_file(script_source_root/"scripts"/"main.js");
@@ -309,6 +318,19 @@
                         std::chrono::duration_cast<std::chrono::microseconds>(
                             Clock::now()-reload_started).count()));
         } catch (std::exception const& e) {
+            // Clear live candidate intents before candidate-owned bodies become
+            // tombstones. Restored goals are applied again by the next AI tick.
+            clear_ai_navigation_runtime();
+            script_ai_controllers=std::move(old_ai_controllers);
+            npc_groups=std::move(old_npc_groups);
+            npc_group_trails=std::move(old_npc_group_trails);
+            for(auto& [pawn,npc]:script_ai_controllers) {
+                (void)pawn;
+                npc.motor_active=false;
+                npc.travel_intent={0.f,0.f,0.f};
+            }
+            script_model_animations=std::move(old_model_animations);
+            script_model_animation_rates=std::move(old_model_animation_rates);
             // Provider construction can fail before a new script epoch exists.
             // Preserve the previous active context on that failure path.
             if(script_context_epoch!=previous_context_epoch) {
@@ -352,16 +374,7 @@
         }
         player_mod_last_error.clear();
         player_mod_events_delivered=player_mod_events_rejected=0;
-        if(preview && preview->supports_ai_motor())
-            for(auto const& [pawn,npc]:script_ai_controllers)
-                if(npc.motor_active)
-                    try {preview->clear_ai_move_intent(pawn);}
-                    catch(std::exception const&) {}
-        for(auto const& [pawn,npc]:script_ai_controllers)
-            if(npc.mesh_id)script_model_animations.erase(npc.mesh_id);
-        script_ai_controllers.clear();
-        npc_navigation_work.reset();
-        npc_crowd_neighborhood.clear();
+        clear_ai_navigation_runtime();
         script_audio_cache.clear();
         script_nac_cache.clear();
         try {scene_foliage_audio_.reset(script_voice_audio.get());}
@@ -390,7 +403,14 @@
                 script_runtime->emit_event("stop");
             } catch (std::exception const&) {}
         }
-        cleanup_script_spawns(0);
+        try {cleanup_script_spawns(0);}
+        catch(...) {
+            clear_ai_navigation_runtime();
+            throw;
+        }
+        // Stop callbacks can still issue native navigation commands. Release
+        // their motors and groups too before this scene's bindings are revoked.
+        clear_ai_navigation_runtime();
         // Stop event has already completed; all callbacks now become stale.
         for(auto& [epoch,lease]:script_binding_leases) {
             (void)epoch;
@@ -492,6 +512,9 @@
     }
 
     void initialize_project_scripts() {
+        // Initialization may follow a scene replacement without an explicit
+        // stop, including a scene that returns early without any scripts.
+        clear_ai_navigation_runtime();
         if (!preview || file_path.empty()) return;
         // A new scene invalidates every previous ScriptRuntime lease, even if
         // initialization was requested without an explicit stop message.

@@ -49,8 +49,9 @@ inline DeferredWeatherUniforms make_deferred_weather(
         if(authored && layers.dynamics[i][3]<=.5f)continue;
         auto const& geometry=authored?layers.geometry[i]:defaults[i];
         const float thickness=geometry[1]-geometry[0];
-        const float amount=std::min(1.65f,sky.cloud[0]*geometry[2]*geometry[3]*
-            weather_weight[i]*extinction[i]*std::clamp(thickness/(defaults[i][1]-defaults[i][0]),0.f,2.f));
+        const float coverage=authored?geometry[2]:sky.cloud[0];
+        const float amount=std::min(1.65f,coverage*geometry[3]*weather_weight[i]*
+            extinction[i]*std::clamp(thickness/(defaults[i][1]-defaults[i][0]),0.f,2.f));
         const float downstream=authored?layers.dynamics[i][0]:wind[i][0];
         const float rightward=authored?layers.dynamics[i][1]:wind[i][1];
         result.cloud_layers[i]={500.f*(geometry[0]+geometry[1]),amount,

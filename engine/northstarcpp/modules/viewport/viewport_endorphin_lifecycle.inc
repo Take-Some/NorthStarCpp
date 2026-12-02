@@ -1,10 +1,12 @@
 // Called after the native YCD pose is sampled, at the simulation barrier.
 // Ragdoll may be replaced by animation only after a stable grounded pose,
 // validated Pawn volume and a genuine NorthStar-authored YCD are present.
-if(physical_ragdoll &&!play.getup_active) {
-    auto physical=physics->ragdoll_pose(ragdoll_actor,16);
-    if(physical &&physical->size()>=16) {
-        auto const& hip=(*physical)[9];
+if(physical_ragdoll &&!play.getup_active &&
+   play.ragdoll_profile.support!=endorphin::no_segment) {
+    auto physical=physics->ragdoll_pose(ragdoll_actor,play.ragdoll.part_count());
+    if(physical &&play.ragdoll_profile.support<physical->size() &&
+       play.ragdoll_profile.orientation<physical->size()) {
+        auto const& hip=(*physical)[play.ragdoll_profile.support];
         auto const hip_world=Vector3{
             hip.position[0],hip.position[1],hip.position[2]};
         const float speed=std::hypot(
@@ -15,7 +17,8 @@ if(physical_ragdoll &&!play.getup_active) {
             candidate=physics->plan_ragdoll_getup(
                 ragdoll_actor,*ragdoll_pawn_index,hip_world);
         auto observation=endorphin_observe_recovery(
-            *physical,candidate,delta,
+            *physical,play.ragdoll_profile.support,play.ragdoll_profile.orientation,
+            play.ragdoll_forward,play.ragdoll_right,candidate,delta,
             play.ragdoll_previous_chest,play.ragdoll_chest_valid);
         play.ragdoll_recovery.update(observation,delta);
         if(physics->ragdoll_getup_requested(ragdoll_actor) &&
@@ -34,13 +37,10 @@ if(physical_ragdoll &&!play.getup_active) {
         if(physics->ragdoll_getup_requested(ragdoll_actor) &&
            play.ragdoll_recovery.phase()==endorphin::Phase::AwaitingGetUp &&
            candidate) {
-            const bool is_abby=
-                resource_path.find("characters/abby/models/abby.ydd")!=
-                std::string::npos;
-            auto const ref=endorphin_getup_reference(
-                play.ragdoll_recovery.getup_pose());
+            auto const& ref=play.ragdoll_profile.recovery[
+                static_cast<unsigned>(play.ragdoll_recovery.getup_pose())];
             auto clip=rig.clips.find(ref);
-            if(is_abby &&clip==rig.clips.end() &&
+            if(!ref.empty() &&clip==rig.clips.end() &&
                !rig.invalid_clips.count(ref)) {
                 try {
                     auto const at=ref.rfind('@');
@@ -58,7 +58,7 @@ if(physical_ragdoll &&!play.getup_active) {
                         ref.c_str(),error.what());
                 }
             }
-            if(is_abby &&clip!=rig.clips.end() &&
+            if(!ref.empty() &&clip!=rig.clips.end() &&
                play.ragdoll.sample(*physics,rig.skeleton,pose,
                                     rig_to_world,1.f) &&
                physics->set_ragdoll_recovery(ragdoll_actor,true) &&
@@ -78,7 +78,7 @@ if(physical_ragdoll &&!play.getup_active) {
                     " phase=getup_begin clip=%s target=(%.3f,%.3f,%.3f)\n",
                     static_cast<unsigned long long>(ragdoll_actor),
                     ref.c_str(),candidate->x,candidate->y,candidate->z);
-            }else if(!is_abby &&!play.ragdoll_missing_getup_reported) {
+            }else if((ref.empty()||rig.invalid_clips.count(ref)) &&!play.ragdoll_missing_getup_reported) {
                 play.ragdoll_missing_getup_reported=true;
                 northstarcpp::diagnostics::console::logf(
                     "[WARN] [engine.endorphin] get-up requires"

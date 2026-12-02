@@ -15,6 +15,7 @@
 #include <ui_quad.h>
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_materials_api.h>
+#include <northstarcpp/render_deformation_api.h>
 #include <northstarcpp/render_shader_reload_api.h>
 #include <northstarcpp/render_timing_api.h>
 #include <northstarcpp/render_material_timing_api.h>
@@ -525,6 +526,53 @@ struct RendererState {
     bool material_vertices_dirty=true;
     std::uint64_t material_geometry_revision=0;
     std::vector<MaterialDraw> material_draws;
+    struct ResidentMesh {
+        uint32_t vertices=0,joints=0,groups=0,colors=0;
+        uint32_t cloth_triangles=0,cloth_members=0,cloth_edges=0,cloth_iterations=0;
+        float cloth_offset=0,cloth_compliance=0,cloth_gravity=0,cloth_damping=0,cloth_follow=0;
+        std::array<uint32_t,7> topology_counts{};
+        std::vector<NorthStarDeformRange> color_ranges;
+        uint64_t last=0;
+        ComPtr<ID3D12Resource> input,uv,indices,topology[7],color,constants;
+        ComPtr<ID3D12DescriptorHeap> srvs;
+        D3D12_INDEX_BUFFER_VIEW index_view{};
+        std::vector<MaterialDraw> materials;
+    };
+    struct ResidentPose {
+        uint64_t mesh_key=0,last=UINT64_MAX;
+        uint64_t rendered=UINT64_MAX;
+        bool previous_valid=false;
+        float cloth_dt=0;bool cloth_reset=true;
+        uint32_t cloth_capsules=0;
+        std::array<float,16> world{};
+        ComPtr<ID3D12Resource> palette,skin,anchors,points,output,previous;
+        ComPtr<ID3D12DescriptorHeap> compute_heap;
+        D3D12_VERTEX_BUFFER_VIEW view{};
+        bool skin_read=false;
+    };
+    uint64_t resident_frame=0;
+    std::unordered_map<uint64_t,ResidentMesh> resident_meshes;
+    std::unordered_map<uint64_t,ResidentPose> resident_poses;
+    std::vector<uint64_t> resident_active;
+    NorthStarDeformStats resident_stats{};
+    ComPtr<ID3D12RootSignature> resident_signature;
+    std::array<ComPtr<ID3D12PipelineState>,7> resident_pipelines;
+    void resident_init();
+    void resident_begin();
+    bool resident_has(uint64_t)const;
+    void resident_register(NorthStarDeformMesh const&);
+    void resident_register_skin(NorthStarResidentSkinMesh const&);
+    void resident_register_impl(NorthStarDeformMesh const&,NorthStarResidentSkinMesh const*,NorthStarGpuClothMesh const* cloth=nullptr);
+    void resident_register_cloth(NorthStarGpuClothMesh const&);
+    void resident_submit_cloth(NorthStarGpuClothPose const&);
+    void resident_submit_cloth_contact(NorthStarGpuClothContactPose const&);
+    void resident_submit(NorthStarDeformPose const&);
+    void resident_readback(uint64_t,NorthStarMaterialVertex*,uint32_t,bool previous=false);
+    void record_resident_compute();
+    void record_resident_shadow(UINT cascade);
+    void record_resident_opaque();
+    void record_resident_wetness(const northstarcpp::math::float3& eye);
+
     std::vector<TranslucentTriangle> translucent_draw_scratch;
     std::vector<TranslucentTriangle> translucent_sort_scratch;
     std::vector<ID3D12PipelineState*> translucent_pipeline_scratch;
@@ -576,15 +624,25 @@ struct RendererState {
     ComPtr<ID3D12Resource> timestamp_readback;
     UINT64 timestamp_frequency=0;
     bool timestamp_pending=false;
+    UINT64 timing_readback_fence=0;
+    NorthStarRenderTimingStats last_timing{};
+    NorthStarResidentTimingStats last_resident_timing{};
+    NorthStarMaterialTimingReport last_material_timing{};
+    void collect_completed_timing();
     // Only one explicitly requested GPU backbuffer capture can be resident.
     bool capture_pending=false;
     bool capture_inflight=false;
     UINT64 capture_fence_value=0;
     UINT capture_pitch=0;
+    UINT capture_emissive_pitch=0;
+    UINT64 capture_emissive_offset=0;
     ComPtr<ID3D12Resource> capture_readback;
     UINT capture_width=0,capture_height=0;
     std::vector<std::uint8_t> capture_rgba;
-    static constexpr UINT timestamp_count=5;
+    static constexpr UINT timestamp_count=7;
+    uint64_t resident_timing_frame=0;
+    uint32_t resident_timing_instances=0;
+    NorthStarResidentTimingStats resident_timing_stats();
     // Optional 2-query per authored opaque material batch profiling.
     // No per-frame GPU wait or query insertion unless explicitly enabled.
     ComPtr<ID3D12QueryHeap> material_timing_heap;

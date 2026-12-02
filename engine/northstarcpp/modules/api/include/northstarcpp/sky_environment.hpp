@@ -30,7 +30,7 @@ struct SkySettings {
     double latitude_degrees=42.0;   // axial declination and season honored
     int day_of_year=172;            // 1..365
     double moon_phase=.5;           // 0=new moon, .5=full moon
-    double cloud_coverage=.3;       // 0..1
+    double cloud_coverage=SkyCloudProfile::reference_coverage; // 0..1
     double cloud_speed=.015;        // texture UV units per real simulation second
     double wind_heading_degrees=45.; // 0=+Z, 90=+X
     double wind_gustiness=.35;       // 0..1, bounded temporal/spatial gusts
@@ -43,8 +43,11 @@ struct SkySettings {
 };
 struct SkyLightningStrike {
     std::uint64_t id=0;
-    SkyWorldPoint position{};
+    SkyWorldPoint position{}; // collision contact, or candidate before resolution
     double time_seconds=0.;
+    SkyWorldPoint origin{}; // cloud-to-ground bolt origin
+    bool resolved=false;
+    std::uint32_t storm_cell_id=0;
 };
 struct SkySnapshot {
     SkySettings settings{};
@@ -60,6 +63,10 @@ struct SkySnapshot {
     double wind_offset_x_m=0.,wind_offset_z_m=0.; // continuous displacement
     double rain_intensity=0, snow_intensity=0;
     double lightning_flash=0, convective_clouds=0;
+    double air_temperature_celsius=20., relative_humidity=0.5;
+    double pressure_hpa=1013.25,dew_point_celsius=10.;
+    double atmosphere_influence=0.;
+    std::uint32_t atmosphere_feature_id=0;
     SkyLightningStrike lightning_strike{};
     bool cloud_profile_active=false;
     std::array<SkyCloudLayer,SkyCloudProfile::max_layers> cloud_layers{};
@@ -91,6 +98,11 @@ public:
     SkySettings const& settings() const noexcept{return settings_;}
     SkyTimeCycle const& timecycle() const noexcept{return timecycle_;}
     SkyWeatherDirector const& weather() const noexcept{return weather_;}
+    SkyAtmosphereFrame atmosphere_frame() const noexcept{return atmosphere_.frame();}
+    void configure_atmosphere(std::vector<SkyAtmosphereFeature> features) {
+        atmosphere_.configure(std::move(features));++revision_;
+    }
+    void clear_atmosphere() noexcept {atmosphere_.reset();++revision_;}
     SkyCloudProfile const& cloud_profile() const noexcept{return cloud_profile_;}
     void configure_cloud_profile(SkyCloudProfile profile) {
         if(!profile.configured())throw std::invalid_argument("Empty cloud profile");
@@ -120,11 +132,28 @@ public:
     }
     SkyWorldPoint observer() const noexcept{return observer_;}
     SkyLightningStrike lightning_strike() const noexcept{return lightning_strike_;}
+    // Retain events beyond their visual lifetime so all subscribers can observe
+    // the same resolved IDs, including the slower acoustic polling loop.
+    std::vector<SkyLightningStrike> const& lightning_strikes() const noexcept{return lightning_strikes_;}
+    bool resolve_lightning_strike(std::uint64_t id,SkyWorldPoint hit) {
+        auto found=std::find_if(lightning_strikes_.begin(),lightning_strikes_.end(),
+            [id](auto const& strike){return strike.id==id;});
+        if(!id || found==lightning_strikes_.end() || found->resolved ||
+           !std::isfinite(hit.x)||!std::isfinite(hit.y)||!std::isfinite(hit.z) ||
+           std::max({std::abs(hit.x),std::abs(hit.y),std::abs(hit.z)})>1.e6)
+            return false;
+        found->position=hit;
+        found->resolved=true;
+        if(lightning_strike_.id==id)lightning_strike_=*found;
+        ++revision_;
+        return true;
+    }
     void register_lightning_strike(SkyWorldPoint hit) {
         if(!std::isfinite(hit.x)||!std::isfinite(hit.y)||!std::isfinite(hit.z)||
            std::max({std::abs(hit.x),std::abs(hit.y),std::abs(hit.z)})>1.e6)
             throw std::invalid_argument("Invalid lightning strike position");
-        lightning_strike_={++next_lightning_id_,hit,elapsed_seconds_};
+        append_lightning({++next_lightning_id_,hit,elapsed_seconds_,
+            {hit.x,hit.y+1700.,hit.z},true});
         ++revision_;
     }
     SkyWindFrame wind_frame() const noexcept {
@@ -164,7 +193,7 @@ public:
         settings_=next;
         ++revision_;
     }
-    void reset() noexcept {settings_=SkySettings{};elapsed_days_=0;elapsed_seconds_=0;wind_distance_=0;wind_offset_x_m_=wind_offset_z_m_=0;weather_.reset();timecycle_.clear();volumes_.clear();cloud_profile_.clear();wind_sources_.reset();observer_={};lightning_strike_={};next_lightning_id_=0;last_auto_lightning_seconds_=-1000.;++revision_;}
+    void reset() noexcept {settings_=SkySettings{};elapsed_days_=0;elapsed_seconds_=0;wind_distance_=0;wind_offset_x_m_=wind_offset_z_m_=0;weather_.reset();atmosphere_.reset();timecycle_.clear();volumes_.clear();cloud_profile_.clear();wind_sources_.reset();observer_={};lightning_strike_={};lightning_strikes_.clear();next_lightning_id_=0;last_auto_lightning_seconds_=-1000.;++revision_;}
     void set_time(double hour) {
         if(!std::isfinite(hour)||hour<0||hour>=24)
             throw std::invalid_argument("Sky time must be [0,24) hours");
@@ -174,47 +203,20 @@ public:
         if(!std::isfinite(delta_seconds)||delta_seconds<0||delta_seconds>1)
             throw std::invalid_argument("Sky delta must be [0,1] seconds");
         if(settings_.paused||!settings_.enabled||delta_seconds==0)return;
-        const auto days=delta_seconds/settings_.day_length_seconds;
-        const auto hours=settings_.time_of_day+24.*days;
-        const auto whole_days=static_cast<int>(std::floor(hours/24.));
-        settings_.time_of_day=hours-24.*whole_days;
-        // Advance the astronomical season when the simulated date rolls over.
-        if(whole_days>0)
-            settings_.day_of_year=1+(settings_.day_of_year-1+whole_days)%365;
-        elapsed_days_+=days;
-        const double previous_seconds=elapsed_seconds_;
-        elapsed_seconds_+=delta_seconds;
-        timecycle_.advance(delta_seconds);
-        const auto previous_weather=weather_.current();
-        weather_.advance(delta_seconds);
-        // One world-space strike event per rising atmospheric lightning pulse.
-        // Subsequent thunder uses this source ID, position and world timestamp.
-        const auto latest_flash=weather_.current().lightning;
-        if(previous_weather.lightning<.035 && latest_flash>=.035 &&
-           elapsed_seconds_-last_auto_lightning_seconds_>.75) {
-            const auto id=++next_lightning_id_;
-            const double angle=std::fmod(double(id)*2.399963229728653,6.283185307179586);
-            const double radius=450.+2700.*std::abs(std::sin(double(id)*1.61803398875));
-            lightning_strike_={id,{observer_.x+radius*std::cos(angle),
-                0.,observer_.z+radius*std::sin(angle)},elapsed_seconds_};
-            last_auto_lightning_seconds_=elapsed_seconds_;
-        }
-        // Wind integration is continuous across preset and intensity changes.
-        auto const w=weather_.current();
-        const double effective_speed=wind_speed(w);
-        const double previous_speed=wind_speed(previous_weather);
-        // Trapezoidal integration keeps gust/cloud displacement stable
-        // across 30/60/120 Hz simulation rates during a weather fade.
-        wind_distance_+=.5*delta_seconds*(previous_speed+effective_speed);
-        const auto before=SkyWindField::sample(previous_seconds,previous_speed,
-            settings_.wind_heading_degrees,settings_.wind_gustiness);
-        const auto after=SkyWindField::sample(elapsed_seconds_,effective_speed,
-            settings_.wind_heading_degrees,settings_.wind_gustiness);
-        wind_offset_x_m_+=.5*delta_seconds*(before.x_mps+after.x_mps);
-        wind_offset_z_m_+=.5*delta_seconds*(before.z_mps+after.z_mps);
+        // A weather fade may finish inside one caller tick. Advance all sky
+        // state together so its wind integral and lightning events see the
+        // intermediate weather, even after a one-second simulation hitch.
+        // The public delta limit bounds this to at most 60 internal steps.
+        const auto steps=static_cast<unsigned>(std::ceil(delta_seconds*60.));
+        const double step=delta_seconds/static_cast<double>(steps);
+        for(unsigned i=0;i<steps;++i)advance_step(step);
     }
-    SkySnapshot snapshot() const noexcept {
+    SkySnapshot snapshot() const noexcept {return snapshot_at(observer_);}
+    SkySnapshot snapshot_at(SkyWorldPoint observer,bool spatial=true) const noexcept {
         SkySnapshot s{};s.settings=settings_;
+        const auto local_atmosphere=spatial?atmosphere_.frame().at(observer.x,observer.y,observer.z):SkyAtmosphereSample{};
+        s.atmosphere_influence=local_atmosphere.influence;
+        s.atmosphere_feature_id=local_atmosphere.dominant_id;
         s.lightning_strike=lightning_strike_;
         if(timecycle_.configured()||timecycle_.has_modifier()) {
             const auto values=timecycle_.evaluate(settings_.time_of_day,
@@ -229,7 +231,7 @@ public:
             s.settings.star_density=values.star_density;
         }
         // Global weather after TimeCycle, but before spatial overrides.
-        const auto weather=weather_.current();
+        const auto weather=atmosphere_blend(weather_.current(),local_atmosphere);
         if(weather.weight>0.) {
             const auto k=weather.weight;
             auto mix=[k](double a,double b){return a+(b-a)*k;};
@@ -246,11 +248,22 @@ public:
             s.convective_clouds=weather.values.convective_clouds*k;
             s.lightning_flash=weather.lightning;
         }
+        if(atmosphere_.frame().active()) {
+            s.lightning_flash=0.;
+            for(auto const& strike:lightning_strikes_) {
+                const double age=elapsed_seconds_-strike.time_seconds;
+                if(strike.storm_cell_id && age>=0. && age<.46) {
+                    const double distance=std::hypot(strike.origin.x-observer.x,strike.origin.z-observer.z);
+                    s.lightning_flash=std::min(1.,s.lightning_flash+
+                        std::exp(-distance/2500.)*std::exp(-age*9.));
+                }
+            }
+        }
         if(volumes_.size()) {
-            const auto local=volumes_.precipitation_at(observer_);
+            const auto local=volumes_.precipitation_at(observer);
             s.rain_intensity=std::max(s.rain_intensity,local.rain);
             s.snow_intensity=std::max(s.snow_intensity,local.snow);
-            auto const effective=volumes_.sample(observer_,
+            auto const effective=volumes_.sample(observer,
                 {s.settings.sun_intensity,s.settings.moon_intensity,
                  s.settings.cloud_coverage,s.settings.fog_density,
                  s.settings.haze,s.settings.star_density});
@@ -266,15 +279,17 @@ public:
         }
         if(cloud_profile_.configured()) {
             s.cloud_profile_active=true;
-            s.cloud_layers=cloud_profile_.layers();
-            // Coverage is also used by renderers without the cloud-layer extension.
-            const double combined=cloud_profile_.aggregate_coverage();
-            s.settings.cloud_coverage=std::clamp(combined*
-                (.35+.65*s.settings.cloud_coverage),0.,1.);
-            auto const& anvil=s.cloud_layers[2];
-            if(anvil.enabled)
-                s.convective_clouds=std::max(s.convective_clouds,
-                    std::clamp(anvil.coverage*anvil.density,0.,1.));
+            s.cloud_layers=cloud_profile_.effective_layers(s.settings.cloud_coverage);
+            // The fallback renderer and ambient queries see the same
+            // combined occupied fraction as the individual GPU bands.
+            s.settings.cloud_coverage=SkyCloudProfile::aggregate_coverage(s.cloud_layers);
+            auto const& anvil=s.cloud_layers[static_cast<std::size_t>(SkyCloudBand::Anvil)];
+            if(anvil.enabled && anvil.density>0.) {
+                // An authored anvil defines the default scene morphology.
+                // Active weather takes over as its blend weight increases.
+                s.convective_clouds=std::min(1.,s.convective_clouds+
+                    anvil.coverage*(1.-weather.weight));
+            }
         }
         constexpr double pi=3.14159265358979323846;
         const double lat=s.settings.latitude_degrees*pi/180;
@@ -317,11 +332,26 @@ public:
             2.*pi*s.settings.moon_phase))*.5;
         s.daylight=std::clamp((double(s.sun_direction.y)+.10)/.27,0.,1.);
         s.daylight=s.daylight*s.daylight*(3.-2.*s.daylight);
+        // Approximate local climate: seasonal insolation, diurnal heating,
+        // cloud/rain cooling and a 6.5 C/km environmental lapse rate.
+        const double season=std::sin(solar_longitude)*std::sin(lat);
+        const double snow=std::clamp(s.snow_intensity,0.,1.);
+        const double rain=std::clamp(s.rain_intensity,0.,1.);
+        const double climate=18.-.17*std::abs(s.settings.latitude_degrees)+
+            13.*season+7.*s.daylight-3.*s.settings.cloud_coverage-4.*rain;
+        s.air_temperature_celsius=std::clamp(
+            climate*(1.-snow)+(-7.+3.*s.daylight)*snow-
+                .0065*std::clamp(observer.y,-500.,8500.)+local_atmosphere.temperature_offset_c,-60.,60.);
+        s.relative_humidity=std::clamp(.35+.28*s.settings.cloud_coverage+
+            .35*std::max(rain,snow)-.08*s.daylight,0.,1.);
+        s.relative_humidity+=(local_atmosphere.humidity-s.relative_humidity)*local_atmosphere.influence;
+        s.pressure_hpa=atmosphere_pressure(observer.y,local_atmosphere.pressure_offset_hpa);
+        s.dew_point_celsius=atmosphere_dew_point(s.air_temperature_celsius,s.relative_humidity);
         s.cloud_offset=std::fmod(wind_distance_,1.);
         // Keep the legacy 0..1 texture phase, but never reset the
         // world-space cloud wind at each wrap (visible whole-sky popping).
         s.flow_phase=wind_distance_;
-        s.wind=wind_frame(s.settings.cloud_speed).at(observer_.x,observer_.y,observer_.z);
+        s.wind=wind_frame().at(observer.x,observer.y,observer.z);
         s.wind_offset_x_m=wind_offset_x_m_;
         s.wind_offset_z_m=wind_offset_z_m_;
         s.revision=revision_;
@@ -538,9 +568,9 @@ public:
             const double sunglow=sky.settings.sun?std::exp(-45.*(1.-sun_dot))*day*
                 sky.settings.sun_intensity:0.;
             rgb[0]+=sunglow*.34;rgb[1]+=sunglow*.22;rgb[2]+=sunglow*.07;
-            if(sky.settings.sun&&sun_dot>std::cos(.00465)&&sky.sun_direction.y>0.) {
-                rgb[0]=1.;rgb[1]=.91;rgb[2]=.70;
-            }
+            const bool solar_disc=sky.settings.sun && sun_dot>std::cos(.00465) &&
+                sky.sun_direction.y>0.;
+            double cloud_opacity=0.;
             // Mirror the GPU lunar terminator in the CPU sky fallback.
             // The visible portion of the moon is lit by the actual sun
             // direction: crescent/quarter/full, not a dimmed full disc.
@@ -635,14 +665,22 @@ public:
                         native_ytd[idx+1]+native_ytd[idx+2])/765.;
                     density=.8*density+.2*source;
                 }
-                const auto threshold=.77-.60*sky.settings.cloud_coverage;
-                const auto coverage=smooth(threshold-.04,threshold+.24,density)*
-                    cloud_visibility;
+                const auto amount=sky.settings.cloud_coverage;
+                const auto deck=smooth(.56,.90,amount)*(1.-.84*sky.convective_clouds);
+                const auto threshold=.78-.50*amount-.06*deck;
+                const auto coverage=smooth(threshold-.065,threshold+.17,density)*
+                    smooth(0.,.15,amount)*cloud_visibility;
                 const auto shading=(.12+.78*day)*
                     std::max(.1,sky.settings.sun_intensity);
+                cloud_opacity=coverage*(.68+.14*deck);
                 for(int c=0;c<3;++c)
-                    rgb[c]=rgb[c]*(1.-coverage*.68)+
-                        shading*coverage*.68;
+                    rgb[c]=rgb[c]*(1.-cloud_opacity)+shading*cloud_opacity;
+            }
+            if(solar_disc) {
+                const double direct=1.-smooth(.35,.67,cloud_opacity);
+                constexpr double disk_color[]{1.,.91,.70};
+                for(int c=0;c<3;++c)
+                    rgb[c]+=(disk_color[c]-rgb[c])*direct;
             }
             // Fill the whole lower hemisphere and converge to the same
             // horizon haze used by the native atmospheric providers.
@@ -668,6 +706,64 @@ public:
         return image;
     }
 private:
+    void advance_step(double delta_seconds) {
+        const auto days=delta_seconds/settings_.day_length_seconds;
+        const auto hours=settings_.time_of_day+24.*days;
+        const auto whole_days=static_cast<int>(std::floor(hours/24.));
+        settings_.time_of_day=hours-24.*whole_days;
+        // Advance the astronomical season when the simulated date rolls over.
+        if(whole_days>0)
+            settings_.day_of_year=1+(settings_.day_of_year-1+whole_days)%365;
+        elapsed_days_+=days;
+        const double previous_seconds=elapsed_seconds_;
+        elapsed_seconds_+=delta_seconds;
+        timecycle_.advance(delta_seconds);
+        const auto previous_weather=weather_.current();
+        const auto prior_storm_sequence=weather_.storm_sequence();
+        weather_.advance(delta_seconds);
+        atmosphere_.advance(delta_seconds);
+        lightning_strikes_.erase(std::remove_if(lightning_strikes_.begin(),lightning_strikes_.end(),[this](auto const& strike){
+            return elapsed_seconds_-strike.time_seconds>3.;
+        }),lightning_strikes_.end());
+        auto const field=atmosphere_.frame();
+        for(auto const& event:atmosphere_.events()) {
+            append_lightning({++next_lightning_id_,{event.x,0.,event.z},
+                elapsed_seconds_-(field.age_seconds-event.seconds),
+                {event.x,event.cloud_base_m,event.z},false,event.cell_id});
+            ++revision_;
+        }
+        // One world-space strike event per rising atmospheric lightning pulse.
+        // Subsequent thunder uses this source ID, position and world timestamp.
+        if(!field.active() && weather_.storm_sequence()!=prior_storm_sequence) {
+            const auto id=++next_lightning_id_;
+            const double angle=std::fmod(double(id)*2.399963229728653,6.283185307179586);
+            // The candidate is NOT a ground hit: only Jolt raycasting may
+            // resolve its actual Y and make it audible/renderable.
+            const double radius=110.+210.*std::abs(std::sin(double(id)*1.61803398875));
+            const double x=observer_.x+radius*std::cos(angle);
+            const double z=observer_.z+radius*std::sin(angle);
+            append_lightning({id,{x,observer_.y,z},elapsed_seconds_,
+                {x,observer_.y+2400.,z},false});
+            last_auto_lightning_seconds_=elapsed_seconds_;
+        }
+        // Wind integration is continuous across preset and intensity changes.
+        auto const w=weather_.current();
+        const double effective_speed=wind_speed(w);
+        const double previous_speed=wind_speed(previous_weather);
+        // Trapezoidal integration keeps gust/cloud displacement stable
+        // across 30/60/120 Hz simulation rates during a weather fade.
+        wind_distance_+=.5*delta_seconds*(previous_speed+effective_speed);
+        const auto before=SkyWindField::sample(previous_seconds,previous_speed,
+            settings_.wind_heading_degrees,settings_.wind_gustiness);
+        const auto after=SkyWindField::sample(elapsed_seconds_,effective_speed,
+            settings_.wind_heading_degrees,settings_.wind_gustiness);
+        wind_offset_x_m_+=.5*delta_seconds*(before.x_mps+after.x_mps);
+        wind_offset_z_m_+=.5*delta_seconds*(before.z_mps+after.z_mps);
+    }
+    void append_lightning(SkyLightningStrike strike) {
+        lightning_strikes_.push_back(strike);
+        lightning_strike_=strike;
+    }
     double wind_speed(SkyWeatherBlend const& weather) const noexcept {
         return settings_.cloud_speed+
             (weather.values.wind_speed-settings_.cloud_speed)*weather.weight;
@@ -675,10 +771,12 @@ private:
     SkyWindFrame wind_frame(double speed) const noexcept {
         return {elapsed_seconds_,settings_.enabled?speed:0.,
             settings_.wind_heading_degrees,settings_.wind_gustiness,
-            settings_.enabled?wind_sources_:nullptr};
+            settings_.enabled?wind_sources_:nullptr,
+            settings_.enabled?atmosphere_.frame():SkyAtmosphereFrame{}};
     }
     SkySettings settings_{};
     SkyWeatherDirector weather_{};
+    SkyAtmosphere atmosphere_{};
     double elapsed_days_=0;
     double elapsed_seconds_=0;
     double wind_distance_=0;
@@ -689,6 +787,7 @@ private:
     std::shared_ptr<std::vector<SkyWindSource> const> wind_sources_;
     SkyWorldPoint observer_{};
     SkyLightningStrike lightning_strike_{};
+    std::vector<SkyLightningStrike> lightning_strikes_;
     std::uint64_t next_lightning_id_=0;
     double last_auto_lightning_seconds_=-1000.;
     std::uint64_t revision_=0;

@@ -386,30 +386,16 @@
                 char* end=nullptr;
                 const double value=std::strtod(raw,&end);
                 if(end && *end=='\0' && std::isfinite(value) &&
-                   value>=0. && value<=60.)
+                   value>=0. && value<=90.)
                     qa_pose_delay=value;
             }
         const bool pose_due=qa_pose_enabled &&
             std::chrono::duration<double>(Clock::now()-qa_pose_epoch).count()
                 >=qa_pose_delay;
-        if(qa_capture_path && *qa_capture_path && graphics &&
-           !qa_ui_capture_requested_ && !qa_ui_capture_finished_ &&
-           (pose_due || (graphics->ui_captures_gameplay_input() &&
-           ++qa_ui_capture_frames_>=120u))) {
-            try {
-                qa_ui_capture_requested_=graphics->request_scene_frame_capture();
-                if(!qa_ui_capture_requested_) {
-                    qa_ui_capture_finished_=true;
-                    northstarcpp::diagnostics::console::logf(
-                        "[WARN] [engine.ui.qa] GPU capture API unavailable\n");
-                }
-            }catch(std::exception const& error) {
-                qa_ui_capture_finished_=true;
-                northstarcpp::diagnostics::console::logf(
-                    "[WARN] [engine.ui.qa] Capture request rejected: %s\n",
-                    error.what());
-            }
-        }
+        const auto* qa_lightning_path=(!editor && !config.packaged_game)?
+            std::getenv("NORTHSTARCPP_QA_LIGHTNING_GPU_CAPTURE_BMP"):nullptr;
+        const bool qa_lightning_enabled=qa_lightning_path && *qa_lightning_path;
+        if(qa_lightning_enabled)qa_capture_path=qa_lightning_path;
         // Environment Volumes use the view/possessed-pawn position from the
         // last completed simulation frame. Only one world clock exists.
         if(sky_environment_.settings().enabled) {
@@ -521,8 +507,8 @@
                     weather_probes_.exposure();
                 climate.sunlight=std::clamp(
                     float(sky.sun_direction.y)*.7f+.15f,0.f,1.f);
-                climate.ambient_celsius=
-                    sky.snow_intensity>sky.rain_intensity?-2.f:12.f;
+                climate.ambient_celsius=float(sky.air_temperature_celsius);
+                climate.relative_humidity=float(sky.relative_humidity);
                 script_weapon_fx->world_vfx().weather_surface_conditions(climate);
             }
             script_weapon_fx->world_vfx().weather_wind(
@@ -558,6 +544,31 @@
         if(sky_environment_.settings().enabled &&
            !simulation_paused && !script_paused) {
             sky_environment_.advance(sky_dt);
+            if(preview) {
+                for(auto const& candidate:sky_environment_.lightning_strikes()) {
+                    if(!candidate.id || candidate.resolved ||
+                       sky_environment_.wind_frame().seconds-candidate.time_seconds>=.46)continue;
+                    // Scene physics is authoritative for ground/roofs/trees.
+                    // Cast from a cloud-height point down through the actual
+                    // world. No fallback hit or hard-coded ground elevation.
+                    const Vector3 from{
+                        float(candidate.origin.x),float(candidate.origin.y),
+                        float(candidate.origin.z)};
+                    const Vector3 to{
+                        float(candidate.origin.x),
+                        float(candidate.origin.y-15000.),
+                        float(candidate.origin.z)};
+                    const auto hit=preview->sweep_sphere(from,to,.05f);
+                    if(hit && std::isfinite(hit->fraction) &&
+                       hit->fraction>=0.f && hit->fraction<=1.f) {
+                        const float t=hit->fraction;
+                        sky_environment_.resolve_lightning_strike(candidate.id,{
+                            double(from.x)+(double(to.x)-from.x)*t,
+                            double(from.y)+(double(to.y)-from.y)*t,
+                            double(from.z)+(double(to.z)-from.z)*t});
+                    }
+                }
+            }
             sky_visual_elapsed_+=sky_dt;
             if(sky_visual_elapsed_>=5.) {
                 sky_visual_elapsed_=0.;
@@ -654,6 +665,40 @@
                 graphics->set_sky_environment(sky_environment_);
             } catch(std::exception const& error) {
                 northstarcpp::diagnostics::console::logf("[WARN] [engine.sky] Sky presentation: %s\n",
+                    error.what());
+            }
+        }
+        // Capture only a resolved strike from the published world snapshot.
+        const auto qa_strike=sky_environment_.lightning_strike();
+        const double qa_strike_age=sky_environment_.wind_frame().seconds-qa_strike.time_seconds;
+        const bool lightning_due=qa_lightning_enabled && sky_environment_.settings().enabled &&
+            qa_strike.id && qa_strike.resolved && qa_strike_age>=0. && qa_strike_age<.11;
+        if(qa_capture_path && *qa_capture_path && graphics &&
+           !qa_ui_capture_requested_ && !qa_ui_capture_finished_ &&
+           (qa_lightning_enabled?lightning_due:(pose_due || (graphics->ui_captures_gameplay_input() &&
+           ++qa_ui_capture_frames_>=120u)))) {
+            try {
+                qa_ui_capture_requested_=graphics->request_scene_frame_capture();
+                if(qa_ui_capture_requested_ && qa_lightning_enabled)
+                    northstarcpp::diagnostics::console::logf(
+                        "[INFO] [engine.lightning.qa] capture_requested id=%llu age=%.6f\n",
+                        static_cast<unsigned long long>(qa_strike.id),qa_strike_age);
+                if(qa_ui_capture_requested_ && qa_pose_enabled && !qa_lightning_enabled)
+                    northstarcpp::diagnostics::console::logf(
+                        "[INFO] [engine.pose.qa] capture_requested unix_ms=%lld elapsed_s=%.6f delay_s=%.6f timer_due=%u ui_frames=%u\n",
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch()).count()),
+                        std::chrono::duration<double>(Clock::now()-qa_pose_epoch).count(),
+                        qa_pose_delay,pose_due?1u:0u,static_cast<unsigned>(qa_ui_capture_frames_));
+                if(!qa_ui_capture_requested_) {
+                    qa_ui_capture_finished_=true;
+                    northstarcpp::diagnostics::console::logf(
+                        "[WARN] [engine.ui.qa] GPU capture API unavailable\n");
+                }
+            }catch(std::exception const& error) {
+                qa_ui_capture_finished_=true;
+                northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.ui.qa] Capture request rejected: %s\n",
                     error.what());
             }
         }

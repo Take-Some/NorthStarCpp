@@ -84,6 +84,9 @@ QString formatName(std::uint16_t id) {
     case 102:return "BC4";
     case 103:return "BC3";
     case 104:return "BC7";
+    case 105:return "BC5";
+    case 107:return "BC7 sRGB";
+    case 110:return "BC6H unsigned HDR";
     default:return "NETD "+QString::number(id);
     }
 }

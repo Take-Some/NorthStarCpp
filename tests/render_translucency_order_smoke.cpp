@@ -43,4 +43,23 @@ int main()
     for (std::size_t i = 0; i < triangles.size(); ++i)
         if (triangles[i].first != input[i].id)
             throw std::runtime_error("Translucent radix depth/order regression");
+
+    // Coplanar submissions from different draws keep their submission order.
+    // A third depth at the end must still take the general ordering path.
+    for (bool third_layer : {false, true}) {
+        triangles.clear();
+        for (std::uint32_t i = 0; i < 257; ++i) {
+            float depth = i % 3 ? 14.f : -2.f;
+            if (third_layer && i == 256) depth = 4.f;
+            triangles.emplace_back(depth, i % 5, i);
+        }
+        auto reference = triangles;
+        std::stable_sort(reference.begin(), reference.end(), [](auto a, auto b) {
+            return a.depth_key < b.depth_key;
+        });
+        sort_translucent_triangles(triangles, scratch);
+        for (std::size_t i = 0; i < triangles.size(); ++i)
+            if (triangles[i].first != reference[i].first)
+                throw std::runtime_error("Layered transparency ordering regression");
+    }
 }

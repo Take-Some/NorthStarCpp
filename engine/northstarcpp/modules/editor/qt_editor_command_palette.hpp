@@ -2,7 +2,7 @@
 // NorthStarCpp original Qt command palette. Reuses the QActions already
 // installed by the editor: no duplicated mutation, undo, save, or play logic.
 // UI/interaction pattern only, no Unreal Engine copyrighted source.
-#include <QAction>
+#include "qt_editor_command_search.hpp"
 #include <QDialog>
 #include <QEvent>
 #include <QKeyEvent>
@@ -11,8 +11,6 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QPointer>
-#include <QSet>
-#include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -22,7 +20,7 @@ namespace northstarcpp::editor {
 class QtEditorCommandPalette final : public QDialog {
 public:
     explicit QtEditorCommandPalette(QMainWindow* editor):QDialog(editor),
-        owner_(editor) {
+        owner_(editor), commands_(command_search::catalog(editor)) {
         setObjectName("editorCommandPalette");
         setWindowTitle("Find Editor Action");
         setModal(true);
@@ -31,36 +29,29 @@ public:
         auto* root=new QVBoxLayout(this);
         root->setContentsMargins(12,12,12,12);
         auto* hint=new QLabel(
-            "Search commands, panels and tools. Enter to run; Esc to close.",this);
+            "Use the arrow keys to select a command. Enter to run, Esc to close.",this);
         hint->setObjectName("commandPaletteHint");
         root->addWidget(hint);
         query_=new QLineEdit(this);
         query_->setObjectName("commandPaletteSearch");
-        query_->setPlaceholderText("Type an action name (Save, Play, Focus, Content...)");
+        query_->setPlaceholderText("Search by command, menu or shortcut");
+        query_->setAccessibleName("Search editor commands");
+        query_->setClearButtonEnabled(true);
         query_->installEventFilter(this);
         root->addWidget(query_);
         results_=new QListWidget(this);
         results_->setObjectName("commandPaletteResults");
+        results_->setAccessibleName("Matching commands");
         results_->setAlternatingRowColors(true);
         root->addWidget(results_,1);
         count_=new QLabel(this);
         count_->setObjectName("commandPaletteCount");
         root->addWidget(count_);
-        QSet<QAction*> seen;
-        for(auto* action:owner_->findChildren<QAction*>()) {
-            if(!action || seen.contains(action) || action->isSeparator()
-               || action->menu() || action->text().trimmed().isEmpty())
-                continue;
-            seen.insert(action);
-            actions_.push_back(action);
-        }
         connect(query_,&QLineEdit::textChanged,this,
                 [this]{repopulate();});
         connect(query_,&QLineEdit::returnPressed,this,
                 [this]{executeSelected();});
         connect(results_,&QListWidget::itemActivated,this,
-                [this](QListWidgetItem*){executeSelected();});
-        connect(results_,&QListWidget::itemDoubleClicked,this,
                 [this](QListWidgetItem*){executeSelected();});
         repopulate();
         QTimer::singleShot(0,query_,[this]{query_->setFocus();});
@@ -84,26 +75,21 @@ protected:
     }
 private:
     struct Match {int score;int index;QString title;};
-    static QString titleFor(QAction* a) {
-        QString title=a->text();
-        title.remove('&');
-        title=title.section('\t',0,0).trimmed();
-        return title;
-    }
     void repopulate() {
         results_->clear();
-        QString needle=query_->text().trimmed();
+        QString needle=query_->text().simplified();
+        auto const words=command_search::terms(needle);
         std::vector<Match> matches;
-        for(int i=0;i<int(actions_.size());++i) {
-            QAction* a=actions_[i].data();
+        for(int i=0;i<commands_.size();++i) {
+            auto const& command=commands_[i];
+            QAction* a=command.action.data();
             if(!a || !a->isEnabled() || !a->isVisible())
                 continue;
-            QString title=titleFor(a);
+            QString title=command_search::label(a->text());
             if(title.isEmpty())continue;
             QString shortcut=a->shortcut().toString(QKeySequence::NativeText);
-            bool found=needle.isEmpty() || title.contains(needle,Qt::CaseInsensitive)
-                       || shortcut.contains(needle,Qt::CaseInsensitive);
-            if(!found)continue;
+            if(!command_search::matches(words,title,command.menuPath,shortcut,a->objectName()))
+                continue;
             int score=0;
             if(!needle.isEmpty()) {
                 if(title.compare(needle,Qt::CaseInsensitive)==0)score+=100;
@@ -121,38 +107,45 @@ private:
         int const visible=std::min(80,int(matches.size()));
         for(int j=0;j<visible;++j) {
             auto const& match=matches[j];
-            QAction* action=actions_[match.index].data();
+            auto const& command=commands_[match.index];
+            QAction* action=command.action.data();
             auto* item=new QListWidgetItem(results_);
             QString const key=action->shortcut().toString(QKeySequence::NativeText);
-            item->setText(match.title+(key.isEmpty()?QString{}:QString("    [%1]").arg(key)));
+            QString display=match.title;
+            if(!command.menuPath.isEmpty())display+="    "+command.menuPath;
+            if(!key.isEmpty())display+="    ["+key+"]";
+            item->setText(display);
             item->setIcon(action->icon());
             item->setData(Qt::UserRole,match.index);
             item->setToolTip(action->toolTip());
         }
         if(visible)results_->setCurrentRow(0);
-        count_->setText(QString("%1 available action(s)%2")
-            .arg(matches.size())
-            .arg(matches.size()>80?" — showing first 80":""));
+        if(matches.empty())
+            count_->setText("No matching commands");
+        else if(int(matches.size())>visible)
+            count_->setText(QString("Showing %1 of %2 commands").arg(visible).arg(matches.size()));
+        else
+            count_->setText(QString("Matching commands: %1").arg(visible));
     }
     void executeSelected() {
         auto* item=results_->currentItem();
         if(!item)return;
         int index=item->data(Qt::UserRole).toInt();
-        if(index<0 || index>=int(actions_.size()))return;
-        QPointer<QAction> action=actions_[index];
-        if(!action || !action->isEnabled())return;
+        if(index<0 || index>=commands_.size())return;
+        QPointer<QAction> action=commands_[index].action;
+        if(!action || !action->isEnabled() || !action->isVisible())return;
         accept();
         QPointer<QMainWindow> owner=owner_;
         // Execute after leaving nested dialog loop. The ACTION itself owns
         // the existing undo history, validation and enabled-state logic.
         QTimer::singleShot(0,owner.data(),[owner,action] {
-            if(owner && action && action->isEnabled())action->trigger();
+            if(owner && action && action->isEnabled() && action->isVisible())action->trigger();
         });
     }
     QPointer<QMainWindow> owner_;
     QLineEdit* query_{};
     QListWidget* results_{};
     QLabel* count_{};
-    std::vector<QPointer<QAction>> actions_;
+    QVector<command_search::Command> commands_;
 };
 } // namespace northstarcpp::editor

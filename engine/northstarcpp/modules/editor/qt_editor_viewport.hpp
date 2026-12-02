@@ -134,6 +134,15 @@ public:
     }
     void setFieldOfView(float degrees);
     void setNearClip(float meters);
+    // Game View suppresses authoring overlays without changing saved Show
+    // preferences. Picking still selects actors, never invisible handles.
+    void setGameView(bool enabled);
+    bool gameView() const noexcept {return game_view_;}
+    // Opt-in continuous native authoring preview. Off keeps event-driven
+    // rendering and asynchronous completion polling; immutable asset
+    // previews retain their existing bounded refresh behavior.
+    void setRealtime(bool enabled);
+    bool realtime() const noexcept {return realtime_;}
     void setShowGizmos(bool enabled);
     bool showGizmos() const noexcept {return show_gizmos_;}
     void setShowSelectionOutline(bool enabled);
@@ -148,7 +157,9 @@ public:
     std::uint32_t gpuPreviewCapabilities() const noexcept;
     void setShowCollisions(bool enabled);
     bool showCollisions() const noexcept {return show_collisions_;}
-    void setCollisionHullPreview(int index) { collision_hull_preview_=index;update(); }
+    void setCollisionHullPreview(int index) {
+        collision_hull_preview_=index;gpu_dirty_=true;update();
+    }
     int collisionHullPreview() const noexcept {return collision_hull_preview_;}
     bool showGrid() const noexcept {return show_grid_;}
     void setFlySpeed(float metersPerSecond);
@@ -163,6 +174,8 @@ public:
     float orbitDistance() const noexcept {return orbit_distance_;}
     void advanceFly(float elapsedSeconds);
 signals:
+    void gameViewChanged(bool enabled);
+    void realtimeChanged(bool enabled);
     void flySpeedChanged(float metersPerSecond);
     void selectionChanged(int index);
     void assetDropped(QString path, QVector3D position,int targetActor);
@@ -198,6 +211,7 @@ private:
     // are indexed once on setScene(), not during every QPainter repaint.
     std::vector<ProxyVisibleItem> proxy_visible_;
     std::unordered_set<std::uint64_t> proxy_character_ids_;
+    std::unordered_set<std::uint64_t> proxy_geometry_ids_;
     std::optional<Scene> visual_preview_scene_; // never changes the authored Scene
     QString visual_prefab_warning_;
     void refreshVisualPrefabPreview();
@@ -217,6 +231,8 @@ private:
     bool show_grid_=true;
     bool show_gizmos_=true;
     bool show_selection_outline_=true;
+    bool game_view_=false;
+    bool realtime_=false;
     int view_type_=0;
     CameraPose perspective_pose_{};
     bool restore_gpu_after_ortho_=false;

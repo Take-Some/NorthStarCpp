@@ -12,6 +12,8 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -36,6 +38,7 @@
 #include <northstarcpp/physics_ragdoll_motor_plugin.h>
 #include <northstarcpp/physics_rebase_plugin.h>
 #include <northstarcpp/physics_terrain_streaming_api.h>
+#include <northstarcpp/physics_surface.hpp>
 #include <northstarcpp/physics_vehicle_plugin.h>
 #include <northstarcpp/physics_vehicle_frame_plugin.h>
 #include <northstarcpp/physics_vehicle_occupants_plugin.h>
@@ -64,6 +67,11 @@
 #include <thread>
 #include <vector>
 
+namespace JPH {
+using NorthStarSolvedContactFn = void (*)(ContactListener*,const Body&,const Body&,
+    RVec3Arg,RVec3Arg,Vec3Arg,float,float) noexcept;
+extern NorthStarSolvedContactFn gNorthStarSolvedContact;
+}
 namespace {
 using namespace northstarcpp::module_provider;
 namespace j = JPH;
@@ -126,6 +134,7 @@ struct Library {
             throw std::runtime_error("Jolt factory is already registered");
         j::Factory::sInstance = new j::Factory();
         j::RegisterTypes();
+        j::gNorthStarSolvedContact=&northstarcpp::jolt_collision::Events::solved_contact;
     }
 
     ~Library()
@@ -152,6 +161,7 @@ struct Body {
     std::uint32_t object_type=0;
     std::uint32_t triangle_count=0;
     std::vector<std::uint32_t> triangle_materials;
+    bool character_rotation_locked=false;
     // Unmoved static body poses can be served from immutable source data.
     bool cached_static_pose_valid=false;
     NorthStarBodyPose cached_static_pose{};
@@ -269,6 +279,39 @@ struct World {
         }
     }
 
+    // CharacterMotor ownership, not a collider shape or collision-channel
+    // label, makes a body upright. Clearing angular velocity before Update
+    // alone cannot prevent the contact solver from tipping it during Update.
+    // Keep the current shape/mass and translation freedoms; never move the
+    // body or reset its linear velocity as part of this preparation.
+    void prepare_character_body(std::uint32_t index) {
+        auto& entry=bodies[index];
+        if(entry.character_rotation_locked)return;
+        j::BodyLockWrite locked(physics.GetBodyLockInterface(),entry.id);
+        if(!locked.Succeeded())
+            throw std::runtime_error("Cannot lock Jolt CharacterMotor body");
+        auto& body=locked.GetBody();
+        if(!body.IsDynamic())return;
+        auto* motion=body.GetMotionProperties();
+        auto const translation=j::EAllowedDOFs::TranslationX |
+            j::EAllowedDOFs::TranslationY | j::EAllowedDOFs::TranslationZ;
+        auto const allowed=static_cast<j::EAllowedDOFs>(
+            static_cast<unsigned>(motion->GetAllowedDOFs()) &
+            static_cast<unsigned>(translation));
+        if(static_cast<unsigned>(allowed)==0)
+            throw std::runtime_error("Jolt CharacterMotor requires translation");
+        if(motion->GetAllowedDOFs()!=allowed) {
+            auto const inverse_mass=motion->GetInverseMass();
+            if(!std::isfinite(inverse_mass) || inverse_mass<=0.f)
+                throw std::runtime_error("Invalid Jolt CharacterMotor body mass");
+            auto properties=body.GetShape()->GetMassProperties();
+            properties.ScaleToMass(1.f/inverse_mass);
+            motion->SetMassProperties(allowed,properties);
+        }
+        motion->SetAngularVelocity(j::Vec3::sZero());
+        entry.character_rotation_locked=true;
+    }
+
     void possess_body(std::uint32_t index) {
         if(endorphin_suspended)
             throw std::invalid_argument("Cannot switch Pawn during ragdoll");
@@ -277,6 +320,7 @@ struct World {
             !bodies[index].resident || bodies[index].is_static ||
             vehicles.count(index)))
             throw std::invalid_argument("Invalid Jolt Pawn possession target");
+        if(index!=UINT32_MAX)prepare_character_body(index);
         auto& iface=physics.GetBodyInterface();
         if(!player.IsInvalid()) {
             auto const velocity=iface.GetLinearVelocity(player);
@@ -310,9 +354,10 @@ struct World {
            cfg.air_control>1.f || !std::isfinite(cfg.gravity_scale) ||
            cfg.gravity_scale<0.f || cfg.gravity_scale>20.f)
             throw std::invalid_argument("Invalid Jolt CharacterMotor parameters");
+        prepare_character_body(index);
         motors[index]=cfg;
-        if(index==controlled_index && !player.IsInvalid() &&!endorphin_suspended)
-            physics.GetBodyInterface().SetGravityFactor(player,cfg.gravity_scale);
+        if(index!=controlled_index || !endorphin_suspended)
+            physics.GetBodyInterface().SetGravityFactor(bodies[index].id,cfg.gravity_scale);
     }
     struct AiIntent {float x=0.f,z=0.f,speed=0.f;};
     void set_ai_intent(std::uint32_t index,float x,float z,float speed) {
@@ -322,6 +367,7 @@ struct World {
            !std::isfinite(x)||!std::isfinite(z)||!std::isfinite(speed) ||
            speed<0.f||speed>12.f||std::hypot(x,z)>1.001f)
             throw std::invalid_argument("Invalid Jolt AI movement request");
+        prepare_character_body(index);
         ai_motor_intents[index]={x,z,speed};
         physics.GetBodyInterface().ActivateBody(bodies[index].id);
     }
@@ -715,6 +761,25 @@ struct World {
             // forces at each fixed physics step, not once per render frame.
             advance_city_vehicles(static_cast<float>(fixed_step));
             prepare_vehicle_frame_samples();
+            // Targets are frame commands, not an unlimited energy source.
+            for(auto it=ragdoll_motor_ttl.begin();it!=ragdoll_motor_ttl.end();) {
+                it->second-=static_cast<float>(fixed_step);
+                if(it->second>0.f){++it;continue;}
+                auto rag=ragdolls.find(it->first);
+                if(rag!=ragdolls.end())
+                    for(size_t n=0;n<rag->second->GetConstraintCount();++n){
+                        auto* c=rag->second->GetConstraint(static_cast<int>(n));
+                        if(c->GetSubType()!=j::EConstraintSubType::SwingTwist)continue;
+                        auto* joint=static_cast<j::SwingTwistConstraint*>(c);
+                        joint->SetSwingMotorState(j::EMotorState::Off);
+                        joint->SetTwistMotorState(j::EMotorState::Off);
+                    }
+                it=ragdoll_motor_ttl.erase(it);
+            }
+            // Previous solved contacts are still valid here. Clear only
+            // after the controller has consumed them.
+            if(fixed_callback)fixed_callback(fixed_callback_context,float(fixed_step));
+            contact_events.begin_solved_tick(static_cast<float>(fixed_step));
             auto error = physics.Update(static_cast<float>(fixed_step), 1,
                 &temporary_allocator, &jobs);
             if(error==j::EPhysicsUpdateError::None && lock_local_frame) {
@@ -1148,12 +1213,21 @@ struct World {
     }
     void upsert_terrain(std::int32_t cx,std::int32_t cz,
         float const* xyz,std::uint32_t vertices,
-        std::uint32_t const* indices,std::uint32_t index_count) {
+        std::uint32_t const* indices,std::uint32_t index_count,
+        std::uint32_t const* ids=nullptr,std::uint32_t count=0) {
         if(!xyz||!indices||vertices<4||vertices>16384u||
            index_count<6||index_count>98304u||index_count%3||
            std::abs(std::int64_t(cx))>50000||
            std::abs(std::int64_t(cz))>50000)
             throw std::invalid_argument("Invalid streamed terrain chunk topology");
+        if((ids && count!=index_count/3)||(!ids&&count))
+            throw std::invalid_argument("Invalid terrain surface table");
+        std::vector<std::uint32_t> table;
+        if(ids) {
+            table.assign(ids,ids+count);
+            for(auto id:table)if(id>northstarcpp::physics_surface::maximum)
+                throw std::invalid_argument("Invalid terrain surface ID");
+        }
         auto const key=terrain_key(cx,cz);
         if(!terrain_bodies.count(key)&&terrain_bodies.size()>=256)
             throw std::length_error("Jolt terrain residency budget exceeded");
@@ -1195,6 +1269,7 @@ struct World {
                 terrain_ground_suspended=true;
             }
         }
+        terrain_surface_materials.insert_or_assign(key,std::move(table));
         terrain_broadphase_dirty=true;
     }
     void remove_terrain(std::int32_t cx,std::int32_t cz) {
@@ -1203,6 +1278,7 @@ struct World {
         auto& iface=physics.GetBodyInterface();
         iface.RemoveBody(it->second);
         iface.DestroyBody(it->second);
+        terrain_surface_materials.erase(it->first);
         terrain_bodies.erase(it);
         if(terrain_bodies.empty() && terrain_ground_suspended){
             iface.AddBody(ground,j::EActivation::DontActivate);
@@ -1327,6 +1403,12 @@ struct World {
                                 break;
                             }
                     }
+                    if(!table)for(auto const& [key,id]:terrain_bodies)
+                        if(id==hit.mBodyID2) {
+                            auto const found=terrain_surface_materials.find(key);
+                            if(found!=terrain_surface_materials.end())table=&found->second;
+                            break;
+                        }
                     if(table && triangle<table->size())
                         details->material_id=(*table)[triangle];
                 }
@@ -1508,6 +1590,7 @@ struct World {
         for(auto const& [id,position]:snapshot.positions)
             iface.SetPosition(id,moved(position,dx,dy,dz),
                               j::EActivation::DontActivate);
+        contact_events.begin_solved_tick(static_cast<float>(fixed_step));
         // Rebase is rare. Update cached static positions once per rebase,
         // using the same world-space translation as the Jolt physics bodies.
         for(auto& body:bodies)
@@ -1532,6 +1615,7 @@ struct World {
         auto& iface=physics.GetBodyInterface();
         for(auto const& [id,position]:snapshot.positions)
             iface.SetPosition(id,position,j::EActivation::DontActivate);
+        contact_events.begin_solved_tick(static_cast<float>(fixed_step));
         // Rollback is an exceptional operation: refresh immutable poses once
         // from Jolt rather than carrying a potentially rounded rebase delta.
         for(auto& body:bodies)
@@ -1587,12 +1671,17 @@ struct World {
     uint32_t initial_body_count = 0;
     std::vector<j::BodyID> static_meshes;
     std::map<std::uint64_t,j::BodyID> terrain_bodies;
+    std::map<std::uint64_t,std::vector<std::uint32_t>> terrain_surface_materials;
     bool terrain_ground_suspended=false;
     bool terrain_broadphase_dirty=false;
     std::vector<std::vector<std::uint32_t>> static_mesh_materials;
     double elapsed = 0.0;
     std::uint64_t completed_ticks=0;
+    NorthStarPhysicsFixedCallback fixed_callback=nullptr;
+    void* fixed_callback_context=nullptr;
     std::unordered_map<std::uint64_t,j::Ref<j::Ragdoll>> ragdolls;
+    std::unordered_map<std::uint64_t,std::vector<NorthStarRagdollMuscle>> ragdoll_muscles;
+    std::unordered_map<std::uint64_t,float> ragdoll_motor_ttl;
     std::unordered_set<std::uint64_t> recovering_ragdolls;
     struct SuspendedPawn {uint64_t actor;uint32_t index;float gravity;};
     std::optional<SuspendedPawn> endorphin_suspended;
@@ -1659,6 +1748,16 @@ int upsert_streamed_terrain(void* world,int32_t cx,int32_t cz,
         static_cast<World*>(world)->upsert_terrain(cx,cz,xyz,vertices,indices,count);
     });
 }
+int upsert_streamed_terrain_surface(void* world,int32_t cx,int32_t cz,
+    const float* xyz,uint32_t vertices,const uint32_t* indices,uint32_t count,
+    const uint32_t* ids,uint32_t materials) {
+    return guarded([&] {
+        if(!world)throw std::invalid_argument("Null terrain world");
+        static_cast<World*>(world)->upsert_terrain(cx,cz,xyz,vertices,indices,count,ids,materials);
+    });
+}
+const NorthStarPhysicsTerrainSurfaceApi terrain_surface_api{
+    NORTHSTARCPP_PHYSICS_TERRAIN_SURFACE_ABI,upsert_streamed_terrain_surface};
 int remove_streamed_terrain(void* world,int32_t cx,int32_t cz) {
     return guarded([&] {
         if(!world)throw std::invalid_argument("Null terrain world");
@@ -2055,11 +2154,74 @@ extern "C" const NorthStarModule* northstar_module_query(uint32_t host,
             sizeof(endorphin_motor_api),&endorphin_motor_api,last_error};
         return northstarcpp::module_provider::match(ext,host,capability,version);
     }
+    if(version==NORTHSTARCPP_PHYSICS_RECOVERY_PROBE_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RECOVERY_PROBE_MODULE_ABI,
+            sizeof(recovery_probe_api),&recovery_probe_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_AUDIT_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_AUDIT_MODULE_ABI,
+            sizeof(ragdoll_audit_api),&ragdoll_audit_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_FIXED_CALLBACK_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_FIXED_CALLBACK_MODULE_ABI,
+            sizeof(fixed_callback_api),&fixed_callback_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_STEP_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_STEP_MODULE_ABI,
+            sizeof(endorphin_step_api),&endorphin_step_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_CONTACT_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_CONTACT_MODULE_ABI,
+            sizeof(endorphin_contact_api),&endorphin_contact_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_GEOMETRY_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_GEOMETRY_MODULE_ABI,
+            sizeof(endorphin_geometry_api),&endorphin_geometry_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_ACTIVE_RAGDOLL_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_ACTIVE_RAGDOLL_MODULE_ABI,
+            sizeof(endorphin_active_api),&endorphin_active_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_DYNAMICS_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_DYNAMICS_MODULE_ABI,
+            sizeof(endorphin_dynamics_api),&endorphin_dynamics_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
     if(version==NORTHSTARCPP_PHYSICS_RAGDOLL_MODULE_ABI) {
         static NorthStarModule const ext{sizeof(NorthStarModule),
             NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
             "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_RAGDOLL_MODULE_ABI,
             sizeof(endorphin_ragdoll_api),&endorphin_ragdoll_api,last_error};
+        return northstarcpp::module_provider::match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_PHYSICS_TERRAIN_SURFACE_MODULE_ABI) {
+        static NorthStarModule const ext{sizeof(NorthStarModule),
+            NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_PHYSICS,
+            "Jolt","5.6.0",NORTHSTARCPP_PHYSICS_TERRAIN_SURFACE_MODULE_ABI,
+            sizeof(terrain_surface_api),&terrain_surface_api,last_error};
         return northstarcpp::module_provider::match(ext,host,capability,version);
     }
     if(version==NORTHSTARCPP_PHYSICS_TERRAIN_MODULE_ABI) {

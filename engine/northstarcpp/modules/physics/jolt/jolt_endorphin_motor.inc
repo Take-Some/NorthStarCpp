@@ -12,6 +12,16 @@ int suspend_endorphin_motor(void* context,uint64_t actor,uint32_t index) {
   if(iface.GetMotionType(w.player)!=j::EMotionType::Dynamic)
    throw std::invalid_argument("Only a dynamic possessed Pawn can transfer");
   float const gravity=iface.GetGravityFactor(w.player);
+  const auto center=iface.GetCenterOfMassPosition(w.player);
+  j::Vec3 linear,angular;
+  iface.GetLinearAndAngularVelocity(w.player,linear,angular);
+  const auto& parts=w.ragdolls.at(actor)->GetBodyIDs();
+  // Inherit rigid-motion field at each segment's COM, before freezing Pawn.
+  // No additional impact is injected: the solver already applied it.
+  for(auto id:parts) {
+   const j::Vec3 offset(iface.GetCenterOfMassPosition(id)-center);
+   iface.SetLinearAndAngularVelocity(id,linear+angular.Cross(offset),angular);
+  }
   // A sensor-only dynamic body may still drift due to cached contacts
   // or another physics step. Kinematic is the authoritative freeze.
   iface.SetIsSensor(w.player,true);
@@ -179,6 +189,7 @@ int set_endorphin_recovery(void* context,uint64_t actor,int enabled) {
      w.endorphin_suspended->actor!=actor ||!w.ragdolls.count(actor))
    throw std::invalid_argument("Recovery requires suspended Pawn");
   if(bool(w.recovering_ragdolls.count(actor))==bool(enabled))return;
+  if(enabled){disable_endorphin_muscles_internal(*w.ragdolls.at(actor));w.ragdoll_motor_ttl.erase(actor);}
   auto& iface=w.physics.GetBodyInterface();
   for(auto const id:w.ragdolls.at(actor)->GetBodyIDs()) {
    iface.SetIsSensor(id,enabled!=0);

@@ -1,0 +1,399 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="black_carbon" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@black_carbon" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="black_salt_n_pepper" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@black_salt_n_pepper" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blonde_dishwater" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blonde_dishwater" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blonde_golden" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blonde_golden" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blonde_platinum" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blonde_platinum" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blue_red_ombre" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blue_red_ombre" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blue_sapphire" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blue_sapphire" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blue_sky" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blue_sky" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="blue_steel" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@blue_steel" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="brown_liquorice" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@brown_liquorice" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="brown_medium" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@brown_medium" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="brown_ombre" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@brown_ombre" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="citrus_yellow" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@citrus_yellow" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="cold_white" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@cold_white" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="cyberpunk_yellow" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@cyberpunk_yellow" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="dark_purple" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@dark_purple" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="ginger_copper" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@ginger_copper" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="ginger_strawberry" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@ginger_strawberry" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="goblin_green" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@goblin_green" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="gray_gunmetal" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@gray_gunmetal" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="green_orange" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@green_orange" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="green_toxic" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@green_toxic" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="liliac" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@liliac" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="liliac_ombre" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@liliac_ombre" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="mermaid_aquamarine" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@mermaid_aquamarine" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="phoenix_fire" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@phoenix_fire" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="pink_magenta" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@pink_magenta" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="pink_rose" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@pink_rose" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="purple_blonde" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@purple_blonde" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="purple_ombre" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@purple_ombre" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="red_apple" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@red_apple" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="red_merlot" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@red_merlot" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="silver_rose" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@silver_rose" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="teal_ash" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@teal_ash" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="teal_ombre" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@teal_ombre" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+  <Material name="default" shader="pbr.hair">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".2" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/hair_profiles/profiles.ytd@default" />
+      <Texture slot="hair_flow" ref="characters/wardrobe/materials/common_hair_flow/flow.ytd@long_flow" />
+    </Textures>
+    <Params>
+      <Param name="roughness" type="float" value=".42" />
+      <Param name="metallic" type="float" value="0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

@@ -61,3 +61,20 @@ typedef struct NorthStarAudioVoicesApi {
     int (*set_listener)(void* audio, const NorthStarAudioListener* listener);
     void (*update)(void* audio, float delta_seconds);
 } NorthStarAudioVoicesApi;
+
+// Optional device-backed clock. Frames refer to the original PCM submitted
+// to play_voice, not frames mixed or queued ahead of the output device.
+#define NORTHSTARCPP_AUDIO_CLOCK_ABI 4u
+typedef struct NorthStarAudioVoiceClock {
+    uint32_t struct_size;
+    uint32_t source_rate;
+    uint64_t played_frames;
+    uint32_t started;
+    uint32_t finished;
+} NorthStarAudioVoiceClock;
+typedef struct NorthStarAudioClockApi {
+    uint32_t abi_version;
+    uint32_t struct_size;
+    int (*get_voice_clock)(void* audio, NorthStarAudioVoiceId voice,
+                           NorthStarAudioVoiceClock* clock);
+} NorthStarAudioClockApi;

@@ -53,25 +53,26 @@ public:
         const bool backlog=metrics.pending_requests>=settings_.queue_soft_limit;
         const bool memory=metrics.resident_bytes>=settings_.resident_soft_bytes;
         const bool pressure=slow||backlog||memory;
-        // Pressure never starves critical gameplay assets.
+        const bool limited=pressure || cooldown_!=0;
+        const auto minimum_starts=std::max(1u,settings_.critical_reserve);
+        // Keep one admission slot even when the configured reserve is zero.
         std::uint32_t max_starts=pressure?
-            std::max(settings_.critical_reserve,settings_.max_prefetch_starts/4):
+            std::max(minimum_starts,settings_.max_prefetch_starts/4):
             settings_.max_prefetch_starts;
         if(pressure) {
             // Prevent oscillating the queue budget around a single bad frame.
             cooldown_=std::max<std::uint32_t>(cooldown_,4);
         } else if(cooldown_) {
             --cooldown_;
-            max_starts=std::max(settings_.critical_reserve,
-                settings_.max_prefetch_starts/2);
+            max_starts=std::max(minimum_starts,settings_.max_prefetch_starts/2);
         }
-        const auto chunk_starts=(pressure||cooldown_!=0)?
+        const auto chunk_starts=limited?
             settings_.cell_decode_pressure_starts:settings_.cell_decode_starts;
-        const auto hlod_starts=(pressure||cooldown_!=0)?
+        const auto hlod_starts=limited?
             std::max(1u,settings_.hlod_preload_starts/4u):
             settings_.hlod_preload_starts;
         return {max_starts,settings_.critical_reserve,
-                pressure||cooldown_!=0,chunk_starts,hlod_starts};
+                limited,chunk_starts,hlod_starts};
     }
     void reset() noexcept {cooldown_=0;}
 private:

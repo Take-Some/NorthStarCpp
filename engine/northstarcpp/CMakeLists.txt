@@ -16,6 +16,7 @@ function(northstarcpp_add_jolt)
     set(JPH_USE_MTL OFF CACHE BOOL "" FORCE)
     set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
     add_subdirectory("${JOLT_PHYSICS_SOURCE_DIR}/Build" "jolt" EXCLUDE_FROM_ALL)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/modules/physics/jolt/solved_contacts.cmake")
     # Avoid oversized GCC precompiled headers on MinGW: they can fail to write.
     if(MINGW)
         set_property(TARGET Jolt PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
@@ -141,6 +142,7 @@ target_sources(northstarcpp_render_d3d11 PRIVATE
     modules/render/d3d11/systems/sky/renderer_sky.cpp
     modules/render/d3d11/systems/geometry/renderer_characters.cpp
     modules/render/d3d11/systems/materials/renderer_materials.cpp
+    modules/render/d3d11/systems/materials/renderer_deformation.cpp
     modules/render/d3d11/systems/lighting/renderer_lights.cpp
     modules/render/d3d11/systems/world/renderer_surfaces.cpp
     modules/render/d3d11/renderer_frame.cpp
@@ -161,6 +163,7 @@ target_sources(northstarcpp_render_d3d12 PRIVATE
     modules/render/d3d12/systems/resources/renderer_resources.cpp
     modules/render/d3d12/systems/resources/renderer_upload_pages.cpp
     modules/render/d3d12/systems/materials/renderer_materials.cpp
+    modules/render/d3d12/systems/materials/renderer_deformation.cpp
     modules/render/d3d12/systems/geometry/renderer_rigid_instances.cpp
     modules/render/d3d12/systems/geometry/renderer_rigid_layers.cpp
     modules/render/d3d12/systems/geometry/renderer_layer_prewarm.cpp
@@ -226,6 +229,7 @@ if(WIN32)
             modules/render/vulkan/systems/materials/renderer_rigid_instances.cpp
             modules/render/vulkan/systems/materials/renderer_shader_reload.cpp
             modules/render/vulkan/systems/materials/renderer_skin.cpp
+            modules/render/vulkan/systems/materials/renderer_deformation.cpp
             modules/render/vulkan/systems/world/renderer_surfaces.cpp
             modules/render/vulkan/systems/ui/renderer_ui.cpp
             modules/render/vulkan/systems/materials/material_graph_glsl.cpp)
@@ -1237,6 +1241,28 @@ if(BUILD_TESTING)
         COMMAND "$<TARGET_FILE:northstarcpp_endorphin_ragdoll_smoke>")
     set_tests_properties(northstarcpp_endorphin_ragdoll PROPERTIES
         TIMEOUT 45 ENVIRONMENT "NORTHSTARCPP_PHYSICS_PROVIDER=jolt")
+    # A failed real step is a genuine failed acceptance test, not a smoke pass.
+    add_test(NAME northstarcpp_endorphin_physical_step
+        COMMAND "$<TARGET_FILE:northstarcpp_endorphin_ragdoll_smoke>" --physical-step)
+    set_tests_properties(northstarcpp_endorphin_physical_step PROPERTIES
+        TIMEOUT 45 ENVIRONMENT "NORTHSTARCPP_PHYSICS_PROVIDER=jolt"
+        LABELS "physics;endorphin;acceptance")
+    add_test(NAME northstarcpp_endorphin_step_disturbance
+        COMMAND "$<TARGET_FILE:northstarcpp_endorphin_ragdoll_smoke>" --physical-step-disturbance)
+    set_tests_properties(northstarcpp_endorphin_step_disturbance PROPERTIES
+        TIMEOUT 45 ENVIRONMENT "NORTHSTARCPP_PHYSICS_PROVIDER=jolt"
+        LABELS "physics;endorphin;acceptance")
+    add_test(NAME northstarcpp_endorphin_leg_axis
+        COMMAND "$<TARGET_FILE:northstarcpp_endorphin_ragdoll_smoke>" --leg-axis)
+    set_tests_properties(northstarcpp_endorphin_leg_axis PROPERTIES
+        TIMEOUT 45 ENVIRONMENT "NORTHSTARCPP_PHYSICS_PROVIDER=jolt"
+        LABELS "physics;endorphin;acceptance")
+    add_test(NAME northstarcpp_endorphin_fixed_cadence
+        COMMAND "$<TARGET_FILE:northstarcpp_endorphin_ragdoll_smoke>" --fixed-cadence)
+    set_tests_properties(northstarcpp_endorphin_fixed_cadence PROPERTIES
+        TIMEOUT 45 ENVIRONMENT "NORTHSTARCPP_PHYSICS_PROVIDER=jolt"
+        LABELS "physics;endorphin;acceptance")
+
     add_executable(northstarcpp_grounded_locomotion_smoke
         "${PROJECT_SOURCE_DIR}/tests/grounded_locomotion_smoke.cpp")
     target_link_libraries(northstarcpp_grounded_locomotion_smoke PRIVATE
@@ -1269,6 +1295,108 @@ if(BUILD_TESTING)
         COMMAND "$<TARGET_FILE:northstarcpp_animation_graph_smoke>"
         "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets")
     set_tests_properties(northstarcpp_animation_graph PROPERTIES TIMEOUT 90)
+    add_executable(northstarcpp_male_character_fidelity_smoke
+        "${PROJECT_SOURCE_DIR}/tests/male_character_fidelity_smoke.cpp")
+    target_link_libraries(northstarcpp_male_character_fidelity_smoke PRIVATE northstarcpp_runtime)
+    target_link_options(northstarcpp_male_character_fidelity_smoke PRIVATE -static)
+    set_target_properties(northstarcpp_male_character_fidelity_smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_test(NAME northstarcpp_advanced_deformation_cpu
+        COMMAND "$<TARGET_FILE:northstarcpp_male_character_fidelity_smoke>"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+        anatomical_corrective interpolated)
+    set_tests_properties(northstarcpp_advanced_deformation_cpu PROPERTIES TIMEOUT 180)
+    add_executable(northstarcpp_gpu_character_skinning_smoke
+        "${PROJECT_SOURCE_DIR}/tests/gpu_character_skinning_smoke.cpp")
+    target_link_libraries(northstarcpp_gpu_character_skinning_smoke PRIVATE
+        northstarcpp_runtime d3d11 d3dcompiler)
+    target_link_options(northstarcpp_gpu_character_skinning_smoke PRIVATE -static)
+    set_target_properties(northstarcpp_gpu_character_skinning_smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_test(NAME northstarcpp_gpu_character_skinning_compute
+        COMMAND "$<TARGET_FILE:northstarcpp_gpu_character_skinning_smoke>"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/builtInShaders/d3d12/materials/character_deformation_compute.hlsl"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets")
+    set_tests_properties(northstarcpp_gpu_character_skinning_compute PROPERTIES TIMEOUT 90)
+    add_executable(northstarcpp_gpu_character_corrective_smoke
+        "${PROJECT_SOURCE_DIR}/tests/gpu_character_corrective_smoke.cpp")
+    target_link_libraries(northstarcpp_gpu_character_corrective_smoke PRIVATE
+        northstarcpp_runtime d3d11 d3dcompiler)
+    target_link_options(northstarcpp_gpu_character_corrective_smoke PRIVATE -static)
+    set_target_properties(northstarcpp_gpu_character_corrective_smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_test(NAME northstarcpp_gpu_character_corrective
+        COMMAND "$<TARGET_FILE:northstarcpp_gpu_character_corrective_smoke>"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/builtInShaders/d3d12/materials/character_deformation_compute.hlsl"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/builtInShaders/d3d12/materials/character_surface_corrective.hlsl")
+    set_tests_properties(northstarcpp_gpu_character_corrective PROPERTIES TIMEOUT 90)
+    add_executable(northstarcpp_production_character_parity_smoke
+        "${PROJECT_SOURCE_DIR}/tests/production_character_parity_smoke.cpp")
+    target_link_libraries(northstarcpp_production_character_parity_smoke PRIVATE northstarcpp_runtime)
+    target_link_options(northstarcpp_production_character_parity_smoke PRIVATE -static)
+    set_target_properties(northstarcpp_production_character_parity_smoke PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    foreach(provider d3d11 d3d12 vulkan)
+        if(TARGET northstarcpp_render_${provider})
+            add_test(NAME northstarcpp_production_character_parity_${provider}
+                COMMAND "$<TARGET_FILE:northstarcpp_production_character_parity_smoke>"
+                    "$<TARGET_FILE:northstarcpp_render_${provider}>"
+                    "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets" ${provider})
+            set_tests_properties(northstarcpp_production_character_parity_${provider} PROPERTIES
+                TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT
+                "NORTHSTARCPP_ENABLE_CHARACTER_HISTORY=1;NORTHSTARCPP_QA_DEFORMATION_READBACK=1;NORTHSTARCPP_EXPERIMENTAL_D3D12_DEFORMATION=1;NORTHSTARCPP_D3D12_DEFORM_FUSED=1;NORTHSTARCPP_EXPERIMENTAL_VULKAN_DEFORMATION=1;NORTHSTARCPP_ENABLE_SHADOWS=1;NORTHSTARCPP_ENABLE_VULKAN_DEFERRED=1;NORTHSTARCPP_ENABLE_VULKAN_CSM=1")
+        endif()
+    endforeach()
+    if(TARGET northstarcpp_render_vulkan)
+        add_test(NAME northstarcpp_gpu_xpbd_vulkan
+            COMMAND "$<TARGET_FILE:northstarcpp_production_character_parity_smoke>"
+                "$<TARGET_FILE:northstarcpp_render_vulkan>"
+                "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets" vulkan)
+        set_tests_properties(northstarcpp_gpu_xpbd_vulkan PROPERTIES
+            TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT
+            "NORTHSTARCPP_QA_GPU_XPBD=1;NORTHSTARCPP_QA_DEFORMATION_READBACK=1;NORTHSTARCPP_EXPERIMENTAL_VULKAN_XPBD=1;NORTHSTARCPP_EXPERIMENTAL_VULKAN_DEFORMATION=1;NORTHSTARCPP_ENABLE_VULKAN_DEFERRED=1")
+        add_test(NAME northstarcpp_gpu_xpbd_contact_vulkan
+            COMMAND "$<TARGET_FILE:northstarcpp_production_character_parity_smoke>"
+                "$<TARGET_FILE:northstarcpp_render_vulkan>"
+                "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets" vulkan)
+        set_tests_properties(northstarcpp_gpu_xpbd_contact_vulkan PROPERTIES
+            TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT
+            "NORTHSTARCPP_QA_GPU_XPBD=1;NORTHSTARCPP_QA_GPU_CLOTH_CONTACT=1;NORTHSTARCPP_EXPERIMENTAL_VULKAN_CLOTH_CONTACT=1;NORTHSTARCPP_QA_DEFORMATION_READBACK=1;NORTHSTARCPP_EXPERIMENTAL_VULKAN_XPBD=1;NORTHSTARCPP_EXPERIMENTAL_VULKAN_DEFORMATION=1;NORTHSTARCPP_ENABLE_VULKAN_DEFERRED=1")
+    endif()
+    foreach(cloth_provider IN ITEMS vulkan d3d12)
+        if(TARGET northstarcpp_render_${cloth_provider})
+            string(TOUPPER "${cloth_provider}" cloth_provider_upper)
+            foreach(cloth_mode IN ITEMS bend self geometry)
+                set(cloth_test northstarcpp_gpu_xpbd_${cloth_mode}_${cloth_provider})
+                add_test(NAME ${cloth_test}
+                    COMMAND "$<TARGET_FILE:northstarcpp_production_character_parity_smoke>"
+                        "$<TARGET_FILE:northstarcpp_render_${cloth_provider}>"
+                        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets" "${cloth_provider}")
+                set(cloth_env "NORTHSTARCPP_QA_GPU_XPBD=1;NORTHSTARCPP_QA_GPU_CLOTH_CONTACT=1;NORTHSTARCPP_QA_DEFORMATION_READBACK=1;NORTHSTARCPP_EXPERIMENTAL_GPU_CLOTH_BEND=1;NORTHSTARCPP_EXPERIMENTAL_${cloth_provider_upper}_XPBD=1;NORTHSTARCPP_EXPERIMENTAL_${cloth_provider_upper}_DEFORMATION=1;NORTHSTARCPP_EXPERIMENTAL_${cloth_provider_upper}_CLOTH_CONTACT=1;NORTHSTARCPP_ENABLE_VULKAN_DEFERRED=1;NORTHSTARCPP_D3D12_DEFORM_FUSED=1")
+                if(cloth_mode STREQUAL "self" OR cloth_mode STREQUAL "geometry")
+                    list(APPEND cloth_env "NORTHSTARCPP_EXPERIMENTAL_${cloth_provider_upper}_CLOTH_SELF_CONTACT=1")
+                endif()
+                if(cloth_mode STREQUAL "geometry")
+                    list(APPEND cloth_env "NORTHSTARCPP_QA_CLOTH_GEOMETRY=1")
+                endif()
+                set_tests_properties(${cloth_test} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "${cloth_env}")
+            endforeach()
+        endif()
+    endforeach()
+    add_test(NAME northstarcpp_colored_deformation_cpu
+        COMMAND "$<TARGET_FILE:northstarcpp_male_character_fidelity_smoke>"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+        colored_corrective interpolated)
+    set_tests_properties(northstarcpp_colored_deformation_cpu PROPERTIES TIMEOUT 180)
+    add_test(NAME northstarcpp_male_coverage_cpu
+        COMMAND "$<TARGET_FILE:northstarcpp_male_character_fidelity_smoke>"
+        "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+        coverage_corrective interpolated)
+    set_tests_properties(northstarcpp_male_coverage_cpu PROPERTIES TIMEOUT 180)
+
+
+
+
     add_executable(northstarcpp_skeletal_animation_smoke
         "${PROJECT_SOURCE_DIR}/tests/animation/skeletal_animation_smoke.cpp")
     target_link_libraries(northstarcpp_skeletal_animation_smoke PRIVATE
@@ -1605,6 +1733,7 @@ endif()
 add_library(northstarcpp_runtime STATIC modules/host/scene.cpp modules/host/scene_v3.cpp modules/host/scene_binary.cpp modules/host/scene_nef8.cpp modules/host/scene_nef8_chunked.cpp modules/host/scene_sectors.cpp modules/host/scene_component_registry.cpp modules/host/scene_world.cpp modules/host/scene_spatial_index.cpp modules/host/physics.cpp modules/host/ecs_world.cpp modules/host/audio.cpp modules/host/logger.cpp modules/host/perlin.cpp modules/host/scripting.cpp modules/host/input.cpp modules/host/assets.cpp modules/host/fps_assets.cpp modules/host/fps_game.cpp modules/host/fps_weapon_effects.cpp modules/host/camera.cpp modules/host/camera_cutscene.cpp modules/host/camera_presets.cpp modules/host/camera_track_assets.cpp modules/host/scene_animation_assets.cpp modules/host/mesh_asset_assets.cpp modules/host/module_loader.cpp)
 target_sources(northstarcpp_runtime PRIVATE
     "${NORTHSTARCPP_EMBEDDED_API_CPP}"
+    modules/host/native_skinning.cpp
     modules/host/engine_script_bootstrap.cpp
     modules/host/terrain_physics_bridge.cpp
     modules/host/character_motor_provider_bridge.cpp
@@ -1662,6 +1791,42 @@ if(BUILD_TESTING)
         COMMAND "$<TARGET_FILE:northstarcpp_character_appearance_smoke>"
             "${CMAKE_CURRENT_SOURCE_DIR}/resources/sharedAssets")
     set_tests_properties(northstarcpp_character_appearance PROPERTIES TIMEOUT 110)
+    add_executable(northstarcpp_wardrobe_animated_collision_export
+        "${PROJECT_SOURCE_DIR}/tests/wardrobe_animated_collision_export.cpp")
+    target_link_libraries(northstarcpp_wardrobe_animated_collision_export PRIVATE northstarcpp_runtime)
+    target_link_options(northstarcpp_wardrobe_animated_collision_export PRIVATE -static)
+    add_executable(northstarcpp_character_wardrobe_native_smoke
+        "${PROJECT_SOURCE_DIR}/tests/character_wardrobe_native_smoke.cpp")
+    target_link_libraries(northstarcpp_character_wardrobe_native_smoke PRIVATE northstarcpp_runtime)
+    target_link_options(northstarcpp_character_wardrobe_native_smoke PRIVATE -static)
+    add_test(NAME northstarcpp_character_wardrobe_native
+        COMMAND "$<TARGET_FILE:northstarcpp_character_wardrobe_native_smoke>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/sharedAssets")
+    set_tests_properties(northstarcpp_character_wardrobe_native PROPERTIES TIMEOUT 180)
+    find_program(NORTHSTARCPP_NODE_EXECUTABLE NAMES node node.exe)
+    if(NORTHSTARCPP_NODE_EXECUTABLE)
+        add_test(NAME northstarcpp_character_wardrobe_random
+            COMMAND "${NORTHSTARCPP_NODE_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/character_wardrobe_smoke.cjs")
+        add_test(NAME northstarcpp_character_population_random
+            COMMAND "${NORTHSTARCPP_NODE_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/character_population_smoke.cjs")
+    endif()
+
+    add_executable(northstarcpp_cp77_native_inventory_qa
+        "${PROJECT_SOURCE_DIR}/tests/cp77_native_inventory_qa.cpp")
+    target_link_libraries(northstarcpp_cp77_native_inventory_qa PRIVATE northstarcpp_runtime)
+    target_link_options(northstarcpp_cp77_native_inventory_qa PRIVATE -static)
+    add_test(NAME northstarcpp_cp77_native_inventory
+        COMMAND "$<TARGET_FILE:northstarcpp_cp77_native_inventory_qa>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/sharedAssets")
+    set_tests_properties(northstarcpp_cp77_native_inventory PROPERTIES TIMEOUT 110)
+    add_executable(northstarcpp_cp77_native_secondary_qa
+        "${PROJECT_SOURCE_DIR}/tests/cp77_native_secondary_qa.cpp")
+    target_link_libraries(northstarcpp_cp77_native_secondary_qa PRIVATE northstarcpp_runtime)
+    target_link_options(northstarcpp_cp77_native_secondary_qa PRIVATE -static)
+    add_test(NAME northstarcpp_cp77_native_secondary
+        COMMAND "$<TARGET_FILE:northstarcpp_cp77_native_secondary_qa>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/sharedAssets")
+    set_tests_properties(northstarcpp_cp77_native_secondary PROPERTIES TIMEOUT 110)
     add_executable(northstarcpp_character_secondary_motion_smoke
         "${PROJECT_SOURCE_DIR}/tests/character_secondary_motion_smoke.cpp")
     target_link_libraries(northstarcpp_character_secondary_motion_smoke PRIVATE
@@ -2327,6 +2492,22 @@ if(BUILD_TESTING)
     target_link_libraries(northstarcpp_scripting_smoke PRIVATE northstarcpp_runtime)
     target_link_options(northstarcpp_scripting_smoke PRIVATE -static)
     if(TARGET northstarcpp_scripting_v8_sidecar)
+        add_executable(northstarcpp_engine_api_native_runtime_smoke
+            "${PROJECT_SOURCE_DIR}/tests/engine_api_native_runtime_smoke.cpp")
+        target_link_libraries(northstarcpp_engine_api_native_runtime_smoke PRIVATE
+            northstarcpp_runtime)
+        target_link_options(northstarcpp_engine_api_native_runtime_smoke PRIVATE -static)
+        add_dependencies(northstarcpp_engine_api_native_runtime_smoke
+            northstarcpp_scripting_v8_sidecar northstarcpp_script_service_fixture)
+        add_test(NAME northstarcpp_engine_api_native_runtime COMMAND
+            "${CMAKE_COMMAND}" -E env
+            "NORTHSTARCPP_SCRIPTING_PLUGIN=$<TARGET_FILE:northstarcpp_scripting_v8_sidecar>"
+            "NORTHSTARCPP_SCENE_SCRIPT_PLUGIN=$<TARGET_FILE:northstarcpp_script_service_fixture>"
+            "NORTHSTARCPP_FIXTURE_SCRIPT_PLUGIN=$<TARGET_FILE:northstarcpp_script_service_fixture>"
+            "NORTHSTARCPP_V8_D8_EXECUTABLE=${PROJECT_BINARY_DIR}/scripting/v8/d8.exe"
+            "NORTHSTARCPP_V8_SIDECAR_WORKER=${PROJECT_BINARY_DIR}/scripting/v8/v8_worker.js"
+            "$<TARGET_FILE:northstarcpp_engine_api_native_runtime_smoke>")
+        set_tests_properties(northstarcpp_engine_api_native_runtime PROPERTIES TIMEOUT 45)
         add_executable(northstarcpp_v8_entity_event_abi_smoke
             "${PROJECT_SOURCE_DIR}/tests/v8_entity_event_abi_smoke.cpp")
         target_link_libraries(northstarcpp_v8_entity_event_abi_smoke PRIVATE
@@ -2823,6 +3004,26 @@ add_library(northstarcpp_content_browser_qt STATIC
     modules/editor/editor_asset_material_source.cpp)
 set_target_properties(northstarcpp_content_browser_qt PROPERTIES AUTOMOC ON)
 if(BUILD_TESTING)
+    add_executable(northstarcpp_editor_outliner_reparent_smoke
+        "${PROJECT_SOURCE_DIR}/tests/editor_outliner_reparent_smoke.cpp")
+    target_include_directories(northstarcpp_editor_outliner_reparent_smoke PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/modules/editor"
+        "${NORTHSTARCPP_PUBLIC_INCLUDE_DIR}")
+    target_link_libraries(northstarcpp_editor_outliner_reparent_smoke PRIVATE northstarcpp_math)
+    target_compile_features(northstarcpp_editor_outliner_reparent_smoke PRIVATE cxx_std_17)
+    add_test(NAME northstarcpp_editor_outliner_reparent
+        COMMAND "$<TARGET_FILE:northstarcpp_editor_outliner_reparent_smoke>")
+    set_tests_properties(northstarcpp_editor_outliner_reparent PROPERTIES TIMEOUT 15)
+    add_executable(northstarcpp_qt_command_search_smoke
+        "${PROJECT_SOURCE_DIR}/tests/qt_editor_command_search_smoke.cpp")
+    target_include_directories(northstarcpp_qt_command_search_smoke PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/modules/editor")
+    target_link_libraries(northstarcpp_qt_command_search_smoke PRIVATE Qt6::Widgets)
+    target_compile_features(northstarcpp_qt_command_search_smoke PRIVATE cxx_std_17)
+    add_test(NAME northstarcpp_qt_command_search
+        COMMAND "$<TARGET_FILE:northstarcpp_qt_command_search_smoke>")
+    set_tests_properties(northstarcpp_qt_command_search PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
     add_executable(northstarcpp_qt_menu_hover_smoke
         "${PROJECT_SOURCE_DIR}/tests/qt_menu_hover_smoke.cpp")
     target_include_directories(northstarcpp_qt_menu_hover_smoke PRIVATE
@@ -2927,6 +3128,39 @@ if(BUILD_TESTING)
         COMMAND "$<TARGET_FILE:northstarcpp_code_editor_smoke>")
     set_tests_properties(northstarcpp_code_editor_smoke PROPERTIES
         TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Standalone Qt Startup Timeline authoring QA with real Player parser,
+    # sound waveform, visual track edits and atomic project JSON persistence.
+    add_executable(northstarcpp_startup_timeline_qt_smoke
+        "${PROJECT_SOURCE_DIR}/tests/qt_startup_timeline_editor_smoke.cpp"
+        modules/editor/qt_startup_timeline_editor.hpp
+        modules/editor/qt_startup_timeline_editor.cpp
+        modules/editor/qt_startup_timeline_editor_actions.cpp
+    modules/editor/qt_startup_timeline_editor_extensions.cpp
+    modules/editor/qt_startup_timeline_editor_export.cpp)
+    target_include_directories(northstarcpp_startup_timeline_qt_smoke PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/modules/editor"
+        "${CMAKE_CURRENT_SOURCE_DIR}/modules/api/include")
+    target_link_libraries(northstarcpp_startup_timeline_qt_smoke PRIVATE
+        Qt6::Widgets northstarcpp_runtime northstarcpp_viewport)
+    add_test(NAME northstarcpp_startup_timeline_qt
+        COMMAND "$<TARGET_FILE:northstarcpp_startup_timeline_qt_smoke>"
+                "${NORTHSTARCPP_SHARED_ASSET_ROOT}")
+    set_tests_properties(northstarcpp_startup_timeline_qt PROPERTIES
+        TIMEOUT 35 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        # Visible Qt QWidget + native Vulkan swapchain, direct GPU readback,
+        # and real NAC audition (not QPainter or a simulated screenshot).
+        add_test(NAME northstarcpp_startup_timeline_vulkan_qt
+            COMMAND "$<TARGET_FILE:northstarcpp_startup_timeline_qt_smoke>"
+                    "${NORTHSTARCPP_SHARED_ASSET_ROOT}" --gpu)
+        set_tests_properties(northstarcpp_startup_timeline_vulkan_qt PROPERTIES
+            TIMEOUT 55 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=windows")
+        add_test(NAME northstarcpp_startup_timeline_d3d12_qt
+            COMMAND "$<TARGET_FILE:northstarcpp_startup_timeline_qt_smoke>"
+                    "${NORTHSTARCPP_SHARED_ASSET_ROOT}" --gpu-d3d12)
+        set_tests_properties(northstarcpp_startup_timeline_d3d12_qt PROPERTIES
+            TIMEOUT 55 RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    endif()
     add_executable(northstarcpp_cutscene_sequencer_smoke
         "${PROJECT_SOURCE_DIR}/tests/qt_cutscene_timeline_smoke.cpp"
         modules/editor/qt_cutscene_timeline.cpp)
@@ -3366,6 +3600,11 @@ add_executable(northstarcpp_editor_qt WIN32
     modules/editor/qt_inspector_scroll.cpp
     modules/editor/qt_camera_studio.cpp
     modules/editor/qt_cutscene_timeline.cpp
+    modules/editor/qt_startup_timeline_editor.hpp
+    modules/editor/qt_startup_timeline_editor.cpp
+    modules/editor/qt_startup_timeline_editor_actions.cpp
+    modules/editor/qt_startup_timeline_editor_extensions.cpp
+    modules/editor/qt_startup_timeline_editor_export.cpp
     modules/editor/qt_editor_window.cpp
     modules/editor/qt_editor_window_workspace_layout.cpp
     modules/editor/qt_editor_window_actor_authoring.cpp
@@ -3533,8 +3772,10 @@ if(BUILD_TESTING)
             COMMAND "$<TARGET_FILE:northstarcpp_editor_qt>" --gpu-smoke)
         set_tests_properties(northstarcpp_qt_editor_gpu_surface PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=windows" TIMEOUT 60)
+        # The shared authoring fixture includes navigation stress and Qt worker shutdown.
+        # Match the bounded Windows process budget of the native GPU smoke.
         set_tests_properties(northstarcpp_qt_editor_authoring PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=windows" TIMEOUT 40)
+            ENVIRONMENT "QT_QPA_PLATFORM=windows" TIMEOUT 60)
     else()
         set_tests_properties(northstarcpp_qt_editor_authoring PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
@@ -4417,6 +4658,9 @@ if(BUILD_TESTING)
         COMMAND "${CMAKE_COMMAND}" -E env "NORTHSTARCPP_PHYSICS_PROVIDER=jolt"
             "$<TARGET_FILE:northstarcpp_physics_smoke>" --rain-contacts)
     set_tests_properties(northstarcpp_physics_rain_contacts PROPERTIES TIMEOUT 30)
+    add_test(NAME northstarcpp_physics_lightning_terrain
+        COMMAND "$<TARGET_FILE:northstarcpp_physics_smoke>" --lightning-terrain)
+    set_tests_properties(northstarcpp_physics_lightning_terrain PROPERTIES TIMEOUT 30)
     add_test(NAME northstarcpp_physics_wind_entities
         COMMAND "${CMAKE_COMMAND}" -E env "NORTHSTARCPP_PHYSICS_PROVIDER=jolt"
             "$<TARGET_FILE:northstarcpp_physics_smoke>" --wind-entities)
@@ -4625,6 +4869,15 @@ if(BUILD_TESTING)
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     add_test(NAME northstarcpp_sky_weather_profiles
         COMMAND "$<TARGET_FILE:northstarcpp_sky_weather_profiles_smoke>")
+    add_executable(northstarcpp_sky_atmosphere_smoke
+        "${PROJECT_SOURCE_DIR}/tests/sky_atmosphere_smoke.cpp")
+    target_include_directories(northstarcpp_sky_atmosphere_smoke PRIVATE
+        "${NORTHSTARCPP_PUBLIC_INCLUDE_DIR}")
+    target_compile_features(northstarcpp_sky_atmosphere_smoke PRIVATE cxx_std_20)
+    set_target_properties(northstarcpp_sky_atmosphere_smoke PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_test(NAME northstarcpp_sky_atmosphere
+        COMMAND "$<TARGET_FILE:northstarcpp_sky_atmosphere_smoke>")
     add_executable(northstarcpp_sky_cloud_temporal_smoke
         "${PROJECT_SOURCE_DIR}/tests/sky_cloud_temporal_smoke.cpp")
     target_include_directories(northstarcpp_sky_cloud_temporal_smoke PRIVATE
@@ -5012,6 +5265,37 @@ add_executable(northstarcpp_fps_assets_smoke "${PROJECT_SOURCE_DIR}/tests/fps_as
         northstarcpp_viewport user32 gdi32)
     set_target_properties(northstarcpp_nightcity_npc_gpu_smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+
+    add_test(NAME northstarcpp_production_resident_character_d3d11
+        COMMAND "$<TARGET_FILE:northstarcpp_nightcity_npc_gpu_smoke>"
+            "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+            "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+            "${PROJECT_BINARY_DIR}/npc_gpu_qa/resident_coverage"
+            male_urban_01_coverage)
+    set_tests_properties(northstarcpp_production_resident_character_d3d11 PROPERTIES
+        TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT
+        "NORTHSTARCPP_RENDER_PROVIDER=d3d11;NORTHSTARCPP_DISABLE_SECONDARY_MOTION=1;NORTHSTARCPP_QA_REQUIRE_GPU_RESIDENT=1")
+
+    foreach(backend d3d12 vulkan vulkan_forward)
+        if(backend STREQUAL "d3d12")
+            set(resident_env "NORTHSTARCPP_RENDER_PROVIDER=d3d12;NORTHSTARCPP_QA_EXPECT_PROVIDER=d3d12;NORTHSTARCPP_EXPERIMENTAL_D3D12_DEFORMATION=1;NORTHSTARCPP_D3D12_DEFORM_FUSED=1;NORTHSTARCPP_ENABLE_SHADOWS=1;NORTHSTARCPP_QA_DRAWS_PER_FRAME=40")
+        elseif(backend STREQUAL "vulkan")
+            set(resident_env "NORTHSTARCPP_RENDER_PROVIDER=vulkan;NORTHSTARCPP_QA_EXPECT_PROVIDER=vulkan;NORTHSTARCPP_EXPERIMENTAL_VULKAN_DEFORMATION=1;NORTHSTARCPP_ENABLE_VULKAN_DEFERRED=1;NORTHSTARCPP_ENABLE_VULKAN_CSM=1;NORTHSTARCPP_QA_DRAWS_PER_FRAME=40")
+        else()
+            set(resident_env "NORTHSTARCPP_RENDER_PROVIDER=vulkan;NORTHSTARCPP_QA_EXPECT_PROVIDER=vulkan;NORTHSTARCPP_EXPERIMENTAL_VULKAN_DEFORMATION=1;NORTHSTARCPP_ENABLE_VULKAN_DEFERRED=0;NORTHSTARCPP_ENABLE_VULKAN_CSM=0;NORTHSTARCPP_QA_DRAWS_PER_FRAME=10")
+        endif()
+        if(backend STREQUAL "d3d12" OR TARGET northstarcpp_render_vulkan)
+            add_test(NAME northstarcpp_production_resident_character_${backend}
+                COMMAND "$<TARGET_FILE:northstarcpp_nightcity_npc_gpu_smoke>"
+                    "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+                    "${PROJECT_SOURCE_DIR}/engine/northstarcpp/resources/sharedAssets"
+                    "${PROJECT_BINARY_DIR}/npc_gpu_qa/resident_${backend}"
+                    male_urban_01_coverage)
+            set_tests_properties(northstarcpp_production_resident_character_${backend} PROPERTIES
+                TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT
+                "${resident_env};NORTHSTARCPP_DISABLE_SECONDARY_MOTION=1;NORTHSTARCPP_QA_REQUIRE_GPU_RESIDENT=1;NORTHSTARCPP_QA_DISPATCHES_PER_FRAME=4")
+        endif()
+    endforeach()
     add_test(NAME northstarcpp_nightcity_npc_gpu
         COMMAND "$<TARGET_FILE:northstarcpp_nightcity_npc_gpu_smoke>"
             "${NORTHSTARCPP_PROJECTS_ROOT}/KaylaNightCity"
@@ -5106,7 +5390,8 @@ add_executable(northstarcpp_fps_assets_smoke "${PROJECT_SOURCE_DIR}/tests/fps_as
     set_target_properties(northstarcpp_startup_logos_smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     add_test(NAME northstarcpp_startup_logos_manifest
-        COMMAND "$<TARGET_FILE:northstarcpp_startup_logos_smoke>")
+        COMMAND "$<TARGET_FILE:northstarcpp_startup_logos_smoke>"
+                "${NORTHSTARCPP_SHARED_ASSET_ROOT}")
 
     add_executable(northstarcpp_startup_logos_gpu_smoke
         "${PROJECT_SOURCE_DIR}/tests/startup_logos_gpu_smoke.cpp")

@@ -1,0 +1,224 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="cp77_female_chinos" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_159831759bd68a2f745e" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_13c76f69a642d1c58d9a" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_1cd2dc3319c1ce0555cd" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_chinos" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_159831759bd68a2f745e" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_13c76f69a642d1c58d9a" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_1cd2dc3319c1ce0555cd" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_velcro_boots" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_96587a96408194b839e4" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_146c84c4c978fc5c2692" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_76b32273fd14949df9b7" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_fleece_jacket" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_84ebd3d2d09672539db2" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_d3946e046a70f0ee7411" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_3a72b77a8a8f9623ab93" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_short_tshirt" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_b11a292e7f3c7d9a5621" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_37f949e93161ca16357a" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_00aec477d2d25d35a93e" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_short_tshirt" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_b11a292e7f3c7d9a5621" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_37f949e93161ca16357a" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_00aec477d2d25d35a93e" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_long_blouse" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_e24fad2e22a943f3c96e" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_4871d78832aad0ae67b8" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_7df1e5c15090bea88858" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_latino_shoes" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_5591324c32a0fe4109bf" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_b8e6ddae249463cca228" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_a3ab8bfe99f5497d1306" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_suit_pants" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_dfa1b21d4e45ddf8111d" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_c5e70122c435380260e8" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_7d0881b7c5d237dd4d88" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_chinos_black" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_9d3b4e2e09e085e99582" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_a6597cc606e20bf1eb39" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_6ce24398956830881287" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_chinos_navy" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_1b3362dd3759bb5693f1" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_a6597cc606e20bf1eb39" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_6ce24398956830881287" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_fleece_black" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_4eb75293a9ec3504bf0d" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_3ad513c8b59f75862b78" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_5b370f8d8f6e78e703e3" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_velcro_pink" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_d7bad441604497b57836" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_146c84c4c978fc5c2692" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_76b32273fd14949df9b7" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_tshirt_green" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_77f070704f166a767ede" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_7010c4d86448ee84b672" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_053fbe430463ffe6a4d3" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_tshirt_blue" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_1f65ca11ce978ca5108c" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_7b2f9a1962b8b23282a9" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_226bf9d7ed85ce8ccb0f" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_female_latino_red" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_88fa9a2327617f97c99e" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_20ea02416e61bc1492a5" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_480fa3699e2730c445e7" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+  <Material name="cp77_male_suit_pants_black" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_baefe2b39e8b35c61b68" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_c5e70122c435380260e8" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/mass_import_v2_qa/appearance.ytd@tex_7d0881b7c5d237dd4d88" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

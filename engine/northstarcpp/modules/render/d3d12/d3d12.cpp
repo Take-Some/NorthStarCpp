@@ -1,6 +1,7 @@
 // NorthStarCpp D3D12 engine.render provider — stable C ABI 5.
 #include "../../shared/frame_memory_counters.hpp"
 #include "renderer_private.hpp"
+#include "../shared/diagnostics/fp16_emissive_stats.hpp"
 #include <northstarcpp/render_features_api.h>
 #include <northstarcpp/render_ui_api.h>
 #include <northstarcpp/render_device_api.h>
@@ -47,6 +48,21 @@ const NorthStarRenderSkyFrameApi sky_frame_api{
             static_cast<Renderer*>(ptr)->set_gpu_sky_uniforms(data,celestial);
         });
     }};
+int resident_begin(void* r){return guarded([&]{if(!r)throw std::invalid_argument("Missing renderer");static_cast<Renderer*>(r)->resident_begin();});}
+int resident_has(void* r,uint64_t key){return r&&static_cast<Renderer*>(r)->resident_has(key);}
+int resident_register(void* r,NorthStarDeformMesh const* m){return guarded([&]{if(!r||!m)throw std::invalid_argument("Missing mesh");static_cast<Renderer*>(r)->resident_register(*m);});}
+int resident_register_skin(void* r,NorthStarResidentSkinMesh const* m){return guarded([&]{if(!r||!m)throw std::invalid_argument("Missing resident skin");static_cast<Renderer*>(r)->resident_register_skin(*m);});}
+const NorthStarRenderResidentSkinApi resident_skin_api{NORTHSTARCPP_RENDER_RESIDENT_SKIN_ABI,sizeof(NorthStarRenderResidentSkinApi),resident_register_skin};
+int resident_register_cloth(void* r,NorthStarGpuClothMesh const* m){return guarded([&]{if(!r||!m)throw std::invalid_argument("Missing cloth mesh");static_cast<Renderer*>(r)->resident_register_cloth(*m);});}
+int resident_submit_cloth(void* r,NorthStarGpuClothPose const* p){return guarded([&]{if(!r||!p)throw std::invalid_argument("Missing cloth pose");static_cast<Renderer*>(r)->resident_submit_cloth(*p);});}
+const NorthStarRenderGpuClothApi resident_cloth_api{NORTHSTARCPP_RENDER_GPU_CLOTH_ABI,sizeof(NorthStarRenderGpuClothApi),resident_register_cloth,resident_submit_cloth};
+int resident_submit_cloth_contact(void* r,NorthStarGpuClothContactPose const* p){return guarded([&]{if(!r||!p)throw std::invalid_argument("Missing cloth contact pose");static_cast<Renderer*>(r)->resident_submit_cloth_contact(*p);});}
+const NorthStarRenderClothContactApi resident_contact_api{NORTHSTARCPP_RENDER_CLOTH_CONTACT_ABI,sizeof(NorthStarRenderClothContactApi),resident_submit_cloth_contact};
+int resident_timing(void* r,NorthStarResidentTimingStats* s){return guarded([&]{if(!r||!s)throw std::invalid_argument("Missing resident timing");*s=static_cast<Renderer*>(r)->resident_timing_stats();});}
+const NorthStarRenderResidentTimingApi resident_timing_api{NORTHSTARCPP_RENDER_RESIDENT_TIMING_ABI,sizeof(NorthStarRenderResidentTimingApi),resident_timing};
+int resident_submit(void* r,NorthStarDeformPose const* p){return guarded([&]{if(!r||!p)throw std::invalid_argument("Missing pose");static_cast<Renderer*>(r)->resident_submit(*p);});}
+int resident_stats(void* r,NorthStarDeformStats* s){return guarded([&]{if(!r||!s)throw std::invalid_argument("Missing stats");auto& v=*static_cast<Renderer*>(r);*s=v.resident_stats;s->active_instances=uint32_t(v.resident_active.size());s->resident_meshes=uint32_t(v.resident_meshes.size());});}
+const NorthStarRenderDeformationApi resident_api{NORTHSTARCPP_RENDER_DEFORMATION_ABI,sizeof(NorthStarRenderDeformationApi),resident_begin,resident_has,resident_register,resident_submit,resident_stats};
 int set_triangles(void* ptr,const NorthStarRenderTriangleVertex* data,UINT count) {
     return guarded([&]{if(!ptr)throw std::invalid_argument("Null D3D12 renderer");
         static_cast<Renderer*>(ptr)->set_triangles(data,count);});
@@ -442,13 +458,20 @@ int read_scene_capture(void* renderer,std::uint8_t* pixels,
             auto const bytes=std::size_t(r.capture_width)*r.capture_height*4u;
             r.capture_rgba.resize(bytes);
             void* mapped=nullptr;
-            D3D12_RANGE const range{0,std::size_t(r.capture_pitch)*r.capture_height};
+            D3D12_RANGE const range{0,r.capture_emissive_pitch?
+                std::size_t(r.capture_emissive_offset)+std::size_t(r.capture_emissive_pitch)*r.capture_height:
+                std::size_t(r.capture_pitch)*r.capture_height};
             if(FAILED(r.capture_readback->Map(0,&range,&mapped))||!mapped)
                 throw std::runtime_error("D3D12 async capture Map failed");
             for(UINT row=0;row<r.capture_height;++row)
                 std::memcpy(r.capture_rgba.data()+std::size_t(row)*r.capture_width*4u,
                     static_cast<std::uint8_t const*>(mapped)+std::size_t(row)*r.capture_pitch,
                     std::size_t(r.capture_width)*4u);
+            if(r.capture_emissive_pitch)
+                northstarcpp::render::diagnostics::report_fp16_emissive(
+                    "d3d12",static_cast<std::uint8_t const*>(mapped)+r.capture_emissive_offset,
+                    r.capture_width,r.capture_height,r.capture_emissive_pitch);
+            r.capture_emissive_offset=0;r.capture_emissive_pitch=0;
             D3D12_RANGE const writes{0,0};
             r.capture_readback->Unmap(0,&writes);
             r.capture_readback.Reset();
@@ -611,6 +634,31 @@ northstar_module_query(uint32_t host,const char* capability,uint32_t version) {
         return match(ext,host,capability,version);
     }
 
+    if(version==NORTHSTARCPP_RENDER_CLOTH_CONTACT_MODULE_ABI&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_DEFORMATION")&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_XPBD")&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_CLOTH_CONTACT")){
+        static const NorthStarModule ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.10.0",NORTHSTARCPP_RENDER_CLOTH_CONTACT_MODULE_ABI,sizeof(resident_contact_api),&resident_contact_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_GPU_CLOTH_MODULE_ABI&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_DEFORMATION")&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_XPBD")){
+        static const NorthStarModule ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.10.0",NORTHSTARCPP_RENDER_GPU_CLOTH_MODULE_ABI,sizeof(resident_cloth_api),&resident_cloth_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_RESIDENT_TIMING_MODULE_ABI){
+        static const NorthStarModule ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.10.0",NORTHSTARCPP_RENDER_RESIDENT_TIMING_MODULE_ABI,sizeof(resident_timing_api),&resident_timing_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_RESIDENT_SKIN_MODULE_ABI && std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_DEFORMATION")){
+        static const NorthStarModule ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.10.0",NORTHSTARCPP_RENDER_RESIDENT_SKIN_MODULE_ABI,sizeof(resident_skin_api),&resident_skin_api,last_error};
+        return match(ext,host,capability,version);
+    }
+    if(version==NORTHSTARCPP_RENDER_DEFORMATION_MODULE_ABI && std::getenv("NORTHSTARCPP_EXPERIMENTAL_D3D12_DEFORMATION")){
+        static const NorthStarModule ext{sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
+            "d3d12","1.10.0",NORTHSTARCPP_RENDER_DEFORMATION_MODULE_ABI,sizeof(resident_api),&resident_api,last_error};
+        return match(ext,host,capability,version);
+    }
     if(version==NORTHSTARCPP_RENDER_RIGID_RESIDENCY_MODULE_ABI) {
         static const NorthStarModule extension{sizeof(NorthStarModule),
             NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
@@ -738,4 +786,24 @@ extern "C" NORTHSTARCPP_MODULE_EXPORT const NorthStarRenderEditorGridApi*
 northstar_render_get_editor_grid_api(uint32_t requested_version) {
     return requested_version==NORTHSTARCPP_RENDER_EDITOR_GRID_ABI?
         &editor_grid_api:nullptr;
+}
+
+// QA-only synchronous readback; never called by the normal frame path.
+extern "C" NORTHSTARCPP_MODULE_EXPORT int northstar_render_qa_deformation_readback(
+    void* renderer,uint64_t entity,NorthStarMaterialVertex* vertices,uint32_t count){
+    return guarded([&]{
+        if(!std::getenv("NORTHSTARCPP_QA_DEFORMATION_READBACK")||!renderer||!vertices)
+            throw std::invalid_argument("Deformation QA readback not enabled");
+        static_cast<Renderer*>(renderer)->resident_readback(entity,vertices,count);
+    });
+}
+
+// Previous frame geometry is a separate GPU buffer; QA checks the actual bytes.
+extern "C" NORTHSTARCPP_MODULE_EXPORT int northstar_render_qa_deformation_previous(
+    void* renderer,uint64_t entity,NorthStarMaterialVertex* vertices,uint32_t count){
+    return guarded([&]{
+        if(!std::getenv("NORTHSTARCPP_QA_DEFORMATION_READBACK")||!renderer||!vertices)
+            throw std::invalid_argument("Deformation QA readback not enabled");
+        static_cast<Renderer*>(renderer)->resident_readback(entity,vertices,count,true);
+    });
 }

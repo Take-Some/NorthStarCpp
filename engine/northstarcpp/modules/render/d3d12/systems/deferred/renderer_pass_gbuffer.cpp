@@ -157,11 +157,12 @@ void RendererState::record_gbuffer_pass(FramePassContext& context) {
         }
         // Index buffers are immutable across frames; only the small world
         // matrices/material constants are refreshed. Same HDR/GBuf target.
-        if(!rigid_draws.empty() || !layered_draws.empty()) {
+        if(!rigid_draws.empty() || !layered_draws.empty() || !resident_active.empty()) {
             std::memcpy(material_camera_data,&matrix,sizeof(matrix));
             std::memcpy(material_camera_data+sizeof(matrix),eye_data,sizeof(eye_data));
             if(!rigid_draws.empty())record_rigid_opaque();
             if(!layered_draws.empty())record_layered_rigid_opaque();
+            record_resident_opaque();
         }
 }
 } // namespace northstarcpp::render::d3d12::detail

@@ -17,11 +17,12 @@ GBufferOut ps_gbuffer(P p) {
     float3 normal=cross(ddx(p.world),ddy(p.world));
     float length2=dot(normal,normal);
     normal=length2>1.e-10?normal*rsqrt(length2):float3(0,1,0);
-    outp.albedo=float4(saturate(p.rgb),1);
+    const bool luminous=max(p.rgb.r,max(p.rgb.g,p.rgb.b))>1.0001;
+    outp.albedo=float4(luminous?float3(0,0,0):saturate(p.rgb),1);
     // Primitive vertices only provide a baked face tint, not PBR material
     // parameters. Negative signed roughness means unlit in both providers.
     outp.normal_rough=float4(normal,-0.7);
-    outp.emissive_metal=float4(0,0,0,0);
+    outp.emissive_metal=float4(luminous?max(p.rgb,0.0):float3(0,0,0),0);
 #if defined(NS_GBUFFER_V2)
     outp.auxiliary=float4(1,0,0,0);
 #endif

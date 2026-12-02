@@ -1,0 +1,66 @@
+{
+  "schema": "northstar.cp77.wardrobe.import-batch.v1",
+  "name": "second_batch",
+  "items": [
+    {
+      "id": "cp77_female_buns",
+      "stem": "hh_080_wa__buns_01",
+      "category": "Hair",
+      "rig": "female_base"
+    },
+    {
+      "id": "cp77_female_nomad_hair",
+      "stem": "hh_077_wa__nomad_02",
+      "category": "Hair",
+      "rig": "female_base"
+    },
+    {
+      "id": "cp77_female_afrohawk",
+      "stem": "hh_142_wa__afrohawk",
+      "category": "Hair",
+      "rig": "female_base"
+    },
+    {
+      "id": "cp77_male_afrohawk",
+      "stem": "hh_142_ma__afrohawk",
+      "category": "Hair",
+      "rig": "male_base_deformation_driven"
+    },
+    {
+      "id": "cp77_male_mohawk",
+      "stem": "hh_035_ma__mohawk_tall",
+      "category": "Hair",
+      "rig": "male_base_deformation_driven"
+    },
+    {
+      "id": "cp77_female_short_tshirt",
+      "stem": "t1_019_wa_tshirt__short",
+      "category": "UpperBody",
+      "rig": "female_base"
+    },
+    {
+      "id": "cp77_male_short_tshirt",
+      "stem": "t1_019_ma_tshirt__short",
+      "category": "UpperBody",
+      "rig": "male_base_deformation_driven"
+    },
+    {
+      "id": "cp77_male_long_blouse",
+      "stem": "t1_023_ma_tshirt__blouse_long",
+      "category": "UpperBody",
+      "rig": "male_base_deformation_driven"
+    },
+    {
+      "id": "cp77_female_latino_shoes",
+      "stem": "s1_051_wa_shoe__latino",
+      "category": "Footwear",
+      "rig": "female_base"
+    },
+    {
+      "id": "cp77_male_suit_pants",
+      "stem": "l1_052_ma_pants__suit_paulnight",
+      "category": "LowerBody",
+      "rig": "male_base_deformation_driven"
+    }
+  ]
+}

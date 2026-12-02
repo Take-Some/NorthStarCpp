@@ -28,6 +28,7 @@ struct WeatherDeposition {
     float sunlight=0.5f;      // normalized irradiance
     float exposure=1.f;      // exposure after shelter/occlusion
     float drainage=0.5f;      // 0 impermeable, 1 freely drained
+    float relative_humidity=.5f; // 0 dry, 1 saturated
 };
 class WeatherSurfaceAccumulation final {
 public:
@@ -38,7 +39,7 @@ public:
     static bool valid(WeatherDeposition p) noexcept {
         const auto normal=[](float v){return std::isfinite(v)&&v>=0.f&&v<=1.f;};
         return normal(p.rain)&&normal(p.snow)&&normal(p.sunlight)&&
-            normal(p.exposure)&&normal(p.drainage)&&
+            normal(p.exposure)&&normal(p.drainage)&&normal(p.relative_humidity)&&
             std::isfinite(p.ambient_celsius) &&
             p.ambient_celsius>=-80.f&&p.ambient_celsius<=80.f;
     }
@@ -60,7 +61,9 @@ public:
         wind_speed_mps_=metres_per_second;
     }
     float wind_speed() const noexcept {return wind_speed_mps_;}
-    void advance(float dt) {
+    void advance(float dt, WeatherDeposition const* current=nullptr, float observer_y=0.f) {
+        if(current && (!valid(*current)||!std::isfinite(observer_y)))
+            throw std::invalid_argument("Invalid current surface climate");
         if(!std::isfinite(dt)||dt<0.f||dt>.25f)
             throw std::invalid_argument("Invalid surface weather timestep");
         now_+=dt;
@@ -68,11 +71,20 @@ public:
         // water and snow even after a weather profile becomes clear.
         for(auto it=cells_.begin();it!=cells_.end();) {
             auto& c=it->second;
+            if(current) {
+                // All resident cells continue drying/melting without new rain
+                // contacts. Preserve their own exposure and drainage.
+                c.air_celsius=std::clamp(current->ambient_celsius-
+                    .0065f*(c.position.y-observer_y),-80.f,80.f);
+                c.sunlight=current->sunlight;
+                c.humidity=current->relative_humidity;
+            }
             // Faster air transport removes exposed water films more quickly.
             // Does not drain standing puddles instantaneously during gusts.
             const float evaporation=(.00018f+.00034f*c.sunlight)*
                 (1.f+.18f*std::max(0.f,c.air_celsius-12.f))*
-                (1.f+.028f*wind_speed_mps_);
+                (1.f+.028f*wind_speed_mps_)*
+                (2.f*(1.f-c.humidity))*(.35f+.65f*c.exposure);
             c.water_mm=std::max(0.f,c.water_mm-evaporation*dt*1000.f);
             if(c.air_celsius>0.f && c.snow_cm>0.f) {
                 const float melted=std::min(c.snow_cm,dt*
@@ -95,6 +107,7 @@ public:
         auto const key=quantize(contact.position);
         auto found=cells_.find(key);
         if(found==cells_.end()) {
+            if(climate.rain<=0.f && climate.snow<=0.f)return;
             if(cells_.size()>=max_cells)
                 cells_.erase(std::min_element(cells_.begin(),cells_.end(),
                     [](auto const& a,auto const& b){
@@ -106,6 +119,8 @@ public:
         c.position=contact.position;
         c.sunlight=climate.sunlight;
         c.air_celsius=climate.ambient_celsius;
+        c.humidity=climate.relative_humidity;
+        c.exposure=climate.exposure;
         c.last_contact=now_;
         const float slope=std::clamp(contact.normal.y,0.f,1.f);
         const float trap=std::clamp(
@@ -191,6 +206,7 @@ private:
         Vector3 position{};
         float water_mm=0.f,snow_cm=0.f;
         float sunlight=.5f,air_celsius=12.f;
+        float humidity=.5f,exposure=1.f;
         float last_contact=0.f;
     };
     std::unordered_map<Key,Cell,Hash> cells_{};

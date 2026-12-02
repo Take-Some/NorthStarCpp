@@ -111,6 +111,15 @@ void AssetZones::update(std::array<float, 3> const& focus,
             std::all_of(lookahead.begin(), lookahead.end(), finite),
             "Invalid asset streaming focus");
 
+    // A remount invalidates every outstanding handle from the previous
+    // generation. Release those pins before computing retention margins.
+    for(auto it=active.begin();it!=active.end();) {
+        if(std::visit([](auto const& r){return r.stale();},it->second.request))
+            it=active.erase(it);
+        else
+            ++it;
+    }
+
     struct Demand {
         AssetPriority priority;
         float distance;
@@ -142,32 +151,31 @@ void AssetZones::update(std::array<float, 3> const& focus,
         for (auto const& item : zone.assets)
             select(item.kind, item.path);
     }
+    const auto preferred=[](auto a, auto b) {
+        if (a->second.priority != b->second.priority)
+            return a->second.priority > b->second.priority;
+        if (a->second.distance != b->second.distance)
+            return a->second.distance < b->second.distance;
+        return a->first < b->first;
+    };
+    std::vector<decltype(desired)::iterator> ranked;
     if (desired.size() > max_active_zone_assets) {
-        std::vector<decltype(desired)::iterator> ranked;
         ranked.reserve(desired.size());
         for (auto it=desired.begin(); it!=desired.end(); ++it)
             ranked.push_back(it);
         const auto cutoff = ranked.begin() + max_active_zone_assets;
-        std::partial_sort(ranked.begin(), cutoff, ranked.end(), [](auto a, auto b) {
-            if (a->second.priority != b->second.priority)
-                return a->second.priority > b->second.priority;
-            if (a->second.distance != b->second.distance)
-                return a->second.distance < b->second.distance;
-            return a->first < b->first;
-        });
+        std::partial_sort(ranked.begin(), cutoff, ranked.end(), preferred);
         for (auto it=cutoff; it!=ranked.end(); ++it)
             desired.erase(*it);
+        ranked.clear();
     }
 
-    auto const previous_count = active.size();
     for (auto item = active.begin(); item != active.end();) {
         if (desired.count(item->first))
             ++item;
         else
             item = active.erase(item);
     }
-    if (active.size() != previous_count)
-        assets.streaming_stats();
 
     // The spatial planner may demand hundreds of objects at once during a
     // teleport. Admit only a small decode batch per update rather than
@@ -180,25 +188,25 @@ void AssetZones::update(std::array<float, 3> const& focus,
     auto const admission=(pressure.queued>=queue_soft_limit ||
                           pressure.resident_bytes>=memory_soft_limit)?
                           pressure_starts:normal_starts;
+    auto submit=[&](Key const& key, AssetPriority priority) {
+        auto request=request_asset(key,priority);
+        if(!std::visit([](auto const& r){return bool(r);},request))return false;
+        active.insert_or_assign(key,Active{priority,std::move(request)});
+        return true;
+    };
+    for(auto it=desired.begin();it!=desired.end();++it) {
+        auto previous=active.find(it->first);
+        if(previous==active.end())
+            ranked.push_back(it);
+        else if(it->second.priority>previous->second.priority)
+            submit(it->first,it->second.priority);
+    }
+    // Only cold requests compete for the frame's slots. A stable working
+    // set has nothing to sort, and promotions never consume admission.
+    std::sort(ranked.begin(),ranked.end(),preferred);
     std::size_t started=0;
-    for (auto priority : {AssetPriority::critical, AssetPriority::normal, AssetPriority::background}) {
-        for (auto const& item : desired) {
-            if (item.second.priority != priority)
-                continue;
-            auto const previous = active.find(item.first);
-            const bool new_request=previous==active.end() ||
-                std::visit([](auto const& r) { return r.stale(); }, previous->second.request);
-            if (previous != active.end() && priority <= previous->second.priority &&
-                !new_request)
-                continue;
-            if (new_request && started>=admission)
-                continue; // Next update retries without blocking the frame.
-            auto request = request_asset(item.first, priority);
-            if (std::visit([](auto const& r) { return bool(r); }, request)) {
-                active.insert_or_assign(item.first, Active{priority, std::move(request)});
-                if (new_request)++started;
-            }
-        }
+    for(auto it:ranked) {
+        if(submit(it->first,it->second.priority) && ++started==admission)break;
     }
 }
 
@@ -217,14 +225,16 @@ AssetZones::Request AssetZones::request_asset(Key const& key, AssetPriority prio
 
 bool AssetZones::requested(AssetZoneKind kind, std::string const& path) const
 {
-    return active.count({kind, path}) != 0;
+    auto it=active.find({kind,path});
+    return it!=active.end() && !std::visit([](auto const& r){return r.stale();},it->second.request);
 }
 
 AssetRequest<Asset> AssetZones::find(std::string const& reference) const
 {
     auto const found = active.find({AssetZoneKind::drawable, reference});
-    return found == active.end() ? AssetRequest<Asset>{} :
-        std::get<AssetRequest<Asset>>(found->second.request);
+    if(found==active.end())return {};
+    auto const& request=std::get<AssetRequest<Asset>>(found->second.request);
+    return request.stale()?AssetRequest<Asset>{}:request;
 }
 
 void AssetZones::wait() const

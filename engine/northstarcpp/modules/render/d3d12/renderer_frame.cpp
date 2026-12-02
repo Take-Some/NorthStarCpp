@@ -170,7 +170,7 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         vertices.insert(vertices.end(),hud_line.begin(),hud_line.end());
         bool const has_deferred_geometry =
             hud_tri_start>grid || !material_draws.empty() ||
-            !rigid_draws.empty() || !layered_draws.empty();
+            !rigid_draws.empty() || !layered_draws.empty() || !resident_active.empty();
         if(has_deferred_geometry) {
             ensure_gbuffer();
             ensure_light_buffers();
@@ -179,6 +179,7 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         // A deliberately conservative single frame in flight, safe for resizing
         // and transient CPU-side uploads; optimize once profiling is available.
         wait();
+        collect_completed_timing(); // snapshot queries and scopes before reuse
         poll_hiz_qa(); // prior GPU frame finished; no readback stall
         poll_hiz_cull_qa();
         // Mapped, 256-byte aligned sky CBV: update after the old frame fence
@@ -208,6 +209,10 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
                     sizeof(gpu_sky_uniforms.wind_world));
         std::memcpy(sky_tint_data+144,&gpu_cloud_layers,sizeof(gpu_cloud_layers));
         std::memcpy(sky_tint_data+240,&gpu_sky_celestial,sizeof(gpu_sky_celestial));
+        std::memcpy(sky_tint_data+256,gpu_sky_uniforms.lightning_origin,sizeof(gpu_sky_uniforms.lightning_origin));
+        static_assert(sizeof(NorthStarGpuSkyUniforms)==12432);
+        std::memcpy(sky_tint_data+272,gpu_sky_uniforms.spatial_meta,
+            sizeof(NorthStarGpuSkyUniforms)-128u);
         pump_hot_shaders();
         prepare_hiz_cull_candidates(matrix,vertices,has_deferred_geometry);
         if(!vertices.empty())
@@ -224,6 +229,8 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         D3D12ResourceStates states;
         states.seed(backs[index].Get(),D3D12_RESOURCE_STATE_PRESENT);
         states.seed(depth.Get(),D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        for(auto id:resident_active)states.seed(resident_poses.at(id).output.Get(),D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+
         if(has_deferred_geometry)for(auto& target:gbuffer)if(target)
             states.seed(target.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         if(shadows_enabled)
@@ -261,8 +268,11 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         material_timing_count=0;
         material_timing_truncated=0;
         material_timing_pending=false;
-        if(timestamp_heap)commands->EndQuery(timestamp_heap.Get(),
-            D3D12_QUERY_TYPE_TIMESTAMP,0);
+        if(timestamp_heap){
+            commands->EndQuery(timestamp_heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);
+            commands->EndQuery(timestamp_heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,5);
+            if(resident_active.empty())commands->EndQuery(timestamp_heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
+        }
         FramePassContext context{frame,matrix,focus,camera_forward,csm,
             vertices,grid,hud_tri_start,hud_line_start,index,has_deferred_geometry,
             states,rtv,scene_rtv,dsv,viewport,scissors};
@@ -270,24 +280,28 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         // The selected GPU pass records directly into this D3D12 command list.
         // Resource-state transitions are owned by individual pass implementations.
         static const auto frame_graph_plans=[] {
-            std::array<northstarcpp::render::RenderGraphPlan,32> cache;
+            std::array<northstarcpp::render::RenderGraphPlan,64> cache;
             for(std::size_t flags=0;flags<cache.size();++flags)
                 cache[flags]=build_frame_graph(
                     (flags&1)!=0,(flags&2)!=0,(flags&4)!=0,
-                    (flags&8)!=0,(flags&16)!=0).compile();
+                    (flags&8)!=0,(flags&16)!=0,(flags&32)!=0).compile();
             return cache;
         }();
         const auto flags=(gbuffer_v2?1u:0u) | (bloom_enabled?2u:0u) |
                          (hdr_enabled?4u:0u) | (postfx_enabled()?8u:0u) |
-                         (velocity_enabled?16u:0u);
+                         (velocity_enabled?16u:0u) | (!resident_active.empty()?32u:0u);
         auto const& frame_graph_plan=frame_graph_plans[flags];
         for(auto const& pass:frame_graph_plan.passes) {
-            const auto stage=velocity_enabled&&pass.id==4u?
-                FrameStage::Motion:
-                static_cast<FrameStage>(pass.id-
-                    (velocity_enabled&&pass.id>=5u?1u:0u));
+            const bool deformation=!resident_active.empty()&&pass.id==0;
+            const auto logical=pass.id-(!resident_active.empty()&&!deformation?1u:0u);
+            const auto stage=deformation?FrameStage::CharacterDeformation:
+                velocity_enabled&&logical==4u?FrameStage::Motion:
+                static_cast<FrameStage>(logical-(velocity_enabled&&logical>=5u?1u:0u));
             apply_graph_resource_states(pass,context);
             switch(stage) {
+            case FrameStage::CharacterDeformation:record_resident_compute();
+                if(timestamp_heap)commands->EndQuery(timestamp_heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
+                break;
             case FrameStage::Shadow:record_shadow_pass(context);break;
             case FrameStage::GBuffer:record_gbuffer_pass(context);break;
             case FrameStage::Deferred:record_deferred_pass(context);break;
@@ -338,5 +352,6 @@ void RendererState::draw(const NorthStarRenderFrame& frame){
         }
         // Preserve the actual rendered-frame pose, not the most recent setter.
         temporal_instances.commit();
+        for(auto id:resident_active)resident_poses.at(id).rendered=resident_frame;
 }
 } // namespace northstarcpp::render::d3d12::detail

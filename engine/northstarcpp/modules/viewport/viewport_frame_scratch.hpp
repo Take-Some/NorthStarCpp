@@ -30,6 +30,7 @@ struct ViewportFrameScratch {
     std::array<std::vector<NorthStarMaterialVertex>,14> weapon_fx_vertices;
     // Transient triangles projected onto existing world material geometry.
     std::vector<NorthStarMaterialVertex> projected_decal_vertices;
+    std::vector<NorthStarMaterialVertex> sand_footprint_vertices;
     std::vector<std::array<float,3>> projected_decal_origins;
     // These pointers refer to stable material_draws names until submit finishes.
     std::vector<const char*> material_keys;
@@ -51,6 +52,7 @@ struct ViewportFrameScratch {
         gpu_materials_v2.clear();
         for(auto& vertices:weapon_fx_vertices)vertices.clear();
         projected_decal_vertices.clear();
+        sand_footprint_vertices.clear();
         projected_decal_origins.clear();
         material_keys.clear();
     }

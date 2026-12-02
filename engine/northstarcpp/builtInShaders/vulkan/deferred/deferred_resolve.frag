@@ -10,7 +10,7 @@ struct GpuLight {
     vec4 direction_cone;
 };
 layout(set=0,binding=4,std430) readonly buffer DynamicLighting {
-    vec4 source_count;
+    vec4 source_count; // count, selected sun index+1, authored/Sky ambient present, reserved
     GpuLight sources[];
 } lighting;
 layout(set=0,binding=5,std430) readonly buffer TiledLights {
@@ -108,8 +108,59 @@ float weather_cloud_visibility(vec3 world,vec3 sun) {
     return exp(-optical_depth);
 }
 
+// Character shading v1: local dielectric lobes; no screen-space diffusion.
+vec3 ns_char_basis(vec3 n){
+    return normalize(cross(abs(n.z)<.9?vec3(0,0,1):vec3(0,1,0),n));
+}
+vec3 ns_char_lobe(vec3 n,vec3 v,vec3 l,vec3 h,float r,float f0){
+    float nv=max(.001,dot(n,v)),nl=max(.001,dot(n,l)),nh=saturate(dot(n,h));
+    float vh=saturate(dot(v,h)),a=r*r,a2=a*a,d=nh*nh*(a2-1)+1;
+    float k=(r+1)*(r+1)*.125;
+    float g=(nv/(nv*(1-k)+k))*(nl/(nl*(1-k)+k));
+    float f=f0+(1-f0)*pow(1-vh,5);
+    return vec3(a2*g*f/max(3.14159265*d*d*4.*nv*nl,1.e-6));
+}
+vec3 ns_character_direct(vec3 base,vec3 n,vec3 v,vec3 l,float rough,float metal,
+                           float code,vec3 diffuse,vec3 spec,float spec_scale){
+    float nl=saturate(dot(n,l));
+    int model=int(code*255.+.5);
+    if(model==0||nl<=0)return (diffuse+spec)*nl;
+    vec3 hv=l+v;
+    if(dot(hv,hv)<1.e-10)return diffuse*nl;
+    vec3 h=normalize(hv);
+    if(model==1||model==3){
+        // Local wrapped/tinted diffuse and two dielectric lobes. No backface
+        // illumination, so the existing shadow receiver remains authoritative.
+        vec3 spread=diffuse*nl*(1+vec3(.20,.10,.045)*(1-nl));
+        vec3 gloss=.78*ns_char_lobe(n,v,l,h,max(.16,rough),.028)
+                    +.22*ns_char_lobe(n,v,l,h,max(.10,rough*.52),.04);
+        return spread+gloss*(nl*spec_scale);
+    }
+    if(model==2){
+        vec3 gloss=.65*ns_char_lobe(n,v,l,h,max(.09,rough*.70),.025)
+                    +.35*ns_char_lobe(n,v,l,h,max(.045,rough*.35),.025);
+        return diffuse*nl+gloss*(nl*spec_scale);
+    }
+    if(model>=16){
+        float phi=float(model-16)*3.14159265/239.;
+        vec3 axis=ns_char_basis(n),other=cross(n,axis);
+        vec3 t=axis*cos(phi)+other*sin(phi),b=cross(n,t);
+        float ax=max(.035,rough*rough*.45),ay=max(.07,rough*rough*2.2);
+        float nh=max(.001,dot(n,h)),nv=max(.001,dot(n,v));
+        float x=dot(t,h)/ax,y=dot(b,h)/ay;
+        float den=x*x+y*y+nh*nh;
+        float D=1/max(3.14159265*ax*ay*den*den,1.e-6);
+        float vl=length(vec2(ax*dot(t,v),ay*dot(b,v)))/nv;
+        float ll=length(vec2(ax*dot(t,l),ay*dot(b,l)))/max(nl,.001);
+        float G=2/(sqrt(1+vl*vl)+sqrt(1+ll*ll));
+        float F=.04+.96*pow(1-saturate(dot(v,h)),5);
+        return diffuse*nl+vec3(1,1,1)*(D*G*F/max(4*nv,.004))*spec_scale;
+    }
+    return (diffuse+spec)*nl;
+}
+
 vec3 brdf(vec3 base,vec3 normal,vec3 view,vec3 light,
-          float roughness,float metallic) {
+          float roughness,float metallic,float code) {
     float nol=saturate(dot(normal,light));
     if(nol<=0.)return vec3(0.);
     float nov=max(.001,saturate(dot(normal,view)));
@@ -127,7 +178,7 @@ vec3 brdf(vec3 base,vec3 normal,vec3 view,vec3 light,
     spec*=mod(floor(params.film_extra.z/2.),2.)>.5?1.:0.;
     // GPU preview controls only the PBR specular component.
     vec3 diffuse=(vec3(1.)-fresnel)*(1.-metallic)*base/PI;
-    return (diffuse+spec)*nol;
+    return ns_character_direct(base,normal,view,light,roughness,metallic,code,diffuse,spec,mod(floor(params.film_extra.z/2.),2.)>.5?1.:0.);
 }
 // Deferred lighting writes linear values. On UNORM swapchains we explicitly
 // encode only the covered material color; sky clear colors remain the
@@ -167,8 +218,7 @@ vec3 apply_filmic_look(vec3 color,vec2 uv) {
  // Short, opt-in screen-space contact shadow for the directional sun.
  // Only geometry visible in g_depth can occlude; this is NOT a shadow map.
  // Projection matches reconstruct_world() exactly (Vulkan top-left UV).
- float sun_contact_visibility(vec3 world,vec3 normal) {
-     const vec3 sun=normalize(vec3(.45,.82,.35));
+ float sun_contact_visibility(vec3 world,vec3 normal,vec3 sun) {
      if(dot(normal,sun)<=.01)return 1.;
      float cy=cos(params.camera.w),sy=sin(params.camera.w);
      float cp=cos(params.projection.x),sp=sin(params.projection.x);
@@ -240,6 +290,36 @@ float csm_visibility(vec3 world,vec3 N,vec3 sun) {
                 sample_csm_layer(world,N,sun,cascade+1u),transition);
     }
     return visibility;
+}
+#endif
+
+// Same bounded directional irradiance kernel as the HLSL resolve.
+#ifdef NS_GBUFFER_V2
+vec3 ns_skin_diffusion(ivec2 pixel,float depth,vec3 world,vec3 n,vec3 l){
+    float nl=saturate(dot(n,l));
+    vec3 sum=vec3(nl),weight=vec3(1.);
+    float pixel_m=max(length(reconstruct_world(depth,vec2(pixel)+vec2(1.5,.5))-world),.0001);
+    int radius=int(clamp(.004/pixel_m,1.,8.)+.5);
+    const ivec2 offsets[8]=ivec2[8](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1),
+                                   ivec2(1,1),ivec2(-1,1),ivec2(1,-1),ivec2(-1,-1));
+    for(int i=0;i<8;++i){
+        ivec2 q=pixel+offsets[i]*radius;
+        if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(params.viewport.xy))))continue;
+        if(int(texelFetch(g_auxiliary,q,0).w*255.+.5)!=3)continue;
+        if(texelFetch(g_albedo,q,0).a<.5)continue;
+        vec4 nr=texelFetch(g_normal,q,0);
+        if(nr.w<=0.||dot(nr.xyz,nr.xyz)<.1)continue;
+        vec3 nn=normalize(nr.xyz);
+        float similarity=dot(nn,n);
+        if(similarity<.65)continue;
+        float d=texelFetch(g_depth,q,0).r;
+        vec3 delta=reconstruct_world(d,vec2(q)+.5)-world;
+        float dist2=dot(delta,delta);
+        if(dist2>.0001||abs(dot(delta,n))>.003)continue;
+        vec3 w=exp(-dist2*vec3(40816.33,173010.38,781250.0))*smoothstep(.65,.95,similarity);
+        sum+=w*saturate(dot(nn,l));weight+=w;
+    }
+    return sum/weight;
 }
 #endif
 
@@ -400,13 +480,16 @@ void main() {
     // Contact shadows only modulate direct sun, not ambient or emission.
     vec3 sun_direction=weather.sun.xyz;
     float daylight=weather.sun.w;
+    int count=clamp(int(lighting.source_count.x),0,lighting.sources.length());
+    int primary_sun=int(lighting.source_count.y+.5)-1;
+    if(primary_sun<0||primary_sun>=count)primary_sun=-1;
     float sun_visibility=1.;
 #ifdef NS_CSM
-    if(dot(N,sun_direction)>0.001)
+    if(daylight>0. && dot(N,sun_direction)>0.001)
         sun_visibility=csm_visibility(world,N,sun_direction);
 #endif
-    if(mod(floor(params.film_extra.z),2.)>.5 || diagnostic==12)
-        sun_visibility*=sun_contact_visibility(world,N);
+    if(daylight>0. && (mod(floor(params.film_extra.z),2.)>.5 || diagnostic==12))
+        sun_visibility*=sun_contact_visibility(world,N,sun_direction);
     if(dot(N,sun_direction)>0.001 && daylight>0.0)
         sun_visibility*=weather_cloud_visibility(world,sun_direction);
     if(diagnostic==13){out_color=vec4(vec3(sun_visibility),1.);return;}
@@ -416,10 +499,30 @@ void main() {
     }
     float sky_on=mod(floor(params.film_extra.z/4.),2.)>.5?1.:0.;
     float direct_on=mod(floor(params.film_extra.z/8.),2.)>.5?1.:0.;
-    vec3 lit=base.rgb*(.13*sky_on*ambient_occlusion*clamp(auxiliary.r,0.,1.))+surface.rgb;
-    lit+=brdf(base.rgb,N,V,sun_direction,roughness,metallic)*
-         (2.1*sun_visibility*daylight*direct_on);
-    int count=clamp(int(lighting.source_count.x),0,lighting.sources.length());
+    float fallback_ambient=lighting.source_count.z>.5?0.:.13;
+    vec3 sun_radiance=vec3(2.1*daylight);
+    if(primary_sun>=0) {
+        GpuLight src=lighting.sources[primary_sun];
+        // The source already carries Sky time-of-day intensity and color.
+        sun_radiance=src.color_intensity.rgb*src.color_intensity.w;
+    }
+    sun_radiance*=direct_on;
+    vec3 lit=base.rgb*(fallback_ambient*sky_on*ambient_occlusion*clamp(auxiliary.r,0.,1.))+surface.rgb;
+    lit+=brdf(base.rgb,N,V,sun_direction,roughness,metallic,auxiliary.w)*
+         (sun_radiance*sun_visibility);
+#ifdef NS_GBUFFER_V2
+    float center_nl=saturate(dot(N,sun_direction));
+    if(int(auxiliary.w*255.+.5)==3 && center_nl>.001 && sun_visibility>0. && daylight>0. && direct_on>0.){
+        vec3 hv=sun_direction+V;
+        float vh=dot(hv,hv)>1.e-10?saturate(dot(V,normalize(hv))):0.;
+        vec3 f0=mix(vec3(.04),base.rgb,metallic);
+        vec3 fresnel=f0+(vec3(1.)-f0)*pow(1.-vh,5.);
+        vec3 diffuse=(vec3(1.)-fresnel)*(1.-metallic)*base.rgb/PI;
+        vec3 filtered=ns_skin_diffusion(pixel,depth,world,N,sun_direction);
+        lit+=diffuse*(filtered-center_nl)*(1.+vec3(.20,.10,.045)*(1.-center_nl))*
+             (sun_radiance*sun_visibility);
+    }
+#endif
     if(count>0) {
         uint columns=max(1u,uint(params.mode.y+.5));
         uint rows=max(1u,uint(params.mode.w+.5));
@@ -433,6 +536,7 @@ void main() {
         for(int i=0;i<candidates;++i) {
             uint index=fallback?uint(i):tiled.indices[offset+1u+uint(i)];
             if(index>=uint(count))continue;
+            if(primary_sun>=0 && index==uint(primary_sun))continue;
             GpuLight src=lighting.sources[index];
             float kind=src.direction_cone.w;
             if(kind<=-2.5) {
@@ -457,7 +561,7 @@ void main() {
                 attenuation*=smoothstep(src.direction_cone.w,
                     min(1.,src.direction_cone.w+.1),cone);
             }
-            lit+=brdf(base.rgb,N,V,L,roughness,metallic)*
+            lit+=brdf(base.rgb,N,V,L,roughness,metallic,auxiliary.w)*
                 src.color_intensity.rgb*src.color_intensity.w*attenuation;
         }
     }

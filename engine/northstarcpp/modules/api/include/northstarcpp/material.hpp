@@ -70,6 +70,7 @@ struct MaterialDefinition {
     float roughness=0.65f;
     float metallic=0.f;
     bool unlit=false;
+    std::uint32_t shading_model=0; // native BRDF: character models 1-5, water=6
     // 0=opaque, 1=masked, 2=translucent.
     std::uint32_t blend_mode=0;
     float opacity=1.f;

@@ -1,0 +1,54 @@
+<?xml version='1.0' encoding='utf8'?>
+<AnimationGraph schema="1" initial="locomotion">
+  <Parameters>
+    <Float name="speed" default="0" />
+    <Float name="upstairs" default="0" />
+    <Float name="downstairs" default="0" />
+    <Float name="start" default="0" />
+    <Float name="stop" default="0" />
+    <Float name="left" default="0" />
+    <Float name="right" default="0" />
+  </Parameters>
+  <States>
+    <State name="locomotion" sync="gait">
+      <Blend1D parameter="speed">
+        <Point at="0" ref="characters/humanoid/male_base/animations/idle.ycd@idle" />
+        <Point at="1.48" ref="characters/humanoid/male_base/animations/walk.ycd@walk" />
+        <Point at="2.95" ref="characters/humanoid/male_base/animations/run.ycd@run" />
+        <Point at="4.44" ref="characters/humanoid/male_base/animations/run.ycd@run" />
+      </Blend1D>
+    </State>
+    <State name="upstairs">
+      <Clip ref="characters/humanoid/male_base/animations/walk_upstairs.ycd@walk_upstairs" />
+    </State>
+    <State name="downstairs">
+      <Clip ref="characters/humanoid/male_base/animations/walk_downstairs.ycd@walk_downstairs" />
+    </State>
+    <State name="start">
+      <Clip ref="characters/humanoid/male_base/animations/walk_start.ycd@walk_start" />
+    </State>
+    <State name="stop">
+      <Clip ref="characters/humanoid/male_base/animations/walk_stop.ycd@walk_stop" />
+    </State>
+    <State name="left">
+      <Clip ref="characters/humanoid/male_base/animations/turn_left.ycd@turn_left" />
+    </State>
+    <State name="right">
+      <Clip ref="characters/humanoid/male_base/animations/turn_right.ycd@turn_right" />
+    </State>
+  </States>
+  <Transitions>
+    <Transition from="locomotion" to="upstairs" parameter="upstairs" op="ge" value="0.5" fade="0.18" />
+    <Transition from="upstairs" to="locomotion" parameter="upstairs" op="le" value="0.1" fade="0.18" />
+    <Transition from="locomotion" to="downstairs" parameter="downstairs" op="ge" value="0.5" fade="0.18" />
+    <Transition from="downstairs" to="locomotion" parameter="downstairs" op="le" value="0.1" fade="0.18" />
+    <Transition from="locomotion" to="start" parameter="start" op="ge" value="0.5" fade="0.18" />
+    <Transition from="start" to="locomotion" parameter="start" op="le" value="0.1" fade="0.18" />
+    <Transition from="locomotion" to="stop" parameter="stop" op="ge" value="0.5" fade="0.18" />
+    <Transition from="stop" to="locomotion" parameter="stop" op="le" value="0.1" fade="0.18" />
+    <Transition from="locomotion" to="left" parameter="left" op="ge" value="0.5" fade="0.18" />
+    <Transition from="left" to="locomotion" parameter="left" op="le" value="0.1" fade="0.18" />
+    <Transition from="locomotion" to="right" parameter="right" op="ge" value="0.5" fade="0.18" />
+    <Transition from="right" to="locomotion" parameter="right" op="le" value="0.1" fade="0.18" />
+  </Transitions>
+</AnimationGraph>

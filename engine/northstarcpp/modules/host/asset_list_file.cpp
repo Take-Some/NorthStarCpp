@@ -243,7 +243,7 @@ ListFile parse_list_file(std::vector<std::uint8_t> const& bytes, bool include_me
     auto const metadata_offset = file.integer(48, 8);
     auto const metadata_size = file.integer(56, 8);
     require(offset >= header_size && offset <= file.size() && compressed > 0 &&
-        compressed == file.size() - offset && expanded > 0 && expanded <= list_body_limit(kind) &&
+        compressed == file.size() - offset && expanded > 0 && expanded <= list_body_limit(kind,kind==1 || kind==5) &&
         entries <= 65536, "Invalid NEF8 body range or entry count");
     require((metadata_size == 0 && metadata_offset == 0) ||
         (metadata_offset >= header_size && metadata_offset <= offset &&

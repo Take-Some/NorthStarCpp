@@ -21,6 +21,49 @@ bool valid_identifier(std::string_view name, bool dots);
 std::string quote_json(std::string_view value);
 constexpr std::size_t max_host_bytes = NORTHSTAR_SCRIPTING_MAX_SOURCE_BYTES * 4ull;
 
+bool is_method_query(std::string_view capability, std::string_view method) noexcept {
+    return capability == "engine.scripting" && method == "hasMethod";
+}
+
+// The bridge serializes arguments with JSON.stringify. Valid native names
+// contain ASCII identifier bytes only, so neither name needs JSON escapes.
+// Parse this bounded query shape without evaluating or invoking the method.
+std::pair<std::string, std::string> method_query(std::string_view args) {
+    auto fail=[]() -> void {
+        throw std::invalid_argument(
+            "Capability query requires [namespace, method] string identifiers");
+    };
+    if(args.size()>512)fail();
+    std::size_t cursor=0;
+    auto whitespace=[&]() {
+        while(cursor<args.size() && (args[cursor]==' ' || args[cursor]=='\t' ||
+              args[cursor]=='\n' || args[cursor]=='\r'))++cursor;
+    };
+    auto expect=[&](char value) {
+        whitespace();
+        if(cursor>=args.size() || args[cursor++]!=value)fail();
+    };
+    auto name=[&](bool dots) {
+        expect('"');
+        auto const start=cursor;
+        while(cursor<args.size() && args[cursor]!='"')++cursor;
+        auto const value=args.substr(start,cursor-start);
+        if(cursor==args.size() || !valid_identifier(value,dots))fail();
+        ++cursor;
+        return std::string(value);
+    };
+    expect('[');
+    auto capability=name(true);
+    expect(',');
+    auto method=name(false);
+    expect(']');
+    whitespace();
+    if(cursor!=args.size() || capability.rfind("engine.",0)!=0 ||
+       capability.size()<=7 || capability.back()=='.' ||
+       capability.find("..")!=std::string::npos)fail();
+    return {std::move(capability),std::move(method)};
+}
+
 // Import lowering for VFS-backed class exports. Both engine.scripting
 // providers currently evaluate classic scripts, so these *named*, static
 // imports are translated to lexical bindings in an isolated function scope.
@@ -234,8 +277,7 @@ struct ScriptRuntime::State {
             capability, method, args, length, response, bytes, true);
     }
 
-    std::string invoke_host(char const* capability, char const* method,
-                           std::string_view args)
+    auto find_host_binding(char const* capability, char const* method)
     {
         auto it = bindings.find({capability, method});
         if (it == bindings.end()) {
@@ -251,6 +293,13 @@ struct ScriptRuntime::State {
                 it=bindings.find({std::string(target.first),
                                   std::string(target.second)});
         }
+        return it;
+    }
+
+    std::string invoke_host(char const* capability, char const* method,
+                           std::string_view args)
+    {
+        auto const it=find_host_binding(capability,method);
         if (it == bindings.end())
             throw std::runtime_error(std::string("Engine API not registered: ") +
                 capability + "." + method);
@@ -258,9 +307,7 @@ struct ScriptRuntime::State {
         return handler(args);
     }
 
-    std::string invoke_service(char const* capability, char const* method,
-                              char const* args, std::uint32_t length,
-                              bool allow_alias=true)
+    Service& service_for(char const* capability)
     {
         auto it = services.find(capability);
         if (it == services.end()) {
@@ -269,35 +316,65 @@ struct ScriptRuntime::State {
             auto service = std::make_unique<Service>(*this, capability);
             it = services.emplace(capability, std::move(service)).first;
         }
-        auto const& service = *it->second;
-        if (!service.api || !service.api->supports(service.context, method)) {
-            // Prefer explicitly registered nested native methods. Otherwise
-            // delegate an alias to its original capability through the
-            // normal service dispatch, so a legacy external plugin remains
-            // authoritative even when called through the new API hierarchy.
-            if (bindings.find({capability, method}) != bindings.end())
-                return invoke_host(capability, method, {args, length});
-            if(allow_alias) {
-                auto const legacy=script_api_hierarchy::legacy_namespace(
-                    capability,method);
-                if(!legacy.empty()) {
-                    const auto name=std::string(legacy);
-                    return invoke_service(name.c_str(),method,args,length,false);
-                }
-                auto const target=script_api_hierarchy::canonical_method(
-                    capability,method);
-                if(!target.first.empty()) {
-                    const auto name=std::string(target.first);
-                    const auto operation=std::string(target.second);
-                    return invoke_service(name.c_str(),operation.c_str(),
-                                          args,length,false);
-                }
+        return *it->second;
+    }
+
+    struct MethodResolution {
+        Service const* service;
+        std::string method;
+        ScriptRuntime::ScriptHandler handler;
+        bool provided;
+        bool available() const noexcept { return provided || bool(handler); }
+    };
+
+    // Invocation and introspection share one resolver. In particular, an
+    // exact host binding precedes a legacy service alias, while an exact
+    // script-service override precedes that host binding.
+    MethodResolution resolve_method(char const* capability, char const* method,
+                                    bool allow_alias=true)
+    {
+        auto const& service=service_for(capability);
+        if(service.api && service.api->supports(service.context,method))
+            return {&service,method,{},true};
+        auto const exact=bindings.find({capability,method});
+        if(exact!=bindings.end())return {&service,method,exact->second,false};
+        if(allow_alias) {
+            auto const legacy=script_api_hierarchy::legacy_namespace(capability,method);
+            if(!legacy.empty()) {
+                auto const name=std::string(legacy);
+                return resolve_method(name.c_str(),method,false);
             }
-            return invoke_host(capability, method, {args, length});
+            auto const target=script_api_hierarchy::canonical_method(capability,method);
+            if(!target.first.empty()) {
+                auto const name=std::string(target.first);
+                auto const operation=std::string(target.second);
+                return resolve_method(name.c_str(),operation.c_str(),false);
+            }
         }
+        auto const fallback=find_host_binding(capability,method);
+        return {&service,method,fallback==bindings.end()?
+            ScriptRuntime::ScriptHandler{}:fallback->second,false};
+    }
+
+    bool supports_method(char const* capability, char const* method)
+    {
+        return is_method_query(capability,method) ||
+            resolve_method(capability,method).available();
+    }
+
+    std::string invoke_service(char const* capability, char const* method,
+                              char const* args, std::uint32_t length)
+    {
+        auto const resolved=resolve_method(capability,method);
+        auto const& service=*resolved.service;
+        if(resolved.handler)return resolved.handler({args,length});
+        if(!resolved.provided)
+            throw std::runtime_error("Engine API not registered: "+
+                service.capability+"."+resolved.method);
 
         NorthStarScriptResult result{sizeof(NorthStarScriptResult), nullptr, 0};
-        auto const ok = service.api->invoke(service.context, method, args, length, &result);
+        auto const ok = service.api->invoke(service.context, resolved.method.c_str(),
+                                           args, length, &result);
         bool const valid = result.size >= sizeof(result) &&
             result.json_utf8 && result.json_bytes && result.json_bytes <= max_host_bytes;
         if (!ok) {
@@ -321,8 +398,17 @@ struct ScriptRuntime::State {
                 std::string_view(capability).rfind("engine.", 0) != 0 ||
                 !valid_identifier(capability, true) || !valid_identifier(method, false))
                 throw std::invalid_argument("Malformed scripting host call");
-            output = use_services ? invoke_service(capability, method, args, length)
-                                  : invoke_host(capability, method, {args, length});
+            // Discovery belongs to the host, not a replaceable script service
+            // or project binding. It uses dispatch's exact service/alias order
+            // and never executes the operation being queried.
+            if(is_method_query(capability,method)) {
+                auto const query=method_query({args,length});
+                output=supports_method(query.first.c_str(),query.second.c_str())
+                    ? "true" : "false";
+            } else {
+                output = use_services ? invoke_service(capability, method, args, length)
+                                      : invoke_host(capability, method, {args, length});
+            }
             if (output.empty() || output.size() > max_host_bytes)
                 throw std::runtime_error("Invalid engine API response size");
             *response = output.data();
@@ -462,7 +548,8 @@ std::string quote_json(std::string_view value) {
 
 void ScriptRuntime::bind(std::string capability, std::string method, ScriptHandler handler) {
     if (!valid_identifier(capability,true) || capability.rfind("engine.",0) != 0 ||
-        !valid_identifier(method,false) || !handler)
+        !valid_identifier(method,false) || !handler ||
+        is_method_query(capability,method))
         throw std::invalid_argument("Invalid engine API binding");
     state_->bindings[{std::move(capability),std::move(method)}] = std::move(handler);
 }

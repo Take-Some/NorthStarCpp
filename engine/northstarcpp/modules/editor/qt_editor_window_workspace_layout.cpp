@@ -141,6 +141,22 @@
 namespace northstarcpp::editor {
 namespace fs=std::filesystem;
 using namespace window_detail;
+namespace {
+// Let Qt validate its own versioned state on an unshown window. Missing docks
+// are supported by restoreState/restoreDockWidget, so no live editor widgets
+// or serialized-format assumptions are needed for this preflight.
+QByteArray validatedEditorLayoutState(QVariant const& layout,
+                                     QMainWindow::DockOptions options) {
+    auto const snapshot=layout.toMap();
+    auto const state=snapshot.isEmpty()?layout.toByteArray():
+        snapshot.value("State").toByteArray();
+    if(state.isEmpty())return {};
+    QMainWindow validator;
+    validator.setAttribute(Qt::WA_DontShowOnScreen);
+    validator.setDockOptions(options);
+    return validator.restoreState(state,1)?state:QByteArray{};
+}
+} // namespace
 // Workspace layout and preferences are isolated from actor/scene authoring.
 QSettings QtEditorWindow::editorSettings(char const* application) {
     // Use the isolated INI profile during GUI tests and native settings normally.
@@ -160,8 +176,7 @@ QVariantMap QtEditorWindow::captureEditorLayout() const {
 
 bool QtEditorWindow::restoreEditorLayout(QVariant const& layout) {
     auto const snapshot=layout.toMap();
-    auto const state=snapshot.isEmpty()?layout.toByteArray():
-        snapshot.value("State").toByteArray();
+    auto const state=validatedEditorLayoutState(layout,dockOptions());
     if(state.isEmpty())return false;
     auto const current=saveState(1);
     if(!restoreState(state,1)) {
@@ -193,6 +208,8 @@ bool QtEditorWindow::restoreEditorLayout(QVariant const& layout) {
 
 bool QtEditorWindow::switchEditorLayout(QVariant const& layout) {
     if(playSurface_ && !pieEjected_)return false;
+    // Reject before exiting immersive mode or changing the previous layout.
+    if(validatedEditorLayoutState(layout,dockOptions()).isEmpty())return false;
     auto const previous=captureEditorLayout();
     bool const wasImmersive=immersiveViewport_;
     if(wasImmersive)toggleImmersiveViewport();
@@ -331,6 +348,7 @@ void QtEditorWindow::restoreWorkspace() {
         restoreToggle("viewportShowGizmosAction","Viewport/ShowGizmos",true);
         restoreToggle("viewportShowSelectionAction","Viewport/SelectionOutline",true);
         restoreToggle("viewportShowCollidersAction","Viewport/ShowCollisions",false);
+        restoreToggle("viewportRealtimeAction","Viewport/Realtime",false);
         restoreToggle("viewportLocalSpaceAction","Viewport/GizmoLocal",false);
         for(int i=0;i<7;++i) {
             static constexpr std::array<char const*,7> actions{{
@@ -435,6 +453,7 @@ void QtEditorWindow::persistWorkspace() const {
     settings.setValue("Viewport/ShowGizmos",viewport_->showGizmos());
     settings.setValue("Viewport/SelectionOutline",viewport_->showSelectionOutline());
     settings.setValue("Viewport/ShowCollisions",viewport_->showCollisions());
+    settings.setValue("Viewport/Realtime",viewport_->realtime());
     settings.setValue("Viewport/GizmoLocal",gizmoOptions_.local);
     for(int i=0;i<7;++i)
         settings.setValue(QString("Viewport/Lighting/%1").arg(i),

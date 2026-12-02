@@ -2,6 +2,8 @@
         // Public @northstar/engine facade; implementation and slots belong
         // to the native NorthStar character appearance provider.
         static get appearance() { return NorthStar.character.appearance; }
+        static createPopulation(options = {}) { return new CharacterPopulation(options); }
+        static createWardrobe(options = {}) { return new CharacterWardrobe(options); }
         static createController(options = {}) {
             return NorthStar.character.createController(options);
         }

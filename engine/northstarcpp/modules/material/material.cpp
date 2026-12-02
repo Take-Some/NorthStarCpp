@@ -82,7 +82,8 @@ MaterialImage image_from_native(shared_assets::Texture const& texture) {
         std::memcpy(out.rgba8.data(),data,mip.size);
         return out;
     }
-    if(texture.format_id<101 || texture.format_id>105)
+    if((texture.format_id<101 || texture.format_id>105) &&
+       texture.format_id!=107 && texture.format_id!=110)
         throw std::invalid_argument("Unsupported native texture format");
     unsigned const blocks_x=(mip.width+3)/4,blocks_y=(mip.height+3)/4;
     unsigned const block_bytes=texture.format_id<=102?8:16;
@@ -93,7 +94,22 @@ MaterialImage image_from_native(shared_assets::Texture const& texture) {
         std::array<std::uint8_t,64> decoded{};
         if(texture.format_id==101)bcdec_bc1(block,decoded.data(),16);
         else if(texture.format_id==103)bcdec_bc3(block,decoded.data(),16);
-        else if(texture.format_id==104)bcdec_bc7(block,decoded.data(),16);
+        else if(texture.format_id==104 || texture.format_id==107)
+            bcdec_bc7(block,decoded.data(),16);
+        else if(texture.format_id==110) {
+            // BC6H_UF16 stores HDR linear radiance. Keep the original BC6H
+            // blocks in NETD; this RGBA8 material preview requires display
+            // tone mapping until the material image ABI supports float HDR.
+            std::array<float,48> hdr{};
+            bcdec_bc6h_float(block,hdr.data(),4*3*sizeof(float),0);
+            for(unsigned i=0;i<16;++i)for(unsigned c=0;c<3;++c) {
+                auto const radiance=std::max(0.f,std::isfinite(hdr[i*3+c]) ? hdr[i*3+c] : 0.f);
+                auto const display=std::pow(radiance/(1.f+radiance),1.f/2.2f);
+                decoded[i*4+c]=static_cast<std::uint8_t>(
+                    std::lround(std::clamp(display,0.f,1.f)*255.f));
+                decoded[i*4+3]=255;
+            }
+        }
         else if(texture.format_id==102) {
             std::array<std::uint8_t,16> grey{};
             bcdec_bc4(block,grey.data(),4);
@@ -588,6 +604,15 @@ MaterialDefinition load_material_recursive(AssetStore const& assets,
             native=std::move(list.front());
         }
         result.unlit=native.shader=="unlit";
+        if(native.shader=="pbr.water") {
+            result.shading_model=6u;
+        } else if(std::getenv("NORTHSTARCPP_EXPERIMENTAL_CHARACTER_SHADING")){
+            result.shading_model=native.shader=="pbr.skin"?1u:native.shader=="pbr.eye"?2u:native.shader=="pbr.hair"?3u:0u;
+            if(native.shader=="pbr.eye_wetness"&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_EYE_WETNESS"))
+                result.shading_model=5u;
+            if(result.shading_model==1u&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_SCREEN_SPACE_SSS"))
+                result.shading_model=4u;
+        }
         result.fragment_shader_asset=native.fragment_shader_asset;
         result.vertex_shader_asset=native.vertex_shader_asset;
         result.gbuffer_shader_asset=native.gbuffer_shader_asset;
@@ -616,6 +641,10 @@ MaterialDefinition load_material_recursive(AssetStore const& assets,
             else if(param.name=="roughness" && !param.values.empty())
                 result.roughness=unit(param.values[0]);
         }
+        // The experimental shell has no ordinary-PBR fallback: without
+        // its specialized shader it must be invisible, never opaque white.
+        if(native.shader=="pbr.eye_wetness"&&result.shading_model!=5u)
+            result.base_color[3]=0.f;
         if(native.blend=="alpha"||native.blend=="translucent")
             result.blend_mode=2;
         else if(native.blend=="additive")
@@ -652,6 +681,19 @@ MaterialDefinition load_material_recursive(AssetStore const& assets,
             result.layers.push_back(std::move(layer));
         }
         for(auto const& tex:native.textures) {
+            // Hair cards are dielectric. Reuse otherwise unused metallic slot
+            // only for explicitly authored hair flow and the experimental path.
+            // Legacy assets and ordinary metallic materials remain unchanged.
+            if(tex.slot=="hair_flow"){
+                if(result.shading_model==3u&&std::getenv("NORTHSTARCPP_EXPERIMENTAL_HAIR_FLOW")){
+                    if(result.metallic!=0.f||!native.layers.empty()||
+                       std::any_of(native.textures.begin(),native.textures.end(),
+                         [](auto const& t){return binding(t.slot)==3u;}))
+                        throw std::invalid_argument("Hair flow requires dielectric unlayered material without metallic map");
+                    refs[3]=detail::rebase_embedded_character_texture(reference,tex.reference);
+                }
+                continue;
+            }
             if(tex.slot=="opacity" && native.blend=="masked")
                 native_opacity_mask=detail::rebase_embedded_character_texture(
                     reference,tex.reference);

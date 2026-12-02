@@ -3,61 +3,104 @@
 #include "../shared/diagnostics/gpu_capture_ppm.hpp"
 namespace northstarcpp::render::d3d12::detail {
 NorthStarRenderTimingStats RendererState::timing_stats(){
-        NorthStarRenderTimingStats stats{};
-        stats.gpu_timestamp_frequency_hz=timestamp_frequency;
-        if(!timestamp_heap||!timestamp_readback||!timestamp_pending||!timestamp_frequency)
-            return stats;
-        // This query explicitly synchronizes; keep it diagnostic rather
-        // than adding an unconditional GPU stall in the main frame loop.
-        wait();
-        UINT64 ticks[timestamp_count]{};
-        void* mapped=nullptr;
-        D3D12_RANGE read_range{0,sizeof(ticks)};
-        check(timestamp_readback->Map(0,&read_range,&mapped),
-            "Map GPU timestamp readback");
-        std::memcpy(ticks,mapped,sizeof(ticks));
-        D3D12_RANGE no_writes{0,0};
-        timestamp_readback->Unmap(0,&no_writes);
-        for(UINT i=1;i<timestamp_count;++i)
-            if(ticks[i]<ticks[i-1])return stats;
-        double const scale=1000.0/static_cast<double>(timestamp_frequency);
-        stats.total_gpu_ms=static_cast<double>(ticks[4]-ticks[0])*scale;
-        stats.opaque_gpu_ms=static_cast<double>(ticks[1]-ticks[0])*scale;
-        stats.deferred_gpu_ms=static_cast<double>(ticks[2]-ticks[1])*scale;
-        stats.postfx_gpu_ms=static_cast<double>(ticks[3]-ticks[2])*scale;
-        stats.hud_gpu_ms=static_cast<double>(ticks[4]-ticks[3])*scale;
-        stats.valid=1u;
-        return stats;
-    }
+    collect_completed_timing();
+    auto stats=last_timing;
+    stats.gpu_timestamp_frequency_hz=timestamp_frequency;
+    return stats;
+}
+NorthStarResidentTimingStats RendererState::resident_timing_stats(){
+    collect_completed_timing();
+    return last_resident_timing;
+}
 NorthStarMaterialTimingReport RendererState::material_timing_stats() {
-    NorthStarMaterialTimingReport report{};
+    collect_completed_timing();
+    auto report=last_material_timing;
     report.struct_size=sizeof(report);
     report.timestamp_frequency_hz=timestamp_frequency;
-    report.truncated=material_timing_truncated;
-    if(!material_timing_pending || !material_timing_heap ||
-       !material_timing_readback || !timestamp_frequency)return report;
-    // Diagnostic-only readback; no wait occurs in the render loop.
-    wait();
-    std::array<UINT64,2u*NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES> ticks{};
-    void* memory=nullptr;
-    D3D12_RANGE const range{0,SIZE_T(2u*material_timing_count)*sizeof(UINT64)};
-    check(material_timing_readback->Map(0,&range,&memory),
-        "Map per-material GPU timestamp readback");
-    std::memcpy(ticks.data(),memory,range.End);
-    D3D12_RANGE const no_write{0,0};
-    material_timing_readback->Unmap(0,&no_write);
-    report.scope_count=material_timing_count;
-    auto const scale=1000.0/double(timestamp_frequency);
-    for(UINT i=0;i<material_timing_count;++i) {
-        auto row=material_timing_scopes[i];
-        if(ticks[2u*i+1u]>=ticks[2u*i] && ticks[2u*i]!=0) {
-            row.gpu_ms=double(ticks[2u*i+1u]-ticks[2u*i])*scale;
-            row.valid=1;
-        }
-        report.scopes[i]=row;
-    }
-    report.valid=1;
     return report;
+}
+void RendererState::collect_completed_timing() {
+    if((!timestamp_pending && !material_timing_pending) ||
+       !fence || !timing_readback_fence)return;
+    const auto completed=fence->GetCompletedValue();
+    if(completed==UINT64_MAX)
+        check(DXGI_ERROR_DEVICE_REMOVED,"D3D12 timestamp fence device removed");
+    if(completed<timing_readback_fence)return;
+
+    // Only the fence belonging to ResolveQueryData makes these bytes safe.
+    // Read each completed submission once, copying its scope metadata before
+    // the next frame can overwrite the single query/readback storage.
+    if(timestamp_pending) {
+        NorthStarRenderTimingStats stats{};
+        NorthStarResidentTimingStats resident{};
+        stats.gpu_timestamp_frequency_hz=timestamp_frequency;
+        if(timestamp_heap && timestamp_readback && timestamp_frequency) {
+            UINT64 ticks[timestamp_count]{};
+            void* mapped=nullptr;
+            D3D12_RANGE read_range{0,sizeof(ticks)};
+            check(timestamp_readback->Map(0,&read_range,&mapped),
+                "Map GPU timestamp readback");
+            std::memcpy(ticks,mapped,sizeof(ticks));
+            D3D12_RANGE no_writes{0,0};
+            timestamp_readback->Unmap(0,&no_writes);
+            bool ordered=true;
+            for(UINT i=1;i<5;++i)
+                if(ticks[i]<ticks[i-1])ordered=false;
+            double const scale=1000.0/static_cast<double>(timestamp_frequency);
+            if(ordered) {
+                stats.total_gpu_ms=static_cast<double>(ticks[4]-ticks[0])*scale;
+                stats.opaque_gpu_ms=static_cast<double>(ticks[1]-ticks[0])*scale;
+                stats.deferred_gpu_ms=static_cast<double>(ticks[2]-ticks[1])*scale;
+                stats.postfx_gpu_ms=static_cast<double>(ticks[3]-ticks[2])*scale;
+                stats.hud_gpu_ms=static_cast<double>(ticks[4]-ticks[3])*scale;
+                stats.valid=1u;
+            }
+            if(ordered && resident_timing_instances && ticks[5]>=ticks[0] &&
+               ticks[6]>ticks[5] && ticks[6]<=ticks[1]) {
+                resident.frame_serial=resident_timing_frame;
+                resident.active_instances=resident_timing_instances;
+                resident.compute_gpu_ms=double(ticks[6]-ticks[5])*scale;
+                resident.total_gpu_ms=double(ticks[4]-ticks[0])*scale;
+                resident.valid=1;
+            }
+        }
+        last_timing=stats;
+        last_resident_timing=resident;
+        timestamp_pending=false;
+    }
+    if(material_timing_pending) {
+        NorthStarMaterialTimingReport report{};
+        report.struct_size=sizeof(report);
+        report.timestamp_frequency_hz=timestamp_frequency;
+        report.truncated=material_timing_truncated;
+        if(material_timing_heap && material_timing_readback &&
+           timestamp_frequency && material_timing_count) {
+            std::array<UINT64,2u*NORTHSTARCPP_MATERIAL_TIMING_MAX_SCOPES> ticks{};
+            void* memory=nullptr;
+            D3D12_RANGE const range{0,SIZE_T(2u*material_timing_count)*sizeof(UINT64)};
+            check(material_timing_readback->Map(0,&range,&memory),
+                "Map per-material GPU timestamp readback");
+            std::memcpy(ticks.data(),memory,range.End);
+            D3D12_RANGE const no_write{0,0};
+            material_timing_readback->Unmap(0,&no_write);
+            report.scope_count=material_timing_count;
+            auto const scale=1000.0/double(timestamp_frequency);
+            for(UINT i=0;i<material_timing_count;++i) {
+                auto row=material_timing_scopes[i];
+                // The owning fence establishes availability. A zero start
+                // or zero-duration scope is valid at coarse timer resolution.
+                if(ticks[2u*i+1u]>=ticks[2u*i]) {
+                    row.gpu_ms=double(ticks[2u*i+1u]-ticks[2u*i])*scale;
+                    row.valid=1;
+                }
+                report.scopes[i]=row;
+            }
+            report.valid=1;
+        }
+        last_material_timing=report;
+        material_timing_pending=false;
+    }
+    timing_readback_fence=0;
 }
 NorthStarRenderMemoryStats RendererState::memory_stats() const{
         NorthStarRenderMemoryStats stats{};

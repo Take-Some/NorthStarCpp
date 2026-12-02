@@ -1,0 +1,1171 @@
+{
+  "schema": "northstar.wardrobe.mass_import_qa.v1",
+  "items": [
+    {
+      "id": "cp77_female_midlength_wavy",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_female_midlength_wavy.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_061_ma__midlength_wavy\\hh_061_wa__midlength_wavy.mesh"
+      ],
+      "sections": [
+        "hair_cp77_female_midlength_wavy_0_skinned"
+      ],
+      "vertices": 16254,
+      "triangles": 15064,
+      "sha256": "078c59beb0d1170d42bc96733e404e94df772d550ce172243a4c9d1461bd8d6e",
+      "sourceMeshSha256": "088be6d53f514d5ce3b13d7b72fccee8ac3a978d97cb03977a8eb5714147976b",
+      "sourceGlbSha256": "e45c17b4466bb60c8dbe6e05d928b4134566ff820b0d4a89e9e0664a5b4c1705",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 1,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_midlength_wavy",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_male_midlength_wavy.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_061_ma__midlength_wavy\\hh_061_ma__midlength_wavy.mesh"
+      ],
+      "sections": [
+        "hair_cp77_male_midlength_wavy_0_skinned"
+      ],
+      "vertices": 16254,
+      "triangles": 15064,
+      "sha256": "81898e22afd7c45187e2509f6c20b9b3042899a5d160bb4b11329233d8478550",
+      "sourceMeshSha256": "55171b80b5a7a3e71d66e2e40204034779c56d1fedb3ee5b2630b568f843b1ab",
+      "sourceGlbSha256": "2ed965d931451beb9bec3be2ee75e746aa5f23ae7008f40427380af889b94f6e",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.4222718455567562,
+      "sourceJointCount": 63,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_messy_bob",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_female_messy_bob.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_063_wa_messy_bob\\hh_063_wa__messy_bob.mesh"
+      ],
+      "sections": [
+        "hair_cp77_female_messy_bob_0_skinned"
+      ],
+      "vertices": 20917,
+      "triangles": 19410,
+      "sha256": "6d8a70adbe5ec9d1be1b3c8e95dbb7baccc61f542658263d641a1ec23870dd32",
+      "sourceMeshSha256": "41c9fe6e2da05b4df24e523790da949d5271d4f8dfb912995e7e3fe3532ed21e",
+      "sourceGlbSha256": "5eefbd055e76cdddc3874562002dc2d2ac97e3a77c576cdc79f42875acc14040",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.6463107645464699,
+      "sourceJointCount": 59,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_messy_bob",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_male_messy_bob.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_063_wa_messy_bob\\hh_063_ma__messy_bob.mesh"
+      ],
+      "sections": [
+        "hair_cp77_male_messy_bob_0_skinned"
+      ],
+      "vertices": 20919,
+      "triangles": 19410,
+      "sha256": "60bb716a03f00b0c99e62f29b16cdb37d5834cc09ff071d273bf0025882c7b37",
+      "sourceMeshSha256": "dd41a355a3270e61a5588a8816d551c091a2f865de08f6565668c7dc399f405f",
+      "sourceGlbSha256": "2a24d1229ea6143f3a0074d0a4c357b94494b5c55ec73f17c79042bddfc0bb03",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.6463970373028002,
+      "sourceJointCount": 59,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_chinos",
+      "category": "LowerBody",
+      "model": "characters/wardrobe/LowerBody/cp77_female_chinos.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\l1_085_wa_pants__chinos.mesh"
+      ],
+      "sections": [
+        "pants_cp77_female_chinos_0_skinned"
+      ],
+      "vertices": 3273,
+      "triangles": 5924,
+      "sha256": "b3794471dacc17f3583da472710c535c52e6954b98235ce53d4327b73c8a1fb4",
+      "sourceMeshSha256": "d48b9646df025aacee5dd10d5e41d5e69ea2abe794537e24316a99f111253c8e",
+      "sourceGlbSha256": "df1f306bfa9650ff74b4170832b3154916f98d24fbe230c6a13dc76e0125a35e",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.531634024694093,
+      "sourceJointCount": 28,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\textures\\l1_085_pants__chinos_khaki.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30.mltemplate",
+        "sourceColorScale": "a17a1a_d42857",
+        "sourceMaterialTile": 6,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.299899995,
+          0.299899995,
+          0.290600002
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "khaki"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_chinos",
+      "category": "LowerBody",
+      "model": "characters/wardrobe/LowerBody/cp77_male_chinos.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\l1_085_ma_pants__chinos.mesh"
+      ],
+      "sections": [
+        "pants_cp77_male_chinos_0_skinned"
+      ],
+      "vertices": 3273,
+      "triangles": 5924,
+      "sha256": "0f7ae7c8e7910878917f17437a7b5544b809dcd23c14dc84dcaaa7ca853966d3",
+      "sourceMeshSha256": "4a5054b41a2d7fe96419a0d9c190c6cc1223c5b88bf8794a8cabbc0c5ce72c52",
+      "sourceGlbSha256": "bbebb7536dbb576da4c071d0cc8c02b95bdb3d2b9ce4827ae9583ea824d114db",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 38,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\textures\\l1_085_pants__chinos_khaki.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30.mltemplate",
+        "sourceColorScale": "a17a1a_d42857",
+        "sourceMaterialTile": 6,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.299899995,
+          0.299899995,
+          0.290600002
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "khaki"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_velcro_boots",
+      "category": "Footwear",
+      "model": "characters/wardrobe/Footwear/cp77_female_velcro_boots.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\feet\\s1_031_boot__velcro\\s1_031_wa_boot__velcro.mesh"
+      ],
+      "sections": [
+        "boots_cp77_female_velcro_boots_0_skinned"
+      ],
+      "vertices": 5607,
+      "triangles": 9028,
+      "sha256": "4a683ad8ab045a85636f0fd1ecb5868860672cde43394fe93dc28b87dc779169",
+      "sourceMeshSha256": "1237036ed4b1ba7a77ae8096ebeff62181a81519fec08b2815698fbeb64e04f5",
+      "sourceGlbSha256": "1b44b9d766c30470e61bddf6e06f60a08cd5ddc27d9a4fa331e4fea6e6b2f6e6",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.1576200488450503,
+      "sourceJointCount": 14,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\feet\\s1_031_boot__velcro\\textures\\ml_s1_031_wa_boot__velcro.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30.mltemplate",
+        "sourceColorScale": "cd1a1d_a1b637",
+        "sourceMaterialTile": 99.9899979,
+        "templateTile": 2,
+        "sourceTotalLayers": 8,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.118000001,
+          0.0720300004,
+          0.0563200004
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_s1_031_wa_boot__velcro_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_fleece_jacket",
+      "category": "Outerwear",
+      "model": "characters/wardrobe/Outerwear/cp77_male_fleece_jacket.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\gang_scavenger\\torso\\t2_048_jacket__fleece\\t2_048_ma_jacket__fleece.mesh"
+      ],
+      "sections": [
+        "jacket_cp77_male_fleece_jacket_0_skinned"
+      ],
+      "vertices": 9093,
+      "triangles": 15992,
+      "sha256": "d89328246741d14438d74de0767cc1dbf5ec499748eb1e2e76d034b21ffd05e9",
+      "sourceMeshSha256": "16beff80b1eb13523f3af225d9499812fe8b9b4ff05964955196566192aac63f",
+      "sourceGlbSha256": "ff09aa3b25308295a8c9189e1ba5565b0a9d99a6ccef2e7894e4a87eb20a6ca0",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.05278024817270492,
+      "sourceJointCount": 75,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\gang_scavenger\\torso\\t2_048_jacket__fleece\\textures\\ml_t2_048_default.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\polyester\\polyester_knit_clean_01_30.mltemplate",
+        "sourceColorScale": "6849b7_a1b637",
+        "sourceMaterialTile": 4.55999994,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\polyester\\polyester_knit_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\polyester\\polyester_knit_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\polyester\\polyester_knit_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.0364699997,
+          0.0522300005,
+          0.1127
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_t2_048_default"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_buns",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_female_buns.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_080_wa__buns_01\\hh_080_wa__buns_01.mesh"
+      ],
+      "sections": [
+        "hair_cp77_female_buns_0_skinned"
+      ],
+      "vertices": 12389,
+      "triangles": 13452,
+      "sha256": "23adc810157315abcf56efa49188a45b4bb29f95a9fa1ccb40729f8cdc5edc27",
+      "sourceMeshSha256": "28dd48bb3ed7c666efb50a340620f2aca9a8a899872d6ad21565d07e764fe83e",
+      "sourceGlbSha256": "727ef265ee7a27ff4838872fc02adeda30a0cc99cf7771a4dc1eda9a591ba101",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.19785797232657487,
+      "sourceJointCount": 51,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_nomad_hair",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_female_nomad_hair.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_077_wa__nomad_02\\hh_077_wa__nomad_02.mesh"
+      ],
+      "sections": [
+        "hair_cp77_female_nomad_hair_0_skinned"
+      ],
+      "vertices": 14856,
+      "triangles": 14072,
+      "sha256": "f7022796096820a76fec2e9d9067cce7bbb19085209916af0cd4df51efcc74f0",
+      "sourceMeshSha256": "1f2a6406f26150275534930f6bd9fcb9b1c3c98686c77d2f97345343c141da8b",
+      "sourceGlbSha256": "c52b076dbb0f1064d2cadde8a6fccbf7ca1f36acf5f79b5a1ad8a7326f077681",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.21846914245154234,
+      "sourceJointCount": 43,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_afrohawk",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_female_afrohawk.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_142_ma__afrohawk\\hh_142_wa__afrohawk.mesh"
+      ],
+      "sections": [
+        "hair_cp77_female_afrohawk_0_skinned",
+        "cap_cp77_female_afrohawk_1_skinned"
+      ],
+      "vertices": 24565,
+      "triangles": 20158,
+      "sha256": "76b34bbba99fad5cb98dbaf0ef7247b088a3deaed878c2be50b981b24671c4a5",
+      "sourceMeshSha256": "317fa44151852ee359a6b2c0154e27b58279b61a9c29c55ba193c064a9e51b71",
+      "sourceGlbSha256": "a07e45b332b8548a7ddb8993788a35d069989914084faf91d967b017e0928c41",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.326529961348254,
+      "sourceJointCount": 84,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": true,
+      "originalCapMaskRestored": true,
+      "physicalCapRigid": true,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_afrohawk",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_male_afrohawk.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_142_ma__afrohawk\\hh_142_ma__afrohawk.mesh"
+      ],
+      "sections": [
+        "hair_cp77_male_afrohawk_0_skinned",
+        "cap_cp77_male_afrohawk_1_skinned"
+      ],
+      "vertices": 24439,
+      "triangles": 20158,
+      "sha256": "ba83ab0924939313038f87e5fc25d637df9366aba881e2e11c01f5be844fc7aa",
+      "sourceMeshSha256": "e31a93ed838bfa4f4ca67886aaf1341765c2c13308e4764eacf3624091b67dc2",
+      "sourceGlbSha256": "83d6eaf4fb10526ad300e7c5eebbd393908f89cd6a82fd76f5070a84dc1b52f1",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.3267044544423963,
+      "sourceJointCount": 84,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": true,
+      "originalCapMaskRestored": true,
+      "physicalCapRigid": true,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_mohawk",
+      "category": "Hair",
+      "model": "characters/wardrobe/Hair/cp77_male_mohawk.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\common\\hair\\hh_035_ma__mohawk_tall\\hh_035_ma__mohawk_tall.mesh"
+      ],
+      "sections": [
+        "hair_cp77_male_mohawk_0_skinned",
+        "cap_cp77_male_mohawk_1_skinned"
+      ],
+      "vertices": 11912,
+      "triangles": 9462,
+      "sha256": "8bd278177d3314df85de5de95b2b265bc7ea21dade693205c021c756fea5fa9b",
+      "sourceMeshSha256": "351593fbed91ac92bc4f022dab3be241000894bf4c920df86ab547a3a19ec5da",
+      "sourceGlbSha256": "cf27b66656efc6068f4c16b1b730d47998cb4b815f41fc078e4d61f2bceaa57d",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.5790473989283264,
+      "sourceJointCount": 84,
+      "materialApproximation": "original shared blonde_platinum hair atlas; no cap reconstruction",
+      "materialSource": null,
+      "originalCapMaterialRestored": true,
+      "originalCapMaskRestored": true,
+      "physicalCapRigid": true,
+      "hairDynamicsPreserved": false,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_short_tshirt",
+      "category": "UpperBody",
+      "model": "characters/wardrobe/UpperBody/cp77_female_short_tshirt.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\t1_019_wa_tshirt__short.mesh"
+      ],
+      "sections": [
+        "shirt_cp77_female_short_tshirt_0_skinned"
+      ],
+      "vertices": 2898,
+      "triangles": 5120,
+      "sha256": "dea0b5501aff8a24ad2efbde95a4a8e81dd978a464d9b9f6766e69b8abd502d0",
+      "sourceMeshSha256": "d224d200f09d16c09b410bbdd1c2a7133036dd6ad0520ef185258b5100c600dc",
+      "sourceGlbSha256": "06a229a2da8ad44b46f1d68a9e42a40e019113a116311fecc9fd69a9055aa03b",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.6426646209796254,
+      "sourceJointCount": 54,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\textures\\ml_t1_019_wa_tshirt__short.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30.mltemplate",
+        "sourceColorScale": "79a684_a1b637",
+        "sourceMaterialTile": 4,
+        "templateTile": 8,
+        "sourceTotalLayers": 5,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.0761300027,
+          0.0761099979,
+          0.219099998
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_t1_019_wa_tshirt__short_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_short_tshirt",
+      "category": "UpperBody",
+      "model": "characters/wardrobe/UpperBody/cp77_male_short_tshirt.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\t1_019_ma_tshirt__short.mesh"
+      ],
+      "sections": [
+        "shirt_cp77_male_short_tshirt_0_skinned"
+      ],
+      "vertices": 2905,
+      "triangles": 5120,
+      "sha256": "d782c8fc72ddad012bd562767e1cc65b8b27e6c3cbc15da6c48f67d302c8e5f8",
+      "sourceMeshSha256": "eac41459a99ceee59edde25fa06783da3aadb735a5a2439f50307e2aac14e23a",
+      "sourceGlbSha256": "688348077246a3b295ccf3600793a6b1dcfe00fa69ad0dfbf1359a9b903147ad",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 54,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\textures\\ml_t1_019_wa_tshirt__short.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30.mltemplate",
+        "sourceColorScale": "79a684_a1b637",
+        "sourceMaterialTile": 4,
+        "templateTile": 8,
+        "sourceTotalLayers": 5,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.0761300027,
+          0.0761099979,
+          0.219099998
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_t1_019_wa_tshirt__short_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_long_blouse",
+      "category": "UpperBody",
+      "model": "characters/wardrobe/UpperBody/cp77_male_long_blouse.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\torso\\t1_023_tshirt__blouse_long\\t1_023_ma_tshirt__blouse_long.mesh"
+      ],
+      "sections": [
+        "shirt_cp77_male_long_blouse_0_skinned"
+      ],
+      "vertices": 4239,
+      "triangles": 7760,
+      "sha256": "7c6f5ae2c96a4cfc4372f57010f7e90f185103e7f0258ccf36709b9c9269b765",
+      "sourceMeshSha256": "7efff6e44f1472714461f508a0bdccc4813c907dfd9a09c425494cf18ad42316",
+      "sourceGlbSha256": "fd4e59a06028a60ac913f04917cd7f26de6e32a46436608f99f8a4a03e49d2b9",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 42,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\torso\\t1_023_tshirt__blouse_long\\textures\\ml_t1_023_ma_tshirt__blouse_long.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\plastic\\rubber_simple\\rubber_simple_clean_01_30.mltemplate",
+        "sourceColorScale": "cf6e24_null",
+        "sourceMaterialTile": 5,
+        "templateTile": 1,
+        "sourceTotalLayers": 8,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\common\\plastic_common_01_300_d.xbm",
+          "normal": "base\\surfaces\\materials\\plastic\\rubber_simple\\rubber_simple_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\plastic\\rubber_simple\\rubber_simple_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.140000001,
+          0.190500006,
+          0.00651500002
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_t1_023_ma_tshirt__blouse_long_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_latino_shoes",
+      "category": "Footwear",
+      "model": "characters/wardrobe/Footwear/cp77_female_latino_shoes.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\feet\\s1_051_shoe__latino\\s1_051_wa_shoe__latino.mesh"
+      ],
+      "sections": [
+        "boots_cp77_female_latino_shoes_0_skinned",
+        "boots_cp77_female_latino_shoes_1_skinned"
+      ],
+      "vertices": 4536,
+      "triangles": 6526,
+      "sha256": "a46efe4193f22442bed1c1d25dcc791d76a8145abbb1ecf27d5b3de82f20c860",
+      "sourceMeshSha256": "68ec4afc0ea15f71056325ebb86da78e99512a59bc6bd60e7b8adb3e14d4eb94",
+      "sourceGlbSha256": "6b2d191a3fb7f40358e3bb61a8aecff0b55a3556b35df23cbaebbef0c191a6ce",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.10963546267626036,
+      "sourceJointCount": 8,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\feet\\s1_051_shoe__latino\\textures\\ml_s1_051_wa_shoe__latino.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\felt\\felt_clean_01_30.mltemplate",
+        "sourceColorScale": "1a5c5f_d42857",
+        "sourceMaterialTile": 2.27999997,
+        "templateTile": 4,
+        "sourceTotalLayers": 11,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\felt\\felt_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\felt\\felt_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\felt\\felt_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.387100011,
+          0.368299991,
+          0.368299991
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_s1_051_wa_shoe__latino_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_suit_pants",
+      "category": "LowerBody",
+      "model": "characters/wardrobe/LowerBody/cp77_male_suit_pants.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_formal\\legs\\l1_052_pants__suit_paulnight\\l1_052_ma_pants__suit_paulnight.mesh"
+      ],
+      "sections": [
+        "pants_cp77_male_suit_pants_0_skinned",
+        "pants_cp77_male_suit_pants_1_skinned"
+      ],
+      "vertices": 3158,
+      "triangles": 5374,
+      "sha256": "114bcaa6e03148311af044367cf6550b3be02d53aedce2e5416ed23195e1ad5b",
+      "sourceMeshSha256": "ad015a07917a25f61668f8815c286622b2abfd99043377acc7283b2bc4df7e96",
+      "sourceGlbSha256": "86b24e9560087e759277db56ba4b39f1448dca8b6050efec986aad109fd0bc48",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 32,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_formal\\legs\\l1_052_pants__suit_paulnight\\textures\\ml_l1_052_ma_pants__suit_paulnight.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_30.mltemplate",
+        "sourceColorScale": "2251f0_b0f317",
+        "sourceMaterialTile": 10.1000004,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_r.xbm"
+        },
+        "sourceTint": [
+          0.133399993,
+          0.119400002,
+          0.158899993
+        ],
+        "selectedAppearance": "default",
+        "selectedMaterial": "ml_l1_052_ma_pants__suit_paulnight_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_chinos_black",
+      "category": "LowerBody",
+      "model": "characters/wardrobe/LowerBody/cp77_female_chinos_black.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\l1_085_wa_pants__chinos.mesh"
+      ],
+      "sections": [
+        "pants_cp77_female_chinos_black_0_skinned"
+      ],
+      "vertices": 3273,
+      "triangles": 5924,
+      "sha256": "dbeb10376fddc246c670e01704e6730f30cb913336c4677c05641693a07be5ae",
+      "sourceMeshSha256": "d48b9646df025aacee5dd10d5e41d5e69ea2abe794537e24316a99f111253c8e",
+      "sourceGlbSha256": "df1f306bfa9650ff74b4170832b3154916f98d24fbe230c6a13dc76e0125a35e",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.531634024694093,
+      "sourceJointCount": 28,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\textures\\l1_085__black.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30.mltemplate",
+        "sourceColorScale": "3eaf77_69039f",
+        "sourceMaterialTile": 4,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.0302600004,
+          0.0302600004,
+          0.0302600004
+        ],
+        "selectedAppearance": "black",
+        "selectedMaterial": "black"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_chinos_navy",
+      "category": "LowerBody",
+      "model": "characters/wardrobe/LowerBody/cp77_male_chinos_navy.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\l1_085_ma_pants__chinos.mesh"
+      ],
+      "sections": [
+        "pants_cp77_male_chinos_navy_0_skinned"
+      ],
+      "vertices": 3273,
+      "triangles": 5924,
+      "sha256": "416f6a47d7ed4d5a21744cd89f13137dbe20fa5ed01763f24b792a7510df8a28",
+      "sourceMeshSha256": "4a5054b41a2d7fe96419a0d9c190c6cc1223c5b88bf8794a8cabbc0c5ce72c52",
+      "sourceGlbSha256": "bbebb7536dbb576da4c071d0cc8c02b95bdb3d2b9ce4827ae9583ea824d114db",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 38,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\gang_valentino\\legs\\l1_085_pants__chinos\\textures\\l1_085__navy.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30.mltemplate",
+        "sourceColorScale": "6849b7_b70712",
+        "sourceMaterialTile": 4,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\canvas\\canvas_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.0462599993,
+          0.0534199998,
+          0.0808999985
+        ],
+        "selectedAppearance": "navy",
+        "selectedMaterial": "navy"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_fleece_black",
+      "category": "Outerwear",
+      "model": "characters/wardrobe/Outerwear/cp77_male_fleece_black.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\gang_scavenger\\torso\\t2_048_jacket__fleece\\t2_048_ma_jacket__fleece.mesh"
+      ],
+      "sections": [
+        "jacket_cp77_male_fleece_black_0_skinned"
+      ],
+      "vertices": 9093,
+      "triangles": 15992,
+      "sha256": "47e5085dd0beea921bd0523f4658f6163c36182ff52f06d8fd7eee49c2b65c43",
+      "sourceMeshSha256": "16beff80b1eb13523f3af225d9499812fe8b9b4ff05964955196566192aac63f",
+      "sourceGlbSha256": "ff09aa3b25308295a8c9189e1ba5565b0a9d99a6ccef2e7894e4a87eb20a6ca0",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.05278024817270492,
+      "sourceJointCount": 75,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\gang_scavenger\\torso\\t2_048_jacket__fleece\\textures\\ml_t2_048_black.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30.mltemplate",
+        "sourceColorScale": "7c089e_d42857",
+        "sourceMaterialTile": 2,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\silk\\silk_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.0359699987,
+          0.0328699984,
+          0.0336299986
+        ],
+        "selectedAppearance": "black",
+        "selectedMaterial": "black"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_velcro_pink",
+      "category": "Footwear",
+      "model": "characters/wardrobe/Footwear/cp77_female_velcro_pink.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\feet\\s1_031_boot__velcro\\s1_031_wa_boot__velcro.mesh"
+      ],
+      "sections": [
+        "boots_cp77_female_velcro_pink_0_skinned"
+      ],
+      "vertices": 5607,
+      "triangles": 9028,
+      "sha256": "5d424d62a960b22e1f0c05a639cbbac0b01510ee0eb2b691f94f0ede6b3d39d3",
+      "sourceMeshSha256": "1237036ed4b1ba7a77ae8096ebeff62181a81519fec08b2815698fbeb64e04f5",
+      "sourceGlbSha256": "1b44b9d766c30470e61bddf6e06f60a08cd5ddc27d9a4fa331e4fea6e6b2f6e6",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.1576200488450503,
+      "sourceJointCount": 14,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\feet\\s1_031_boot__velcro\\textures\\ml_s1_031_wa_boot__velcro_pink.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30.mltemplate",
+        "sourceColorScale": "81e7a1_69039f",
+        "sourceMaterialTile": 99.9899979,
+        "templateTile": 2,
+        "sourceTotalLayers": 8,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\leather\\leather_rough_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.742500007,
+          0.383100003,
+          0.742600024
+        ],
+        "selectedAppearance": "pink",
+        "selectedMaterial": "ml_s1_031_wa_boot__velcro_pink"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_tshirt_green",
+      "category": "UpperBody",
+      "model": "characters/wardrobe/UpperBody/cp77_female_tshirt_green.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\t1_019_wa_tshirt__short.mesh"
+      ],
+      "sections": [
+        "shirt_cp77_female_tshirt_green_0_skinned"
+      ],
+      "vertices": 2898,
+      "triangles": 5120,
+      "sha256": "46e5689fd42515fbf4b26c34f19c103ae76b66d1cb3060c950639c6feeefc912",
+      "sourceMeshSha256": "d224d200f09d16c09b410bbdd1c2a7133036dd6ad0520ef185258b5100c600dc",
+      "sourceGlbSha256": "06a229a2da8ad44b46f1d68a9e42a40e019113a116311fecc9fd69a9055aa03b",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.6426646209796254,
+      "sourceJointCount": 54,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\textures\\ml_t1_019_wa_tshirt__short_green.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\corduroy\\corduroy_clean_01_30.mltemplate",
+        "sourceColorScale": "ad02b1_a1b637",
+        "sourceMaterialTile": 2.20000005,
+        "templateTile": 8,
+        "sourceTotalLayers": 3,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\corduroy\\corduroy_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\corduroy\\corduroy_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\corduroy\\corduroy_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.134000003,
+          0.134000003,
+          0.0865600035
+        ],
+        "selectedAppearance": "green",
+        "selectedMaterial": "ml_t1_019_wa_tshirt__short_green_masksset"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_tshirt_blue",
+      "category": "UpperBody",
+      "model": "characters/wardrobe/UpperBody/cp77_male_tshirt_blue.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\t1_019_ma_tshirt__short.mesh"
+      ],
+      "sections": [
+        "shirt_cp77_male_tshirt_blue_0_skinned"
+      ],
+      "vertices": 2905,
+      "triangles": 5120,
+      "sha256": "ec7880c11914acabea462c4194e30facf965f82793d6c088ff675ec6bddd8adc",
+      "sourceMeshSha256": "eac41459a99ceee59edde25fa06783da3aadb735a5a2439f50307e2aac14e23a",
+      "sourceGlbSha256": "688348077246a3b295ccf3600793a6b1dcfe00fa69ad0dfbf1359a9b903147ad",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 1,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 54,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\torso\\t1_019_tshirt__short\\textures\\ml_t1_019_wa_tshirt__short_beige_blue.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\velvet\\velvet_clean_01_30.mltemplate",
+        "sourceColorScale": "5a5170_69039f",
+        "sourceMaterialTile": 3.0999999,
+        "templateTile": 8,
+        "sourceTotalLayers": 5,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\velvet\\velvet_clean_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\velvet\\velvet_clean_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\velvet\\velvet_clean_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.253300011,
+          0.457599998,
+          0.674199998
+        ],
+        "selectedAppearance": "blue",
+        "selectedMaterial": "ml_t1_019_wa_tshirt__short_blue"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_female_latino_red",
+      "category": "Footwear",
+      "model": "characters/wardrobe/Footwear/cp77_female_latino_red.ydd",
+      "rig": "female_base",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_casual\\feet\\s1_051_shoe__latino\\s1_051_wa_shoe__latino.mesh"
+      ],
+      "sections": [
+        "boots_cp77_female_latino_red_0_skinned",
+        "boots_cp77_female_latino_red_1_skinned"
+      ],
+      "vertices": 4536,
+      "triangles": 6526,
+      "sha256": "073b44832fb074ae7bc0e9887c061b653e79ffd036dcf78e3bb62bf28d1d504c",
+      "sourceMeshSha256": "68ec4afc0ea15f71056325ebb86da78e99512a59bc6bd60e7b8adb3e14d4eb94",
+      "sourceGlbSha256": "6b2d191a3fb7f40358e3bb61a8aecff0b55a3556b35df23cbaebbef0c191a6ce",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.10963546267626036,
+      "sourceJointCount": 8,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_casual\\feet\\s1_051_shoe__latino\\textures\\ml_s1_051_wa_shoe__latino_red.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30.mltemplate",
+        "sourceColorScale": "40df5b_69039f",
+        "sourceMaterialTile": 2.27999997,
+        "templateTile": 4,
+        "sourceTotalLayers": 11,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\leather\\leather_bull_01_30_r.xbm"
+        },
+        "sourceTint": [
+          0.127399996,
+          0.0178500004,
+          0.0178500004
+        ],
+        "selectedAppearance": "red",
+        "selectedMaterial": "ml_s1_051_wa_shoe__latino_masksset_red"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    },
+    {
+      "id": "cp77_male_suit_pants_black",
+      "category": "LowerBody",
+      "model": "characters/wardrobe/LowerBody/cp77_male_suit_pants_black.ydd",
+      "rig": "male_base_deformation_driven",
+      "candidate": true,
+      "source": [
+        "base\\characters\\garment\\citizen_formal\\legs\\l1_052_pants__suit_paulnight\\l1_052_ma_pants__suit_paulnight.mesh"
+      ],
+      "sections": [
+        "pants_cp77_male_suit_pants_black_0_skinned",
+        "pants_cp77_male_suit_pants_black_1_skinned"
+      ],
+      "vertices": 3158,
+      "triangles": 5374,
+      "sha256": "26c9feb21e4fa459d98fe79df17b7d12edec929b95a8e01dda420dd3823c0fbc",
+      "sourceMeshSha256": "ad015a07917a25f61668f8815c286622b2abfd99043377acc7283b2bc4df7e96",
+      "sourceGlbSha256": "86b24e9560087e759277db56ba4b39f1448dca8b6050efec986aad109fd0bc48",
+      "sourceLOD": "LOD1",
+      "originalVertexIndicesPreserved": true,
+      "originalUVPreserved": true,
+      "sourceSubmeshCount": 2,
+      "originalExtraWeightsRetargeted": 0.0,
+      "sourceJointCount": 32,
+      "materialApproximation": "RED4 original first MLSetup layer only; original multi-layer mask not reconstructed",
+      "materialSource": {
+        "sourceSetup": "base\\characters\\garment\\citizen_formal\\legs\\l1_052_pants__suit_paulnight\\textures\\ml_l1_052_ma_pants__suit_paulnight_black.mlsetup",
+        "sourceTemplate": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_30.mltemplate",
+        "sourceColorScale": "078fe3_d42857",
+        "sourceMaterialTile": 10.1000004,
+        "templateTile": 8,
+        "sourceTotalLayers": 20,
+        "textures": {
+          "base_color": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_d.xbm",
+          "normal": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_n.xbm",
+          "roughness": "base\\surfaces\\materials\\fabric\\nylon\\nylon_metallic_01_r.xbm"
+        },
+        "sourceTint": [
+          0.0429899991,
+          0.0429899991,
+          0.0429899991
+        ],
+        "selectedAppearance": "black",
+        "selectedMaterial": "ml_l1_052_ma_pants__suit_paulnight_masksset_black"
+      },
+      "originalCapMaterialRestored": false,
+      "originalCapMaskRestored": false,
+      "physicalCapRigid": false,
+      "hairDynamicsPreserved": null,
+      "nativeVisualAccepted": false,
+      "sourceGame": "Cyberpunk 2077"
+    }
+  ],
+  "profileCount": 37,
+  "visualCombinationApproval": false,
+  "fullRED4MaterialParity": false,
+  "originalHairDynamicsPreserved": false
+}

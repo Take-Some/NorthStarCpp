@@ -5,8 +5,10 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
-const script=fs.readFileSync(path.join(__dirname,
-    "../engine/northstarcpp/resources/sharedAssets/api/weapon/weapon.js"),"utf8");
+const script=["profile_validation.js","weapon.js"].map(name=>
+    fs.readFileSync(path.join(__dirname,
+        "../engine/northstarcpp/resources/sharedAssets/api/weapon",name),"utf8")
+).join("\n");
 const shotRequests=[],cameraKicks=[];
 let aiming=false;
 const holder={alive:true,root:{index:9},snapshot:{position:{x:0,y:1,z:0}}};

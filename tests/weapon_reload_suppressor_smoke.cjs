@@ -41,8 +41,10 @@ const env={
         return ()=>{events.delete(event);released.push(event);};
     }}
 };
-const content=fs.readFileSync(path.join(__dirname,
-    "../engine/northstarcpp/resources/sharedAssets/api/weapon/weapon.js"),"utf8");
+const content=["profile_validation.js","weapon.js"].map(name=>
+    fs.readFileSync(path.join(__dirname,
+        "../engine/northstarcpp/resources/sharedAssets/api/weapon",name),"utf8")
+).join("\n");
 vm.runInNewContext(content+"\nglobalThis.Controller=WeaponController;",env);
 const gun=new env.Controller({profile:()=>cfg,holder:()=>holder});
 gun.start();

@@ -4,6 +4,7 @@
 #include "viewport_sky_layers.hpp"
 #include "ui_input_capture.hpp"
 #include <northstarcpp/sky_project_config.hpp>
+#include <northstarcpp/endorphin_support_skin.hpp>
 
 namespace northstarcpp {
 
@@ -117,6 +118,22 @@ std::string Viewport::detail_level() const {
     return state->detail_level;
 }
 
+std::optional<NorthStarResidentTimingStats> Viewport::resident_gpu_timing() const {
+    if(!state||!state->module||!state->renderer)return std::nullopt;
+    auto api=state->module->query_extension<NorthStarRenderResidentTimingApi>(NORTHSTARCPP_RENDER_RESIDENT_TIMING_MODULE_ABI);
+    NorthStarResidentTimingStats stats{};
+    if(!api||!api->read(state->renderer,&stats)||!stats.valid||!stats.active_instances||
+       !std::isfinite(stats.compute_gpu_ms)||!std::isfinite(stats.total_gpu_ms)||
+       stats.compute_gpu_ms<=0||stats.total_gpu_ms<stats.compute_gpu_ms)return std::nullopt;
+    return stats;
+}
+std::optional<NorthStarDeformStats> Viewport::resident_deformation_stats() const {
+    if(!state||!state->module||!state->renderer)return std::nullopt;
+    auto api=state->module->query_extension<NorthStarRenderDeformationApi>(NORTHSTARCPP_RENDER_DEFORMATION_MODULE_ABI);
+    NorthStarDeformStats stats{};
+    if(!api||!api->stats(state->renderer,&stats))return std::nullopt;
+    return stats;
+}
 bool Viewport::request_scene_frame_capture() {
     if(!state || !state->capture_api || !state->renderer)return false;
     return state->capture_api->request(state->renderer)!=0;
@@ -432,7 +449,11 @@ void Viewport::set_play_in_editor_indicator(bool enabled) {
 }
 void Viewport::set_startup_logo_reveal(
     bool enabled,float progress,float loudness,
-    std::array<float,3> audio_onsets) {
+    std::array<float,3> audio_onsets,
+    std::optional<std::array<float,3>> spectrum,float clip_seconds) {
+    if(!std::isfinite(clip_seconds)||clip_seconds<=0.f)
+        throw std::invalid_argument("Invalid startup clip duration");
+    state->startup_logo_clip_seconds=clip_seconds;
     if(!std::isfinite(progress)||progress<0.f||progress>1.f ||
        !std::isfinite(loudness)||loudness<0.f||loudness>1.f ||
        !std::all_of(audio_onsets.begin(),audio_onsets.end(),
@@ -440,14 +461,32 @@ void Viewport::set_startup_logo_reveal(
        !(audio_onsets[0]<audio_onsets[1]&&
          audio_onsets[1]<audio_onsets[2]))
         throw std::invalid_argument("Invalid audio-synced logo GPU parameters");
+    if(spectrum && !std::all_of(spectrum->begin(),spectrum->end(),
+        [](float x){return std::isfinite(x)&&x>=0.f&&x<=1.f;}))
+        throw std::invalid_argument("Invalid startup spectral bands");
+    state->startup_logo_spectrum=spectrum;
     state->startup_logo_reveal_enabled=enabled;
     state->startup_logo_reveal_progress=enabled?progress:0.f;
-    state->startup_logo_loudness=enabled?loudness:0.f;
+    state->startup_logo_loudness=loudness;
     state->startup_logo_onsets=audio_onsets;
     // Every frame updates only the 12-float native GPU UI constants.
 }
 
+void Viewport::set_startup_volume(float seconds,float visibility,
+    std::optional<std::array<float,2>> logo_pose) {
+    if(logo_pose && (!std::isfinite((*logo_pose)[0])||(*logo_pose)[0]<=0.f||
+       !std::isfinite((*logo_pose)[1])||(*logo_pose)[1]<0.f||(*logo_pose)[1]>1.f))
+        throw std::invalid_argument("Invalid cinematic logo pose");
+    state->startup_gpu_logo_pose=logo_pose;
+    if(!std::isfinite(seconds)||!std::isfinite(visibility)||
+       visibility<0.f||visibility>1.f)
+        throw std::invalid_argument("Invalid cinematic background");
+    state->startup_volume_seconds=seconds;
+    state->startup_volume_visibility=visibility;
+}
+
 void Viewport::reset_ui_shader_overrides() {
+    set_startup_volume();
     if(state->renderer && state->ui_shaders_api) {
         if(state->ui_shaders_api->set_hlsl &&
            !state->ui_shaders_api->set_hlsl(state->renderer,nullptr,0))
@@ -681,6 +720,7 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
     state->rigid_inactive_frames.clear();
     state->rejected_rigid_meshes.clear();
     state->rigid_opaque_materials.clear();
+    state->grass_lod_state.clear();
     state->preview_material_cache.clear();
     state->preview_cache_vertices=0;
     // Stop and join the old project's decode worker BEFORE destroying its VFS.
@@ -754,9 +794,33 @@ void Viewport::set_asset_sources(std::filesystem::path const& root,
                 if(!viewport_detail::safe_native_preload_reference(
                        source,native_safety_root))
                     throw std::invalid_argument("Unsafe appearance source YDD");
-                return load_native_model_resource(
+                auto model=load_native_model_resource(
                     *store,source,true,session.get(),
                     disabled && disabled[0]=='1'?nullptr:shared_material_cache.get());
+                // Apply authored source support-skin correction before the
+                // composition prefixes sections and remaps vertex indices.
+                // A virtual composite has no original .endorphin sidecar.
+                if(appearance&&model.has_skin()){
+                    auto ref=source.substr(0,source.find('@'))+".endorphin";
+                    std::vector<std::uint8_t> bytes;
+                    try{
+                        if(store->size(ref)>0)bytes=store->read(ref);
+                    }catch(std::exception const& e){
+                        if(std::string(e.what()).find("Asset not found:")==std::string::npos)throw;
+                    }
+                    if(!bytes.empty()){
+                        auto profile=endorphin::parse_profile(std::string(bytes.begin(),bytes.end()),*model.skeleton);
+                        if(!profile.skin_fit_sections.empty()){
+                            auto fit=endorphin::fit_support_skin(*model.skeleton,profile,model.mesh,
+                                model.mesh_to_skeleton,model.vertex_skin);
+                            if(!fit)throw std::runtime_error("Modular support skin-fit section mismatch: "+source);
+                            northstarcpp::diagnostics::console::logf(
+                                "[INFO] [engine.skin.fit] modular_source=%s sections=%zu vertices=%zu corrected=%zu\n",
+                                source.c_str(),fit->sections,fit->vertices,fit->changed);
+                        }
+                    }
+                }
+                return model;
             };
             auto decoded=appearance?
                 compose_native_character_appearance(*appearance,load):load(name);
@@ -1021,6 +1085,60 @@ void Viewport::set_sky_environment(SkyEnvironment const& environment) {
         uniforms.moon_direction[1]=snap.moon_direction.y;
         uniforms.moon_direction[2]=snap.moon_direction.z;
         uniforms.moon_direction[3]=float(snap.lightning_flash);
+        const auto& strike=snap.lightning_strike;
+        const double age=environment.wind_frame().seconds-strike.time_seconds;
+        if(strike.id && strike.resolved && age>=0. && age<.46) {
+            const double pulse=age<.11?1.:(age>.16 && age<.25?.72:(age>.30 && age<.37?.48:.09));
+            uniforms.lightning_origin[0]=float(strike.origin.x);
+            uniforms.lightning_origin[1]=float(strike.origin.y);
+            uniforms.lightning_origin[2]=float(strike.origin.z);
+            uniforms.lightning_origin[3]=float(6.*pulse*(1.-age/.46));
+        }
+        // Transfer the world field, never a weather texture centred on the player.
+        const auto spatial=environment.atmosphere_frame();
+        if(spatial.active()) {
+            const auto base=environment.snapshot_at(environment.observer(),false);
+            uniforms.spatial_meta[2]=float(base.settings.cloud_coverage);
+            uniforms.spatial_meta[3]=float(base.convective_clouds);
+            unsigned count=0;
+            for(auto const& feature:*spatial.features) {
+                const double strength=atmosphere_lifecycle(feature,spatial.age_seconds);
+                if(strength<=0.)continue;
+                if(count>=NORTHSTARCPP_GPU_ATMOSPHERE_FEATURES)
+                    throw std::runtime_error("GPU atmosphere feature overflow");
+                auto& g=uniforms.spatial_geometry[count];
+                auto& w=uniforms.spatial_weather[count++];
+                g[0]=float((feature.x+feature.velocity_x*spatial.age_seconds)*.001);
+                g[1]=float((feature.z+feature.velocity_z*spatial.age_seconds)*.001);
+                const bool front=feature.kind==SkyAtmosphereKind::weather_front;
+                if(front) {
+                    const double norm=std::hypot(feature.normal_x,feature.normal_z);
+                    g[2]=float(feature.normal_x*1000./(norm*feature.radius_m));
+                    g[3]=float(feature.normal_z*1000./(norm*feature.radius_m));
+                } else {
+                    g[2]=float(1000./feature.radius_m);
+                    g[3]=float(1000./feature.radius_z_m);
+                }
+                w[0]=float(feature.weather.cloud_coverage);
+                w[1]=float(feature.weather.convective_clouds);
+                w[2]=float(feature.weather.rain);
+                w[3]=float(front?-strength:strength);
+            }
+            uniforms.spatial_meta[0]=float(count);
+        }
+        unsigned source_count=0;
+        for(auto const& source:environment.lightning_strikes()) {
+            const double age=environment.wind_frame().seconds-source.time_seconds;
+            // Unresolved distant discharges may illuminate their actual cloud
+            // origin, but must not invent a ground contact or thunder.
+            if(age<0. || age>=.46)continue;
+            if(source_count>=NORTHSTARCPP_GPU_LIGHTNING_SOURCES)break;
+            const double pulse=age<.11?1.:(age>.16&&age<.25?.72:(age>.30&&age<.37?.48:.09));
+            auto& l=uniforms.lightning_sources[source_count++];
+            l[0]=float(source.origin.x);l[1]=float(source.origin.y);l[2]=float(source.origin.z);
+            l[3]=float(6.*pulse*(1.-age/.46));
+        }
+        uniforms.spatial_meta[1]=float(source_count);
         uniforms.camera_world[3]=float(snap.convective_clouds);
         uniforms.atmosphere[0]=float(snap.daylight);
         uniforms.atmosphere[1]=float(snap.settings.haze);

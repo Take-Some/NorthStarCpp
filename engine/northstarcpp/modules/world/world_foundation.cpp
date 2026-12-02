@@ -225,6 +225,22 @@ TerrainChunk TerrainProvider::generate(ChunkKey key,TerrainSectionLods const& lo
             std::uint32_t(render.indices.size())-first_index,lod};
     }
     if(edits_) {
+        const auto q=config_.quads_per_axis;
+        chunk.splat_quads=q;
+        chunk.splat_u=float(ox/16.);chunk.splat_v=float(oz/16.);
+        chunk.splat_uv_span=float(w/16.);
+        chunk.splat_grid.reserve(std::size_t(q+1)*(q+1));
+        std::uint64_t hash=1469598103934665603ull;
+        for(std::uint32_t z=0;z<=q;++z)for(std::uint32_t x=0;x<=q;++x) {
+            const auto weights=edits_->weights(ox+w*double(x)/q,oz+w*double(z)/q);
+            std::array<std::uint8_t,4> pixel{};
+            for(std::size_t i=0;i<4;++i) {
+                pixel[i]=std::uint8_t(std::lround(std::clamp(double(weights[i]),0.,1.)*255.));
+                hash=(hash^pixel[i])*1099511628211ull;
+            }
+            chunk.splat_grid.push_back(pixel);
+        }
+        chunk.splat_hash=hash;
         chunk.surface_weights.reserve(render.vertices.size());
         for(auto const& v:render.vertices)
             chunk.surface_weights.push_back(edits_->weights(

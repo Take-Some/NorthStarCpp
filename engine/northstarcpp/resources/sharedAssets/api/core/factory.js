@@ -31,10 +31,15 @@
             weapon: descriptor => Factory.weapon(descriptor ?? {}),
             camera: descriptor => Factory.camera(descriptor ?? {}),
             character: descriptor => Factory.character(descriptor ?? {}),
-            script: descriptor => Factory.script(
-                descriptor.Type,descriptor.options??{}),
-            entityScript: descriptor => Factory.entityScript(
-                descriptor.Type,descriptor.entity,descriptor.options??{})
+            script: descriptor => {
+                Contracts.options(descriptor, "Script request");
+                return Factory.script(descriptor.Type, descriptor.options ?? {});
+            },
+            entityScript: descriptor => {
+                Contracts.options(descriptor, "EntityScript request");
+                return Factory.entityScript(
+                    descriptor.Type, descriptor.entity, descriptor.options ?? {});
+            }
         });
 
         static entity(descriptor) {
@@ -91,10 +96,12 @@
                 throw new TypeError("Custom factory requires project.* name and callback");
             if (Factory.#custom.has(kind))
                 throw new Error("Factory recipe already registered: " + kind);
-            Factory.#custom.set(kind, make);
-            // The original disposer must never remove a subsequent registration.
+            // Each registration has its own identity, even when a project
+            // registers the same callback again after disposing the old recipe.
+            const registration = {make};
+            Factory.#custom.set(kind, registration);
             return new FactoryRegistration(() => {
-                if (Factory.#custom.get(kind) !== make) return false;
+                if (Factory.#custom.get(kind) !== registration) return false;
                 return Factory.#custom.delete(kind);
             });
         }
@@ -104,9 +111,11 @@
         }
         /** Generic entrypoint useful for declarative tools and project scripts. */
         static create(kind, descriptor) {
+            if (typeof kind !== "string")
+                throw new TypeError("Factory kind must be a string");
             if (Object.hasOwn(Factory.#builtins, kind))
                 return Factory.#builtins[kind](descriptor);
-            const custom = typeof kind === "string" ? Factory.#custom.get(kind) : undefined;
+            const custom = typeof kind === "string" ? Factory.#custom.get(kind)?.make : undefined;
             if (!custom)
                 throw new RangeError("Unknown factory recipe: " + String(kind));
             return custom(descriptor, API);

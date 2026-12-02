@@ -10,11 +10,24 @@
 #include <QVBoxLayout>
 #include <QPalette>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSizePolicy>
 #include <QWidget>
 #include <stdexcept>
 
 namespace northstarcpp::editor {
+void revealInspectorGroup(QScrollArea* scroll,QWidget* header) {
+    if(!scroll || !header || !scroll->widget() ||
+       !scroll->widget()->isAncestorOf(header))return;
+    auto* content=scroll->widget();
+    if(content->layout())content->layout()->activate();
+    auto const position=header->mapTo(content,QPoint(0,0));
+    // A spanning heading can be wider than a narrow dock. Qt's
+    // ensureWidgetVisible centers such a widget and clips its left labels.
+    // Group navigation should instead start at the heading's leading edge.
+    scroll->horizontalScrollBar()->setValue(scroll->horizontalScrollBar()->minimum());
+    scroll->verticalScrollBar()->setValue(position.y()-8);
+}
 InspectorScrollLayout createInspectorScroll(QDockWidget* owner) {
     if(!owner)
         throw std::invalid_argument("Inspector requires a QDockWidget");

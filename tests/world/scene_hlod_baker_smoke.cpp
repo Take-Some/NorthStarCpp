@@ -34,6 +34,12 @@ int main(){
     require(distinct.mesh.sections.size()==2 &&
             distinct.mesh.indices.size()==12,"different materials were merged");
 
+    bool over_budget=false;
+    try { (void)bake({a,c},9); }
+    catch(std::length_error const&) { over_budget=true; }
+    require(over_budget,"HLOD index budget must cover all materials together");
+    require(bake({a,c},12).mesh.indices.size()==12,"Exact HLOD index budget rejected");
+
     Source flipped=a; flipped.transform[0]=-1.f;
     auto reversed=bake({flipped});
     require(reversed.mesh.indices.size()==6 &&

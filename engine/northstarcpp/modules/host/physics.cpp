@@ -4,6 +4,8 @@
 
 #include <northstarcpp/physics.hpp>
 #include <northstarcpp/endorphin_impact_policy.hpp>
+#include <northstarcpp/endorphin_fixed_controller.hpp>
+#include <map>
 #include "../shared/console_diagnostics.hpp"
 #include <northstarcpp/player_controller.hpp>
 #include <northstarcpp/player_blueprint.hpp>
@@ -134,6 +136,8 @@ struct PhysicsScene::State {
             NORTHSTARCPP_PHYSICS_AI_MOTOR_MODULE_ABI);
         root_motion_api=module.query_extension<NorthStarPhysicsRootMotionApi>(
             NORTHSTARCPP_PHYSICS_ROOT_MOTION_MODULE_ABI);
+        terrain_surface_api=module.query_extension<NorthStarPhysicsTerrainSurfaceApi>(
+            NORTHSTARCPP_PHYSICS_TERRAIN_SURFACE_MODULE_ABI);
         terrain_api=module.query_extension<NorthStarPhysicsTerrainApi>(
             NORTHSTARCPP_PHYSICS_TERRAIN_MODULE_ABI);
         if(!terrain_api){
@@ -154,6 +158,33 @@ struct PhysicsScene::State {
             NORTHSTARCPP_PHYSICS_IMPACTS_MODULE_ABI);
         ragdoll_api=module.query_extension<NorthStarPhysicsRagdollApi>(
             NORTHSTARCPP_PHYSICS_RAGDOLL_MODULE_ABI);
+        recovery_probe_api=module.query_extension<NorthStarPhysicsRecoveryProbeApi>(
+            NORTHSTARCPP_PHYSICS_RECOVERY_PROBE_MODULE_ABI);
+        ragdoll_audit_api=module.query_extension<NorthStarPhysicsRagdollAuditApi>(
+            NORTHSTARCPP_PHYSICS_RAGDOLL_AUDIT_MODULE_ABI);
+        fixed_callback_api=module.query_extension<NorthStarPhysicsFixedCallbackApi>(
+            NORTHSTARCPP_PHYSICS_FIXED_CALLBACK_MODULE_ABI);
+        if(fixed_callback_api&&(fixed_callback_api->abi_version!=NORTHSTARCPP_PHYSICS_FIXED_CALLBACK_ABI||
+            fixed_callback_api->size<sizeof(NorthStarPhysicsFixedCallbackApi)||!fixed_callback_api->set))
+            fixed_callback_api=nullptr;
+        ragdoll_step_api=module.query_extension<NorthStarPhysicsRagdollStepApi>(
+            NORTHSTARCPP_PHYSICS_RAGDOLL_STEP_MODULE_ABI);
+        if(ragdoll_step_api&&!valid_api(*ragdoll_step_api))ragdoll_step_api=nullptr;
+        ragdoll_contact_api=module.query_extension<NorthStarPhysicsRagdollContactApi>(
+            NORTHSTARCPP_PHYSICS_RAGDOLL_CONTACT_MODULE_ABI);
+        if(ragdoll_contact_api&&!valid_api(*ragdoll_contact_api))ragdoll_contact_api=nullptr;
+        ragdoll_geometry_api=module.query_extension<NorthStarPhysicsRagdollGeometryApi>(
+            NORTHSTARCPP_PHYSICS_RAGDOLL_GEOMETRY_MODULE_ABI);
+        if(ragdoll_geometry_api&&!valid_api(*ragdoll_geometry_api))ragdoll_geometry_api=nullptr;
+        active_ragdoll_api=module.query_extension<NorthStarPhysicsActiveRagdollApi>(
+            NORTHSTARCPP_PHYSICS_ACTIVE_RAGDOLL_MODULE_ABI);
+        if(active_ragdoll_api&&!valid_api(*active_ragdoll_api))active_ragdoll_api=nullptr;
+        ragdoll_dynamics_api=module.query_extension<NorthStarPhysicsRagdollDynamicsApi>(
+            NORTHSTARCPP_PHYSICS_RAGDOLL_DYNAMICS_MODULE_ABI);
+        if(ragdoll_dynamics_api&&
+           (ragdoll_dynamics_api->abi_version!=NORTHSTARCPP_PHYSICS_RAGDOLL_DYNAMICS_ABI ||
+            ragdoll_dynamics_api->size<sizeof(NorthStarPhysicsRagdollDynamicsApi)||
+            !ragdoll_dynamics_api->impulse_at))ragdoll_dynamics_api=nullptr;
         ragdoll_motor_api=module.query_extension<NorthStarPhysicsRagdollMotorApi>(
             NORTHSTARCPP_PHYSICS_RAGDOLL_MOTOR_MODULE_ABI);
         if(impacts_api &&
@@ -288,6 +319,24 @@ struct PhysicsScene::State {
                         throw module.error("Physics provider rejected triangle materials");
                 }
             }
+            // Non-local Pawns need their CharacterMotor before the first
+            // physics tick, including while waiting for a route or standing
+            // without an AI intent. This also passes their authored tuning to
+            // the provider instead of silently using its generic AI defaults.
+            // A collision-channel label alone does not make an object a Pawn.
+            for(std::size_t index=0;index<snapshot.objects.size();++index) {
+                auto const& object=snapshot.objects[index];
+                if(object.mass<=0.f ||
+                   object.node.id==controller.controlled_entity() ||
+                   !player_character::has_pawn(snapshot,object.node.id))continue;
+                if(!character_api || !character_api->configure_motor)
+                    throw std::runtime_error("Selected physics provider lacks CharacterMotor API");
+                auto const tune=gameplay::motor_settings(snapshot,object.node.id);
+                NorthStarPhysicsCharacterMotor motor{tune.walk_speed,tune.run_speed,
+                    tune.jump_speed,tune.acceleration,tune.air_control,tune.gravity_scale};
+                if(!character_api->configure_motor(world,std::uint32_t(index),&motor))
+                    throw module.error("Physics provider rejected NPC CharacterMotor");
+            }
             if(controller.possessed()) {
                 if(!character_api || !character_api->set_sprinting)
                     throw std::runtime_error("Selected physics provider lacks Pawn API");
@@ -417,11 +466,23 @@ struct PhysicsScene::State {
     NorthStarPhysicsChannelsApi const* channels_api = nullptr;
     NorthStarPhysicsSurfaceApi const* surface_api = nullptr;
     NorthStarPhysicsTerrainApi const* terrain_api = nullptr;
+    NorthStarPhysicsTerrainSurfaceApi const* terrain_surface_api = nullptr;
     NorthStarPhysicsVehicleApi const* vehicle_api = nullptr;
     NorthStarPhysicsVehicleOccupantsApi const* vehicle_occupants_api = nullptr;
     NorthStarPhysicsImpactsApi const* impacts_api = nullptr;
     NorthStarPhysicsRagdollApi const* ragdoll_api = nullptr;
+    NorthStarPhysicsRecoveryProbeApi const* recovery_probe_api=nullptr;
+    NorthStarPhysicsRagdollAuditApi const* ragdoll_audit_api=nullptr;
+    NorthStarPhysicsFixedCallbackApi const* fixed_callback_api=nullptr;
+    std::map<uint64_t,endorphin::FixedController> fixed_ragdolls;
+    NorthStarPhysicsRagdollStepApi const* ragdoll_step_api=nullptr;
+    NorthStarPhysicsRagdollContactApi const* ragdoll_contact_api=nullptr;
+    NorthStarPhysicsRagdollGeometryApi const* ragdoll_geometry_api=nullptr;
+    NorthStarPhysicsActiveRagdollApi const* active_ragdoll_api=nullptr;
+    NorthStarPhysicsRagdollDynamicsApi const* ragdoll_dynamics_api = nullptr;
     NorthStarPhysicsRagdollMotorApi const* ragdoll_motor_api=nullptr;
+    struct RagdollRoles {std::size_t parts;std::uint32_t camera=UINT32_MAX;};
+    mutable std::unordered_map<std::uint64_t,RagdollRoles> ragdoll_roles;
     mutable std::unordered_set<std::uint64_t> ragdoll_start_requests;
     mutable std::unordered_set<std::uint64_t> ragdoll_getup_requests;
     NorthStarPhysicsVehicleFrameApi const* vehicle_frame_api = nullptr;
@@ -449,6 +510,7 @@ struct PhysicsScene::State {
     mutable Vector3 queued_root_motion{0.f,0.f,0.f};
     mutable float queued_root_seconds=0.f;
     mutable std::mutex ground_probe_mutex;
+    std::deque<FootPlantEvent> foot_plant_events;
     std::deque<DeferredGroundProbe> ground_probe_pending;
     std::deque<std::pair<std::uint64_t,PhysicsGroundProbe>> ground_probe_completed;
     std::uint64_t next_probe_ticket=1;
@@ -604,11 +666,21 @@ std::optional<Vector3> PhysicsScene::plan_ragdoll_getup(
 }
 bool PhysicsScene::set_ragdoll_recovery(
     std::uint64_t actor,bool enabled) const {
+    if(enabled)stop_ragdoll_fixed_control(actor);
     if(!state->ragdoll_motor_api ||
        !state->ragdoll_motor_api->set_recovery(state->world,actor,
                                                enabled?1:0))
         return false;
     return true;
+}
+std::optional<NorthStarRagdollRecoveryProbe> PhysicsScene::probe_ragdoll_recovery(
+    uint64_t actor,std::vector<NorthStarRagdollPartPose> const& parts) const {
+    if(!state->recovery_probe_api||!actor||parts.empty()||parts.size()>NORTHSTARCPP_RAGDOLL_MAX_PARTS)
+        return std::nullopt;
+    NorthStarRagdollRecoveryProbe out{};
+    if(!state->recovery_probe_api->probe(state->world,actor,parts.data(),uint32_t(parts.size()),&out))
+        return std::nullopt;
+    return out;
 }
 bool PhysicsScene::submit_ragdoll_recovery_pose(
     std::uint64_t actor,
@@ -624,6 +696,106 @@ bool PhysicsScene::ragdoll_motor_suspended(
     return state->ragdoll_motor_api &&
        state->ragdoll_motor_api->is_suspended(state->world,actor)!=0;
 }
+std::optional<std::vector<NorthStarRagdollContact>>
+PhysicsScene::ragdoll_contacts(std::uint64_t actor) const {
+    if(!state->ragdoll_contact_api||!ragdoll_part_count(actor))return std::nullopt;
+    std::vector<NorthStarRagdollContact> out(NORTHSTARCPP_RAGDOLL_CONTACT_LIMIT);
+    uint32_t count=0;
+    if(!state->ragdoll_contact_api->read(state->world,actor,out.data(),
+        static_cast<uint32_t>(out.size()),&count)||count>out.size())return std::nullopt;
+    out.resize(count);return out;
+}
+bool PhysicsScene::start_ragdoll_fixed_control(uint64_t actor,endorphin::RigProfile const& profile,
+    std::vector<NorthStarRagdollMotorTarget> const& reference,bool experimental) const {
+    if(!supports_fixed_callback()||!std::isfinite(profile.active_seconds)||
+       profile.active_seconds<=0||profile.active_seconds>10||
+       profile.bodies.size()!=ragdoll_part_count(actor)||reference.size()!=profile.bodies.size()||
+       state->fixed_ragdolls.count(actor))return false;
+    endorphin::FixedController c;c.duration=profile.active_seconds;
+    c.experimental=experimental;c.reference=reference;c.limbs=profile.support_limbs;
+    for(auto const& body:profile.bodies)c.parents.push_back(body.parent);
+    if(c.parents.empty()||c.parents[0]!=UINT32_MAX)return false;
+    for(std::size_t i=1;i<c.parents.size();++i)if(c.parents[i]>=i)return false;
+    state->fixed_ragdolls.emplace(actor,std::move(c));return true;
+}
+bool PhysicsScene::ragdoll_fixed_control_active(uint64_t actor) const noexcept {
+    auto it=state->fixed_ragdolls.find(actor);
+    return it!=state->fixed_ragdolls.end()&&!it->second.done;
+}
+void PhysicsScene::stop_ragdoll_fixed_control(uint64_t actor) const {
+    auto it=state->fixed_ragdolls.find(actor);
+    if(it==state->fixed_ragdolls.end())return;
+    it->second.stop(*this,actor);
+    state->fixed_ragdolls.erase(it);
+}
+std::optional<std::vector<NorthStarRagdollJointAudit>> PhysicsScene::ragdoll_joint_audit(uint64_t actor) const {
+    auto count=ragdoll_part_count(actor);
+    if(!state->ragdoll_audit_api||count<2)return std::nullopt;
+    std::vector<NorthStarRagdollJointAudit> out(count-1);
+    if(!state->ragdoll_audit_api->read(state->world,actor,out.data(),uint32_t(out.size())))return std::nullopt;
+    return out;
+}
+bool PhysicsScene::supports_fixed_callback() const noexcept {
+    return state->fixed_callback_api!=nullptr;
+}
+bool PhysicsScene::set_fixed_callback(NorthStarPhysicsFixedCallback callback,void* context) const {
+    return state->fixed_callback_api&&state->fixed_callback_api->set(state->world,callback,context)!=0;
+}
+bool PhysicsScene::set_ragdoll_step_servo(uint64_t actor,bool enabled) const {
+    return state->ragdoll_step_api&&ragdoll_part_count(actor)&&
+        state->ragdoll_step_api->servo(state->world,actor,enabled?1u:0u)!=0;
+}
+std::optional<NorthStarRagdollStepSite> PhysicsScene::ragdoll_step_site(
+    uint64_t actor,uint32_t terminal,Vector3 ground) const {
+    if(!state->ragdoll_step_api||terminal>=ragdoll_part_count(actor))return std::nullopt;
+    float p[3]{ground.x,ground.y,ground.z};NorthStarRagdollStepSite out{};
+    if(!state->ragdoll_step_api->site(state->world,actor,terminal,p,&out)||
+       out.clearance<=0.f)return std::nullopt;
+    return out;
+}
+bool PhysicsScene::supports_ragdoll_geometry() const noexcept {
+    return state->ragdoll_geometry_api!=nullptr;
+}
+bool PhysicsScene::create_ragdoll_geometry(std::uint64_t actor,
+    std::vector<NorthStarRagdollPart> const& parts,
+    std::vector<NorthStarRagdollGeometry> const& geometry) const {
+    if(!state->ragdoll_geometry_api||!actor||parts.size()<2||
+       parts.size()>NORTHSTARCPP_RAGDOLL_MAX_PARTS||parts.size()!=geometry.size())return false;
+    if(!state->ragdoll_geometry_api->create(state->world,actor,parts.data(),geometry.data(),
+        static_cast<std::uint32_t>(parts.size())))
+        throw state->module.error("Cannot create fitted ragdoll");
+    state->ragdoll_roles[actor]={parts.size(),UINT32_MAX};return true;
+}
+std::optional<std::vector<NorthStarRagdollMassState>>
+PhysicsScene::observe_ragdoll_mass(std::uint64_t actor) const {
+    auto count=ragdoll_part_count(actor);
+    if(!state->ragdoll_geometry_api||!count)return std::nullopt;
+    std::vector<NorthStarRagdollMassState> out(count);
+    if(!state->ragdoll_geometry_api->observe(state->world,actor,out.data(),
+        static_cast<std::uint32_t>(count)))return std::nullopt;
+    return out;
+}
+bool PhysicsScene::supports_active_ragdoll() const noexcept {
+    return state->active_ragdoll_api!=nullptr;
+}
+bool PhysicsScene::configure_ragdoll_muscles(std::uint64_t actor,
+    std::vector<NorthStarRagdollMuscle> const& muscles) const {
+    if(!state->active_ragdoll_api||muscles.size()!=ragdoll_part_count(actor)||muscles.empty())return false;
+    return state->active_ragdoll_api->configure(state->world,actor,muscles.data(),
+        static_cast<std::uint32_t>(muscles.size()))!=0;
+}
+bool PhysicsScene::drive_ragdoll_muscles(std::uint64_t actor,
+    std::vector<NorthStarRagdollMotorTarget> const& targets) const {
+    if(!state->active_ragdoll_api||targets.size()!=ragdoll_part_count(actor)||targets.empty())return false;
+    const bool ok=state->active_ragdoll_api->drive(state->world,actor,targets.data(),
+        static_cast<std::uint32_t>(targets.size()))!=0;
+    if(!ok)northstarcpp::diagnostics::console::logf(
+        "[WARN] [engine.endorphin] %s\n",state->module.error("Muscle target rejected").what());
+    return ok;
+}
+bool PhysicsScene::disable_ragdoll_muscles(std::uint64_t actor) const {
+    return state->active_ragdoll_api&&state->active_ragdoll_api->disable(state->world,actor)!=0;
+}
 bool PhysicsScene::supports_ragdoll() const noexcept {
     return state->ragdoll_api!=nullptr;
 }
@@ -635,24 +807,56 @@ bool PhysicsScene::create_ragdoll(std::uint64_t actor,
     if(!state->ragdoll_api->create(state->world,actor,parts.data(),
             static_cast<std::uint32_t>(parts.size())))
         throw state->module.error("Cannot construct Jolt ragdoll");
+    state->ragdoll_roles[actor]={parts.size(),UINT32_MAX};
     return true;
 }
 bool PhysicsScene::destroy_ragdoll(std::uint64_t actor) const {
     if(!state->ragdoll_api)return false;
+    stop_ragdoll_fixed_control(actor);
     if(!state->ragdoll_api->destroy(state->world,actor))
         throw state->module.error("Cannot release Jolt ragdoll");
+    state->ragdoll_roles.erase(actor);
     return true;
+}
+std::size_t PhysicsScene::ragdoll_part_count(std::uint64_t actor) const noexcept {
+    const auto it=state->ragdoll_roles.find(actor);
+    return it==state->ragdoll_roles.end()?0:it->second.parts;
+}
+bool PhysicsScene::set_ragdoll_camera_part(std::uint64_t actor,std::uint32_t part) const {
+    auto it=state->ragdoll_roles.find(actor);
+    if(it==state->ragdoll_roles.end()||part>=it->second.parts)return false;
+    it->second.camera=part;return true;
+}
+std::optional<Vector3> PhysicsScene::ragdoll_camera_position(std::uint64_t actor) const {
+    const auto it=state->ragdoll_roles.find(actor);
+    if(it==state->ragdoll_roles.end()||it->second.camera>=it->second.parts)return std::nullopt;
+    const auto pose=ragdoll_pose(actor,it->second.parts);
+    if(!pose)return std::nullopt;
+    const auto& p=(*pose)[it->second.camera].position;
+    if(!std::isfinite(p[0])||!std::isfinite(p[1])||!std::isfinite(p[2]))return std::nullopt;
+    return Vector3{p[0],p[1],p[2]};
 }
 std::optional<std::vector<NorthStarRagdollPartPose>>
 PhysicsScene::ragdoll_pose(std::uint64_t actor,std::size_t parts) const {
     if(!state->ragdoll_api)return std::nullopt;
     if(!actor ||parts<2 ||parts>NORTHSTARCPP_RAGDOLL_MAX_PARTS)
         throw std::invalid_argument("Invalid ragdoll pose request");
+    if(parts!=ragdoll_part_count(actor))
+        throw std::invalid_argument("Ragdoll pose part count mismatch");
     std::vector<NorthStarRagdollPartPose> result(parts);
     if(!state->ragdoll_api->read(state->world,actor,result.data(),
             static_cast<std::uint32_t>(result.size())))
         throw state->module.error("Cannot read Jolt ragdoll pose");
     return result;
+}
+bool PhysicsScene::ragdoll_impulse_at(std::uint64_t actor,std::uint32_t part,
+        Vector3 impulse,Vector3 point) {
+    if(!state->ragdoll_dynamics_api)return false;
+    float const j[3]={impulse.x,impulse.y,impulse.z};
+    float const p[3]={point.x,point.y,point.z};
+    if(!state->ragdoll_dynamics_api->impulse_at(state->world,actor,part,j,p))
+        throw state->module.error("Cannot apply local ragdoll impulse");
+    return true;
 }
 bool PhysicsScene::ragdoll_impulse(std::uint64_t actor,Vector3 impulse) {
     if(!state->ragdoll_api)return false;
@@ -800,7 +1004,8 @@ std::uint32_t PhysicsScene::terrain_resident_count() const noexcept {
 }
 void PhysicsScene::upsert_terrain_chunk(std::int32_t cx,std::int32_t cz,
     std::vector<Vector3> const& vertices,
-    std::vector<std::uint32_t> const& indices) {
+    std::vector<std::uint32_t> const& indices,
+    std::vector<std::uint32_t> const& material_ids) {
     if(!state->terrain_api)
         throw std::runtime_error("Physics provider lacks streamed terrain extension");
     if(vertices.size()<4||vertices.size()>16384||indices.size()<6||
@@ -816,10 +1021,14 @@ void PhysicsScene::upsert_terrain_chunk(std::int32_t cx,std::int32_t cz,
     for(auto const idx:indices)
         if(idx>=vertices.size())
             throw std::invalid_argument("Invalid terrain triangle index");
-    if(!state->terrain_api->upsert(state->world,cx,cz,xyz.data(),
-                                  std::uint32_t(vertices.size()),
-                                  indices.data(),std::uint32_t(indices.size())))
-        throw state->module.error("Physics provider terrain registration failed");
+    if(!material_ids.empty() && material_ids.size()!=indices.size()/3)
+        throw std::invalid_argument("Terrain material count must match triangles");
+    const auto nv=std::uint32_t(vertices.size()),ni=std::uint32_t(indices.size());
+    const bool ok=state->terrain_surface_api && !material_ids.empty()
+        ? state->terrain_surface_api->upsert(state->world,cx,cz,xyz.data(),nv,
+            indices.data(),ni,material_ids.data(),std::uint32_t(material_ids.size()))
+        : state->terrain_api->upsert(state->world,cx,cz,xyz.data(),nv,indices.data(),ni);
+    if(!ok)throw state->module.error("Physics provider terrain registration failed");
 }
 void PhysicsScene::remove_terrain_chunk(std::int32_t cx,std::int32_t cz) {
     if(!state->terrain_api)
@@ -873,6 +1082,19 @@ void PhysicsScene::add_static_mesh(std::vector<Vector3> const& vertices,
 #include "physics_player_root_motion.inc"
 #include "physics_ai_motor_bridge.inc"
 
+void PhysicsScene::enqueue_foot_plant(FootPlantEvent const& e) const {
+    if(e.actor==std::size_t(-1)||!e.position.valid()||!e.normal.valid()||
+       !e.forward.valid())return;
+    std::lock_guard lock(state->ground_probe_mutex);
+    if(state->foot_plant_events.size()>=64)state->foot_plant_events.pop_front();
+    state->foot_plant_events.push_back(e);
+}
+std::vector<FootPlantEvent> PhysicsScene::drain_foot_plants() {
+    std::lock_guard lock(state->ground_probe_mutex);
+    std::vector<FootPlantEvent> out(state->foot_plant_events.begin(),
+                                    state->foot_plant_events.end());
+    state->foot_plant_events.clear();return out;
+}
 std::uint64_t PhysicsScene::enqueue_ground_probe(Vector3 start,Vector3 end,
     std::uint32_t channel,std::size_t ignore_index) const {
     auto finite=[](Vector3 const& p) {
@@ -947,11 +1169,13 @@ math::RebaseParticipant PhysicsScene::make_world_rebase_participant() {
         std::deque<State::DeferredGroundProbe> pending;
         std::deque<std::pair<std::uint64_t,PhysicsGroundProbe>> completed;
         std::uint64_t fixed_tick=0;
+        std::map<uint64_t,endorphin::FixedController> fixed_ragdolls;
     };
     auto saved=std::make_shared<HostSnapshot>();
     saved->scene=state->snapshot;
     saved->poses=state->poses;
     saved->fixed_tick=completed_fixed_ticks();
+    saved->fixed_ragdolls=state->fixed_ragdolls;
     {
         std::lock_guard lock(state->ground_probe_mutex);
         saved->pending=state->ground_probe_pending;
@@ -988,6 +1212,16 @@ math::RebaseParticipant PhysicsScene::make_world_rebase_participant() {
             if(!api->apply(state->world,native.get(),
                            delta.x,delta.y,delta.z))return false;
             if(!ecs.apply(plan))return false;
+            for(auto& [actor,c]:state->fixed_ragdolls){
+                auto& step=c.step;
+                math::float3 d{float(delta.x),float(delta.y),float(delta.z)};
+                step.start+=d;step.goal+=d;step.entry_com+=d;
+                for(unsigned i=0;i<3;++i){
+                    const float v=i==0?d.x:i==1?d.y:d.z;
+                    step.site.origin[i]+=v;step.plan.target[i]+=v;
+                    for(auto& part:step.initial_pose)part.position[i]+=v;
+                }
+            }
             for(auto& object:state->snapshot.objects) {
                 object.position.x=float(double(object.position.x)+delta.x);
                 object.position.y=float(double(object.position.y)+delta.y);
@@ -1012,6 +1246,7 @@ math::RebaseParticipant PhysicsScene::make_world_rebase_participant() {
             return true;
         },
         [this,api,native,saved,ecs](math::RebasePlan const& plan) {
+            state->fixed_ragdolls=saved->fixed_ragdolls;
             state->snapshot=saved->scene;
             state->poses=saved->poses;
             ecs.rollback(plan);
@@ -1092,8 +1327,50 @@ void PhysicsScene::step(float seconds, float input_x, float input_z)
         }
         state->previous_wind_dt=dt;
     }
-    if (!state->api.step(state->world, seconds, input_x, input_z))
-        throw state->module.error("Cannot update physics world");
+    const bool fixed_control=!state->fixed_ragdolls.empty();
+    if(fixed_control&&!set_fixed_callback([](void* context,float dt){
+        auto& self=*static_cast<PhysicsScene*>(context);
+        for(auto& [actor,c]:self.state->fixed_ragdolls){
+            if(c.done)continue;
+            auto phase=c.step.phase;
+            auto old_servo=c.servo;auto support=c.has_support;
+            bool ok=false;
+            try{ok=c.tick(self,actor,dt);}catch(...){ok=false;}
+            if(old_servo!=c.servo)
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.endorphin.step] fixed_tick=%llu load_servo=%u\n",
+                    static_cast<unsigned long long>(c.ticks),unsigned(c.servo));
+            if(phase!=c.step.phase)
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.endorphin.step] fixed_tick=%llu phase=%u lift=%.3f impulse=%.4f stable=%.3f\n",
+                    static_cast<unsigned long long>(c.ticks),unsigned(c.step.phase),c.step.peak_lift,c.step.landing_impulse,c.step.stable_time);
+            if(!support&&c.has_support)
+                northstarcpp::diagnostics::console::logf("[INFO] [engine.endorphin.balance] fixed support tick=%llu\n",
+                    static_cast<unsigned long long>(c.ticks));
+            if(!ok){
+                try{c.stop(self,actor);}catch(...){c.done=true;}
+                if(c.integrity_abort)northstarcpp::diagnostics::console::logf(
+                    "[WARN] [engine.endorphin.integrity] physical constraint error; powered step stopped at tick=%llu\n",
+                    static_cast<unsigned long long>(c.ticks));
+                if(c.audit_available)northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.endorphin.joint_audit] ticks=%llu max_anchor_m=%.6f max_limit_rad=%.6f max_target_rad=%.6f anchor_part=%u limit_part=%u\n",
+                    static_cast<unsigned long long>(c.ticks),c.max_anchor_error,c.max_limit_error,c.max_target_error,
+                    c.worst_anchor_part,c.worst_limit_part);
+                northstarcpp::diagnostics::console::logf(
+                    "[INFO] [engine.endorphin] phase=passive_muscles fixed_ticks=%llu elapsed=%.3f\n",
+                    static_cast<unsigned long long>(c.ticks),c.elapsed);
+            }
+        }
+    },this))throw std::runtime_error("Cannot install fixed ragdoll controller");
+    struct FixedReset {
+        PhysicsScene const& scene;bool active;
+        ~FixedReset(){if(active)(void)scene.set_fixed_callback(nullptr,nullptr);}
+    } reset{*this,fixed_control};
+    const bool step_ok=state->api.step(state->world, seconds, input_x, input_z)!=0;
+    if(fixed_control){
+        (void)set_fixed_callback(nullptr,nullptr);reset.active=false;
+    }
+    if(!step_ok)throw state->module.error("Cannot update physics world");
     auto const p1=debug_cost?std::chrono::steady_clock::now():p0;
     state->read_poses();
     // Dispatch Jolt pre-solve impact estimates once per completed frame,

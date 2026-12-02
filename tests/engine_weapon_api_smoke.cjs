@@ -36,7 +36,8 @@ const env={
     }}
 };
 vm.runInNewContext([
-    src("weapon/weapon.js"),src("weapon/catalog.js"),
+    src("weapon/profile_validation.js"),src("weapon/weapon.js"),
+    src("weapon/catalog.js"),
     src("weapon/stat_rules.js"),
     src("pickup/inventory.js"),src("player/inventory.js"),
     src("weapon/inventory.js"),src("weapon/damage.js"),

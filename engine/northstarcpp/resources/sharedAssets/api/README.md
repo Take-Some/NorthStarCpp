@@ -16,6 +16,105 @@ The engine's V8 loader resolves them into the current SDK context.
 Do not assume Node.js packages, CommonJS `require`, dynamic imports or
 general ECMAScript modules are available inside the runtime.
 
+## Start with one API and one script lifetime
+
+Use `API` to discover engine services and `API.Factory` to create or acquire
+objects. Named imports resolve to the same implementations:
+`API === Engine`, `API.scene === Scene`, and the compatibility alias
+`API.entity === API.scene`. Keep shared behavior in the engine service or in a
+registered project recipe; consumers supply options and reuse that implementation.
+
+| Task | Entry point |
+| --- | --- |
+| Scene, physics, navigation, audio and other services | `API.scene`, `API.physics`, `API.navigation`, `API.audio` |
+| Create an object or install a script | `API.Factory` |
+| Own a script's event subscriptions | `Script.listen(name, handler)` |
+| Schedule work on simulation time | `Script.after(seconds, callback)`, `Script.every(seconds, callback)` |
+| Clean up a resource with the script | `Script.own(resource)` |
+| Check an optional native feature | `API.capabilities.has(name)` or `API.capabilities.list()` |
+
+A complete root script can manage its subscriptions and timers without a
+separate collection of shutdown functions:
+
+```js
+import { API, Script } from "@northstar/engine";
+
+class WorldLogic extends Script {
+    start() {
+        this.listen("world.ready", () => {
+            API.logger.info("World is ready");
+        });
+        this.after(1, () => API.events.emit("world.ready"));
+        this.every(5, () => API.logger.debug("World logic is active"));
+        this.own(() => API.logger.info("World logic released"));
+    }
+}
+
+const world = API.Factory.script(WorldLogic);
+// Explicit early shutdown is also supported:
+// world.uninstall();
+```
+
+The native stop event performs the same cleanup automatically. A resource
+passed to `own()` more than once is released once per context, in reverse
+order of first registration. Resources can be cleanup functions or objects
+with `dispose()`, `cancel()`, `uninstall()` or `destroy()`.
+
+For declarative tooling, `Factory.create("script", {Type: WorldLogic})` uses
+the same creation method and preserves the script subclass in TypeScript.
+The `"entityScript"` recipe additionally takes an `entity` handle.
+Custom recipes use `Factory.register("project.name", callback)`; retain its
+registration with `this.own(registration)` when it belongs to a script.
+Disposing an old registration never removes a newer registration with the
+same name, including when both use the same callback.
+
+### Lifetime and error behavior
+
+- A script owns one installation context. A callback from an old installation
+  cannot update or uninstall a replacement installation of that instance.
+- Disposing a context prevents further work. Its script retires on the next
+  lifecycle event, or immediately when disposal happens inside a script callback.
+- Errors from script lifecycle callbacks and `Script.listen()` handlers are
+  reported and uninstall the affected script. Other scripts can continue.
+  Direct `Events.on()` handlers retain their caller-managed error behavior.
+- Teardown attempts all remaining releases even when an unsubscribe fails.
+  Explicit scope/script/clock teardown reports native cleanup failures after
+  draining; script-owned resource errors are reported without interrupting
+  the remaining cleanup. A failed logger cannot stop teardown.
+- Timers use finite, nonnegative simulation deltas. Long frames keep the script
+  installed, with catch-up limited to eight callbacks per repeating timer per
+  update. Nested scheduler updates do not advance the same tick again.
+- Advanced manual clock users can retain the function returned by
+  `Time.attach()` and invoke it to release that attachment. It is idempotent and
+  cannot release a newer clock generation. Normal scripts handle this automatically.
+
+`Capabilities.has()` recognizes declared capability names only. Unknown names
+return `false`; `Capabilities.require()` throws `EngineCapabilityError`.
+Use `Capabilities.list()` for discovery before choosing a provider-dependent path.
+The native bridge asks its owning host whether a method is actually registered;
+a callable V8 proxy alone does not establish availability. Discovery follows the
+same selected service, binding and alias rules as invocation, and observes
+registration changes immediately. The `audio.voices` capability additionally
+checks the selected provider's voice ABI support.
+
+The bundled host currently has no generic particle emitter, generic asset opener,
+channel-specific sphere sweep, or pause-voice implementation. Their capabilities
+(`particles.emit`, `assets.open`, `physics.sweepSphereChannel`, and
+`audio.pauseVoice`) report `false`. Optional facade calls reject or return their
+documented unavailable result before invoking an unbound method.
+
+### Helper types and runtime exports
+
+`PrefabInstance` describes the owned value returned by prefab creation.
+`VFXDecals`, `VFXExplosions`, `VFXFire`, `VFXParticles`, and `VFXWeather`
+describe the corresponding `VFX` subservices. These are type-only interfaces;
+use factory results and `VFX.decals`, `VFX.explosions`, `VFX.fire`,
+`VFX.particles`, or `VFX.weather` for runtime access.
+`EntityRootHandle` also represents non-owning authored visual roots, so a holder
+does not imply permission to destroy its underlying entity. Coordination members
+marked `@internal` are declared for engine integrations rather than ordinary game
+script entry points.
+
 ## Root render shader API
 
 Projects use `API.render.shaders` to discover/read shared engine shaders and project-owned `assets/shaders/*`. The shader catalog and source loader work even before renderer initialization.
@@ -453,6 +552,18 @@ All root scripts are **project-agnostic**. The UI root (`scripts/ui/UI.js`) and 
 From the NorthStarCpp root directory:
 
 ```powershell
+python tools/dev/generate_wardrobe_catalog.py --root engine/northstarcpp/resources/sharedAssets/api --verify
+python tools/dev/compose_northstar_bootstrap.py --root engine/northstarcpp/resources/sharedAssets/api
+python tools/dev/compose_northstar_bootstrap.py --root engine/northstarcpp/resources/sharedAssets/api --verify
+node tools/dev/audit_engine_api_contracts.cjs
+node tests/engine_api_event_timer_regression.cjs
+node tests/engine_api_script_lifetime_smoke.cjs
+node tests/engine_api_factory_ownership_smoke.cjs
+node tests/weapon_profile_validation_smoke.cjs
+node tests/engine_api_contract_freshness_smoke.cjs
+node tests/engine_api_contract_scanner_smoke.cjs
+python tests/test_wardrobe_catalog_emitter.py -v
+node tests/engine_api_lifecycle_smoke.cjs
 node tests/embedded_api_usability_smoke.cjs
 node tests/engine_api_factory_smoke.cjs
 node tests/ui_root_script_smoke.cjs
@@ -462,9 +573,44 @@ node tests/prefab_root_oop_smoke.cjs
 python tools/dev/generate_input_typings.py --check
 ```
 
+The contract audit first checks that the generated bootstrap matches its ordered
+manifest sources. Regenerate after editing a module; editing only the generated
+file is also rejected. The CMake SDK gates include the four lifecycle, factory
+ownership and source-freshness regressions above.
+
+For strict constructor-option and return-type checks, run:
+
+```powershell
+npm.cmd exec --yes --package=typescript@5.7.3 -- tsc --strict --noEmit --target ES2022 --moduleResolution node --lib ES2022 engine/northstarcpp/resources/sharedAssets/api/types/northstar-engine.d.ts tests/engine_api_factory_types_smoke.ts tests/engine_api_helper_types_smoke.ts
+```
+
+The focused `northstarcpp_embedded_engine_api_smoke` build target verifies that
+the compiled resource catalog matches the authored SDK bytes. Rebuild the player
+to ship changed embedded scripts in the game executable.
+
 Use the CMake target `northstarcpp_player` and the
 `northstarcpp_embedded_engine_api` CTest to verify the generated
 read-only catalog is present in the actual native runtime.
+
+The contract audit reads executable JavaScript references, active native binding
+sources and TypeScript members. Diagnostic text and type-only helpers are not
+runtime calls or named value exports. Optional extension contracts remain a
+separate category; unknown calls, incorrect native namespaces and missing guards
+fail verification.
+
+Run the native dispatcher and isolated Player integration gates with:
+
+```powershell
+cmake --build out/build --target northstarcpp_engine_api_native_runtime_smoke northstarcpp_player
+ctest --test-dir out/build -R "^northstarcpp_(engine_api_native_runtime|player_sdk_three_layer_runtime)$" --output-on-failure
+```
+
+The native regression uses real V8 and the embedded SDK to check discovery,
+binding changes, service overrides, events, timers, script ownership and reset.
+The Player gate creates its own temporary scene and scripts, queries real Jolt
+collision and Flecs state, and verifies startup/stop cleanup. It uses bounded
+synthetic SDK updates without a game window; visual rendering and frame pacing
+are covered by the renderer's separate tests.
 
 
 ## World pickups

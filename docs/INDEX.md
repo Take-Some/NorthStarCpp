@@ -41,44 +41,51 @@ Dated reports preserve historical evidence and are not current specifications.
 
 | Subject | Directory | Documents |
 | --- | --- | ---: |
-| AI / Navigation | [ai/](ai/) | 2 |
-| Animation / Characters | [animation/](animation/) | 30 |
-| Architecture / Core | [architecture/](architecture/) | 15 |
-| Assets / VFS / NSP | [assets/](assets/) | 18 |
-| Audio / NAC | [audio/](audio/) | 6 |
+| AI / Navigation | [ai/](ai/) | 3 |
+| Animation / Characters | [animation/](animation/) | 39 |
+| Architecture / Core | [architecture/](architecture/) | 22 |
+| Assets / VFS / NSP | [assets/](assets/) | 20 |
+| Audio / NAC | [audio/](audio/) | 8 |
 | Camera / Cinematics | [camera/](camera/) | 3 |
-| Editor / Tools | [editor/](editor/) | 51 |
-| Sky / Weather / TimeCycle | [environment/](environment/) | 13 |
-| Gameplay / Player / Weapons | [gameplay/](gameplay/) | 20 |
+| Characters | [characters/](characters/) | 3 |
+| Editor / Tools | [editor/](editor/) | 55 |
+| Sky / Weather / TimeCycle | [environment/](environment/) | 26 |
+| Gameplay / Player / Weapons | [gameplay/](gameplay/) | 21 |
 | Historical Archive | [history/](history/) | 2 |
-| Materials / Shaders | [materials/](materials/) | 16 |
-| Physics / Collisions | [physics/](physics/) | 9 |
+| Materials / Shaders | [materials/](materials/) | 25 |
+| Physics / Collisions | [physics/](physics/) | 15 |
 | Release / QA / Documentation | [release/](release/) | 21 |
-| Rendering / GPU | [rendering/](rendering/) | 39 |
+| Render | [render/](render/) | 7 |
+| Rendering / GPU | [rendering/](rendering/) | 43 |
+| Other reference | unclassified root files | 7 |
 | Scene | [scene/](scene/) | 2 |
 | Scripting / API | [scripting/](scripting/) | 47 |
-| UI / HUD | [ui/](ui/) | 6 |
+| UI / HUD | [ui/](ui/) | 11 |
 | Vehicles / Traffic | [vehicles/](vehicles/) | 12 |
 | VFX / Particles | [vfx/](vfx/) | 4 |
-| World / Scenes | [world/](world/) | 4 |
+| World / Scenes | [world/](world/) | 10 |
 
 ## Dated engineering reports and historical notes
 
 Reports remain intact for provenance and original QA data.
 Later findings do not retroactively overwrite earlier test evidence.
 
-### AI / Navigation (2)
+### AI / Navigation (3)
 
 - [NorthStarCpp Gameplay Framework — navigation, camera GPU and NPC acceptance](ai/GAMEPLAY_FRAMEWORK_NAVMESH_CAMERA_NPC_QA_2026-11-18.md)
 - [KaylaNightCity — NPC deformation and sliding diagnosis / repair](ai/NIGHTCITY_NPC_RUNTIME_SKIN_FIX_2026-11-18.md)
+- [NPC navigation and groups](ai/NPC_NAVIGATION_GROUPS.md)
 
-### Animation / Characters (30)
+### Animation / Characters (39)
 
 - [AbbyPistolDemo — ADS hand/grip sightline visibility](animation/ABBY_ADS_HAND_GRIP_VISIBILITY_2026-11-17.md)
 - [Abby: YCD animation inventory, physics events and play-mode integration](animation/ABBY_ANIMATIONS_PLAYER_ACTIONS_2026-11-18.md)
 - [Abby duplication and FPS remediation — NorthStarCpp (2026-11-16)](animation/ABBY_DUPLICATION_GPU_SKINNING_FIX_2026-11-16.md)
 - [Abby motion-derived gait speeds — NorthStarCpp (2026-11-18)](animation/ABBY_GAIT_MEASUREMENT_AND_MOTOR_CALIBRATION_2026-11-18.md)
+- [Abby native ICE reconstruction and grounded sole acceptance — 2026-11-22](animation/ABBY_ICE_DECODE_FOOT_CONTACT_QA_2026-11-22.md)
 - [Abby locomotion facing — NorthStarCpp 2026](animation/ABBY_MOVEMENT_FACING_2026-11-14.md)
+- [Abby animation transfer — NorthStar-native asset namespace](animation/ABBY_NORTHSTAR_TRANSFER_AND_NAMESPACE_2026-11-22.md)
+- [Abby animation sources and continuity — 2026-11-21](animation/ABBY_ORIGINAL_ICE_AND_TRANSITION_CONTINUITY_2026-11-21.md)
 - [AbbyPistolDemo — воспроизводимое исправление запуска](animation/ABBY_PISTOL_DEMO_LAUNCH_FIX_2026-11-17.md)
 - [AbbyPistolDemo — Vulkan floor near-plane and Deck repair](animation/ABBY_PISTOL_FLOOR_VULKAN_NEAR_CLIP_2026-11-18.md)
 - [Abby pistol socket / skinned-mesh basis fix](animation/ABBY_PISTOL_SOCKET_WORLD_BASIS_FIX_2026-11-17.md)
@@ -89,9 +96,15 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [Abby — two-hand pistol pose and first-person skinning correction](animation/ABBY_TWO_HAND_PISTOL_IK_2026-11-16.md)
 - [NorthStarCpp — Animation Graph v1 (2026-11-17)](animation/ANIMATION_GRAPH_ARCHITECTURE_2026-11-17.md)
 - [NorthStarCpp Animation — reference review and runtime optimization](animation/ANIMATION_REFERENCE_OPTIMIZATION_2026-11-17.md)
+- [Native BlendSpace2D, stride warping and moving-support locomotion](animation/BLENDSPACE_2D_SUPPORT_RELATIVE_2026-11-22.md)
 - [Canonical Skeleton / Weapon Grip / ADS — 2026-11-17](animation/CANONICAL_SKELETON_WEAPON_GRIP_2026-11-17.md)
 - [NorthStarCpp — Unified Character Prefab and Animation Manifests](animation/CHARACTER_PREFAB_MANIFEST_MIGRATION_2026-11-19.md)
+- [Endorphin: velocity-driven directional locomotion (2026-11-22)](animation/DIRECTIONAL_LOCOMOTION_ENDORPHIN_2026-11-22.md)
 - [Ellie native import — full-resolution texture and shading QA (2026-11-17)](animation/ELLIE_FULLRES_QUALITY_2026-11-17.md)
+- [NorthStar Endorphin — locomotion and animation-driven facing (2026-11-21)](animation/ENDORPHIN_ANIMATION_MOTION_2026-11-21.md)
+- [Endorphin: Native YCD Foot Contacts / Grounded IK (2026-11-21)](animation/ENDORPHIN_FOOT_CONTACTS_2026-11-21.md)
+- [Endорфин — Player lifecycle (2026-11-21)](animation/ENDORPHIN_PLAYER_LIFECYCLE_2026-11-21.md)
+- [Endorphin — Native Ragdoll and Foot-Sole QA (2026-11-21)](animation/ENDORPHIN_RAGDOLL_AND_SOLE_QA_2026-11-21.md)
 - [NorthStarCpp — Grounded Locomotion / Look-at / Vehicle IK](animation/GROUNDED_LOCOMOTION_POSTURE_IK_2026-11-17.md)
 - [Native animation -> NorthStarCpp YCD conversion and integration](animation/native_animation_ycd_integration_2026-11-18.md)
 - [Native Skeletal Model Pipeline — 2026-11-15](animation/NATIVE_SKELETAL_MODEL_PIPELINE_2026-11-15.md)
@@ -105,28 +118,36 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [TLOU2 Remastered — оригинальные анимации перезарядки Эбби](animation/TLOU2R_ABBY_PISTOL_RELOAD_SOURCE_2026-11-19.md)
 - [The Last of Us Part II Remastered — локальное извлечение анимаций Элли и Айзека](animation/TLOU2R_ELLIE_ISAAC_NATIVE_ANIMATIONS_2026-11-18.md)
 
-### Architecture / Core (15)
+### Architecture / Core (22)
 
+- [NorthStar Engine — Native Modular Character Appearance (0.8.0-alpha)](architecture/CHARACTER_MODULAR_APPEARANCE.md)
 - [NorthStarCpp: Single Canonical Core Math Foundation](architecture/CORE_MATH_FOUNDATION_2026-11-20.md)
 - [NorthStarCpp — Core Math Migration P0/P1](architecture/CORE_MATH_MIGRATION_P0_P1_2026-11-20.md)
 - [NorthStarCpp BugTrap — Windows crash reporting](architecture/CRASH_REPORTING.md)
 - [NorthStarCpp — ECS Provider and Scene Ownership](architecture/FLECS_ECS.md)
 - [NorthStarCpp — GTA V Source Architecture: Capability Gap Audit](architecture/GTAV_REFERENCE_GAP_AUDIT_2026-11-19.md)
+- [NorthStarCpp legacy retirement — 2026-11-23](architecture/LEGACY_RETIREMENT_2026-11-23.md)
 - [NorthStarCpp — `engine.logger` (ABI 1)](architecture/LOGGER.md)
+- [NorthStarCpp: P0 runtime World Origin × Streaming/Physics × Frame Task Graph](architecture/P0_FRAME_PUBLICATION_GATE_2026-11-20.md)
+- [NorthStarCpp — CharacterMotor migration and safe World Origin runtime boundary](architecture/P0_MOTOR_MIGRATION_WORLD_ORIGIN_RUNTIME_2026-11-20.md)
+- [NorthStarCpp — P0 Physics and V8 Spatial Runtime Validation](architecture/P0_PHYSICS_SCRIPT_RUNTIME_VALIDATION_2026-11-20.md)
 - [NorthStarCpp — P0 Runtime Coordination, 2026-11-20](architecture/P0_RUNTIME_COORDINATION_IMPLEMENTATION_2026-11-20.md)
+- [NorthStarCpp P0 — SimulationClock, ECS Rebase and Unified Resource Lifecycle Foundation](architecture/P0_SIMULATION_CLOCK_ECS_REBASE_RESOURCE_LIFECYCLE_2026-11-20.md)
 - [NorthStarCpp — engine.perlin (ABI 1)](architecture/PERLIN_API.md)
 - [Perlin Integration — Sky, Clouds, World, JSON Bridge](architecture/PERLIN_INTEGRATION.md)
 - [NorthStarCpp — Place Actors Panel / Scene Camera & Light Entities](architecture/PLACE_ACTORS_PANEL_2026-11-16.md)
+- [NorthStarCpp vs GTA V/RAGE — architecture transfer decisions](architecture/RAGE_NORTHSTAR_IMPLEMENTATION_DECISIONS_2026-11-20.md)
 - [NorthStarCpp vs GTA V / RAGE — Evidence-Based Architecture Gap Matrix](architecture/RAGE_VS_NORTHSTAR_GAP_ANALYSIS_2026-11-20.md)
 - [NorthStarCpp — Startup Diagnostics and Boot Report](architecture/STARTUP_DIAGNOSTICS_AND_BOOT_REPORT_2026-11-15.md)
 - [NorthStarCpp — Workspace Migration Wave 1](architecture/WORKSPACE_MIGRATION_WAVE1_2026-11-20.md)
 - [NorthStarCpp — Workspace Migration Wave 2](architecture/WORKSPACE_MIGRATION_WAVE2_2026-11-20.md)
 - [NorthStarCpp — Workspace Navigation and Ownership](architecture/WORKSPACE_NAVIGATION.md)
 
-### Assets / VFS / NSP (18)
+### Assets / VFS / NSP (20)
 
 - [NorthStarCpp — Asset Streaming performance and NEF8 decoder stabilization](assets/ASSET_STREAMING_STABILITY_AND_PERFORMANCE_2026-11-14.md)
 - [GPU Asset Residency P0 — NorthStarCpp](assets/GPU_ASSET_RESIDENCY_P0_2026-11-20.md)
+- [KaylaNightCity P0 — Player and Asset Pipeline diagnostics](assets/KAYLANIGHTCITY_P0_DIAGNOSTICS_2026-11-22.md)
 - [NorthStarCpp Native Model Pipeline — 2026-11-14](assets/NATIVE_MODEL_PIPELINE_2026-11-14.md)
 - [P0: NEF8 catalog parallel indexing + Qt Editor scene-parent QA](assets/NEF8_CATALOG_P0_PARALLEL_QA_2026-11-16.md)
 - [NEF8 Scene ListFile v2 — implementation and QA](assets/NEF8_SCENE_V2_QA_2026-11-14.md)
@@ -136,6 +157,7 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — Frame Builder, RuntimeServices, DDC and Tasks](assets/NORTHSTAR_FRAME_RUNTIME_DDC_TASKS_2026-11-17.md)
 - [NorthStarCpp — immutable NSP publication and Editor VFS hot-swap](assets/NSP_VERSIONED_HOT_SWAP_2026-11-19.md)
 - [NorthStarCpp — Recoverable Asset Source Failures](assets/RECOVERABLE_ASSET_SOURCE_FAILURES_2026-11-14.md)
+- [NorthStar sharedAssets — layout audit and migration (2026-11-23)](assets/SHARED_ASSETS_LAYOUT_2026-11-23.md)
 - [NorthStarCpp shared asset layout and source/runtime ownership](assets/SHARED_ASSETS_ORGANIZATION_2026-11-19.md)
 - [NorthStarCpp — audit of sharedAssets runtime relationships (2026-11-19)](assets/SHARED_ASSETS_RUNTIME_API_AUDIT_2026-11-19.md)
 - [NorthStarCpp — static OBJ mesh pipeline (initial P1 milestone)](assets/STATIC_MESH_OBJ_PIPELINE.md)
@@ -144,13 +166,15 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp VFS, sharedAssets, and project scripts](assets/VFS_SHARED_ASSETS.md)
 - [NorthStarCpp — World Surface Texturing Integration](assets/WORLD_SURFACES_YTD_INTEGRATION_2026-11-14.md)
 
-### Audio / NAC (6)
+### Audio / NAC (8)
 
 - [NorthStar: root events and player footsteps](audio/AUDIO_EVENTS_FOOTSTEPS_2026-11-15.md)
 - [engine.audio — extensible provider foundation (2026-11-15)](audio/AUDIO_PROVIDER_FOUNDATION_2026-11-15.md)
 - [NorthStar — Player footsteps/V8 acceptance (2026-11-15)](audio/FOOTSTEPS_RUNTIME_ACCEPTANCE_2026-11-15.md)
+- [NorthStar — Local GTA V weather audio integration](audio/GTAV_WEATHER_AUDIO_LOCAL_IMPORT.md)
 - [Footsteps NAC — NEF8 migration, 2026-11-15](audio/NAC_FOOTSTEPS_IMPORT_2026-11-15.md)
 - [Pistol audio import — XVAG -> NEF8/NAC (2026-11-16)](audio/PISTOL_AUDIO_NAC_IMPORT_2026-11-16.md)
+- [NorthStar — causal, scene-owned spatial sound](audio/SCENE_CAUSAL_SPATIAL_AUDIO_2026-11-23.md)
 - [Weapon muzzle, translucent VFX and physical casing contacts — 2026-11-17](audio/WEAPON_MUZZLE_GPU_CASING_AUDIO_2026-11-17.md)
 
 ### Camera / Cinematics (3)
@@ -159,7 +183,13 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [Camera Director 2.2 — Physics, World Partition and Qt Camera Studio](camera/CAMERA_DIRECTOR_STREAMING_PRESETS_QT_2026-11-15.md)
 - [Native Camera 2.1 — Stabilization and Gameplay Motion](camera/CAMERA_MOTION_MODERNIZATION_2026-11-15.md)
 
-### Editor / Tools (51)
+### Characters (3)
+
+- [CP77 Appearance QA — 2026-11-26](characters/CP77_APPEARANCE_PRODUCTION_QA_2026-11-26.md)
+- [NorthStar CP77 Mass Appearance Import — 2026-11-26](characters/CP77_MASS_APPEARANCE_IMPORT_2026-11-26.md)
+- [NorthStar — CP77 wardrobe expansion and head-look parity (2026-11-26)](characters/CP77_WARDROBE_HEAD_LOOK_2026-11-26.md)
+
+### Editor / Tools (55)
 
 - [NorthStar Qt Editor — Text Document Tabs / IntelliSense / GLSL](editor/ASSET_BROWSER_CODE_EDITOR_PHASE2_2026-11-16.md)
 - [Asset Browser PNG relocation and YMT/YCD entry icons](editor/ASSET_BROWSER_ICON_RELOCATION_AND_NEF8_ENTRIES_2026-11-15.md)
@@ -182,6 +212,7 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp Qt Editor — UX Phase 2 (UE-style workflows)](editor/EDITOR_UX_UE53_PHASE2_2026-11-18.md)
 - [NorthStarCpp Qt Editor — UE 5.3.2 UX alignment](editor/EDITOR_UX_UE53_REFERENCE_2026-11-18.md)
 - [Editor VFS Session Manager — 2026-11-18](editor/EDITOR_VFS_SESSION_MANAGER_2026-11-18.md)
+- [NorthStarCpp — Editor Workflow QA (2026-11-28)](editor/EDITOR_WORKFLOW_QA_2026-11-28.md)
 - [NorthStarCpp — Qt Editor Workspace](editor/EDITOR_WORKSPACE.md)
 - [NorthStarCpp 0.6.2 — Frame Loop, Viewport and Qt Project Browser Optimization](editor/FRAME_VIEWPORT_QT_PROJECT_BROWSER_OPTIMIZATION_2026-11-17.md)
 - [NorthStarCpp — Project Browser Provider Selection](editor/NORTHSTAR_PROJECT_BROWSER_PROVIDER_SELECTION_2026-11-15.md)
@@ -204,6 +235,9 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [Qt Editor — Scrollable Details | Properties Dock](editor/QT_INSPECTOR_SCROLL_DOCK_2026-11-15.md)
 - [NorthStarCpp — Runtime/Qt Editor decomposition, second phase](editor/RUNTIME_EDITOR_BOOTSTRAP_WIN32_FRAME_QT_SPLIT_2026-11-16.md)
 - [NorthStarCpp scene parity — sector telemetry, portal culling, Qt Outliner](editor/SCENE_PARITY_SECTOR_TELEMETRY_PORTAL_OUTLINER_2026-11-17.md)
+- [NorthStar Cinematic Studio Intro — 2026-11-24](editor/STARTUP_CINEMATIC_STUDIO_INTRO_2026-11-24.md)
+- [NorthStar Startup Timeline Authoring V2](editor/STARTUP_TIMELINE_AUTHORING_V2_2026-11-24.md)
+- [NorthStar — Startup Timeline Visual Editor](editor/STARTUP_TIMELINE_VISUAL_EDITOR_2026-11-24.md)
 - [NorthStarCpp — Unreal Engine 5.3.2 Tooling Gap Analysis](editor/TOOLS_UNREAL53_COMPARISON_2026-11-18.md)
 - [NorthStarCpp Editor — P0 Mixed Details, Vulkan/D3D12 hardware QA, PIE Step](editor/UE532_EDITOR_P0_MIXED_PIE_STEP_HARDWARE_2026-11-15.md)
 - [NorthStarCpp Qt Editor — UE5.3.2 parity P0/P2 implementation progress](editor/UE532_EDITOR_P0_P2_PROGRESS_2026-11-15.md)
@@ -213,7 +247,7 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [World Outliner — Compact UE-style Qt Panel](editor/WORLD_OUTLINER_QT_COMPACT_2026-11-15.md)
 - [World Outliner — UE-inspired Qt Editor (2026-11-15)](editor/WORLD_OUTLINER_UNREAL_STYLE_2026-11-15.md)
 
-### Sky / Weather / TimeCycle (13)
+### Sky / Weather / TimeCycle (26)
 
 - [NorthStarCpp — Cloud temporal infrastructure, Vulkan per-fragment fog, GPU QA](environment/CLOUD_TEMPORAL_HISTORY_FOG_PARITY_2026-11-18.md)
 - [NorthStarCPP — Engine Sky API (initial implementation)](environment/ENGINE_SKY_API_2026-11-17.md)
@@ -222,20 +256,34 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — Shared Environment Texture Import](environment/ENVIRONMENT_SHARED_TEXTURE_IMPORT_2026-11-19.md)
 - [NorthStarCpp — TimeCycle Production Foundation: Environment Volumes](environment/ENVIRONMENT_VOLUMES_TIMECYCLE_2026-11-18.md)
 - [NorthStarCpp — GPU Sky Atmosphere, per-frame uniforms and Vulkan asynchronous capture](environment/GPU_SKY_ATMOSPHERE_AND_VULKAN_CAPTURE_2026-11-17.md)
+- [Sea of Dunes — Final Signature](environment/SEA_OF_DUNES_FINAL_SIGNATURE_2026-11-24.md)
+- [Sea of Dunes — MAIN cinematic, local Release deployment](environment/SEA_OF_DUNES_MAIN_CINEMATIC_2026-11-24.md)
 - [NorthStarCpp 0.7.2 — Cloud Rendering Upgrade](environment/SKY_CLOUD_VFX_0_7_2_2026-11-18.md)
 - [NorthStarCpp — Engine Sky movement, scattering and shader QA](environment/SKY_DYNAMICS_SHADER_QA_2026-11-17.md)
+- [NorthStar Engine — audio-synchronized startup logo](environment/STARTUP_AUDIO_REACTIVE_LOGO_2026-11-23.md)
+- [Startup Cinematic V3 — 2026-11-24](environment/STARTUP_CINEMATIC_V3_2026-11-24.md)
+- [Startup Cinematic V4 — 2026-11-24](environment/STARTUP_CINEMATIC_V4_2026-11-24.md)
+- [Startup Cinematic V5 — Single Shot — 2026-11-24](environment/STARTUP_CINEMATIC_V5_2026-11-24.md)
+- [Startup Cinematic V6 — Stable Logo Motion](environment/STARTUP_CINEMATIC_V6_2026-11-24.md)
+- [Cinematic V6 local Release deployment — 2026-11-24](environment/STARTUP_CINEMATIC_V6_RELEASE_2026-11-24.md)
+- [Cinematic V7 — musical score and spatial lighting](environment/STARTUP_CINEMATIC_V7_2026-11-24.md)
+- [Cinematic V8.1 — optical balance and readability](environment/STARTUP_CINEMATIC_V8_2026-11-24.md)
+- [NorthStar Engine — declarative startup logos](environment/STARTUP_LOGO_JSON_SCHEMA_2026-11-23.md)
+- [NorthStarCpp — Startup Timeline Sequencer](environment/STARTUP_TIMELINE_SEQUENCER_2026-11-24.md)
 - [NorthStarCpp — TimeCycle production milestone implementation and QA](environment/TIMECYCLE_MILESTONE_IMPLEMENTATION_QA_2026-11-19.md)
 - [NorthStarCpp — TimeCycle production QA (2026-11-19)](environment/TIMECYCLE_PRODUCTION_QA_2026-11-19.md)
 - [Vulkan sky / weapon particle first-shot hitch — 17 November 2026](environment/VULKAN_SKY_FX_PARITY_2026-11-17.md)
+- [Weather & VFX integration — 23 November 2026](environment/WEATHER_GPU_P0_P1_2026-11-23.md)
 - [NorthStarCpp 0.7.2 — Weather Surfaces and Atmospheric Rendering P1](environment/WEATHER_SURFACES_RENDERGRAPH_P1_2026-11-19.md)
 
-### Gameplay / Player / Weapons (20)
+### Gameplay / Player / Weapons (21)
 
 - [NorthStarCpp — shared script weapon ballistics (2026-11-17)](gameplay/CORE_SCRIPT_WEAPON_BALLISTICS_2026-11-17.md)
 - [WolvenKit / Cyberpunk 2077 — Pistol VFX analysis](gameplay/CYBERPUNK_PISTOL_FX_INTEGRATION_2026-11-17.md)
 - [Engine.Weapon — weapon subsystem](gameplay/ENGINE_WEAPON_API_2026-11-18.md)
 - [NorthStarCpp — Engine-owned weapon lifecycle (2026-11-17)](gameplay/ENGINE_WEAPON_CONTROLLER_2026-11-17.md)
 - [NorthStar: First Person Protocol — Player Framework game migration](gameplay/FIRST_PERSON_PROTOCOL_MIGRATION_2026-11-16.md)
+- [NorthStar First Playable Runtime — integration gate](gameplay/FIRST_PLAYABLE_RUNTIME_GATE_2026-11-20.md)
 - [NorthStarCpp 0.4.0 — Release QA Build and FPS Test Project](gameplay/FPS_DIST_QA_BUILD_2026-11-14.md)
 - [NorthStarCpp 0.4.0 — FPS QA acceptance (2026-11-14)](gameplay/FPS_RELEASE_QA_2026-11-14.md)
 - [NorthStarCpp: Gameplay Framework Phase 2 — 2026-11-18](gameplay/GAMEPLAY_FRAMEWORK_RUNTIME_PHASE2_2026-11-18.md)
@@ -257,26 +305,35 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — Historic Scene V2 Quick Start (Archived)](history/START_HERE_SCENE_V2_ARCHIVE_2026-11-18.md)
 - [NorthStar C++ — Vehicle subsystem / Jolt integration](history/VEHICLE_SYSTEM_2026-11-15_SNAPSHOT.md)
 
-### Materials / Shaders (16)
+### Materials / Shaders (25)
 
 - [NorthStarCpp Qt Editor — Material assignment and authoring](materials/EDITOR_MATERIAL_ASSIGNMENT_2026-11-14.md)
 - [NorthStarCpp Qt Editor: native geometry and material repair](materials/EDITOR_NATIVE_MESH_MATERIAL_REPAIR_2026-11-15.md)
 - [NorthStarCpp 2026 — Real GPU Materials, UV and PBR Integration](materials/GPU_PBR_MATERIAL_INTEGRATION_2026-11-14.md)
+- [NorthStarCpp — Hardware per-material draw timestamps](materials/MATERIAL_BATCH_GPU_TIMING_2026-11-22.md)
+- [NorthStar Material Editor — UE 5.3.2 comparison, 2026-11-23](materials/MATERIAL_EDITOR_UE53_PARITY_2026_11_23.md)
+- [NorthStar Material Editor — Unreal Engine 5.3.2 functional reference](materials/MATERIAL_EDITOR_UE53_REFERENCE_2026-11-22.md)
 - [NorthStar Material Editor — unified visual workflow (2026-11-16)](materials/MATERIAL_EDITOR_VISUAL_WORKSPACE_2026-11-16.md)
 - [NorthStarCpp — Material Functions, asynchronous shader variants and persistent PSO cache](materials/MATERIAL_FUNCTIONS_ASYNC_SHADER_PSO_CACHE_QA_2026-11-15.md)
+- [NorthStar Material Graph / GPU parity, P1 increment — 2026-11-22](materials/MATERIAL_GRAPH_GPU_PARITY_2026-11-22.md)
+- [NorthStar Material Graph / GPU Preview P0 increment](materials/MATERIAL_GRAPH_GPU_PIPELINE_P0_2026-11-22.md)
+- [NorthStarCpp Material Graph — Optimization and GPU Profiling](materials/MATERIAL_GRAPH_OPTIMIZATION_GPU_QA_2026-11-22.md)
+- [NorthStarCpp — Material Graph SSA/CSE compiler](materials/MATERIAL_GRAPH_SSA_CSE_2026-11-22.md)
 - [NorthStarCpp — typed Material Graph and character asset namespace](materials/MATERIAL_GRAPH_TYPED_CHARACTER_NAMESPACE_QA_2026-11-15.md)
 - [MT28 native YMAT identity restoration — QA record](materials/MT28_YMAT_IDENTITY_RESTORATION_2026-11-18.md)
+- [NorthStarCpp Native GPU Multilayer Materials — 2026-11-21](materials/NATIVE_GPU_MULTILAYER_2026-11-21.md)
 - [Physics Material ID — Jolt per-triangle surfaces (2026-11-15)](materials/PHYSICS_SURFACE_MATERIALS_JOLT_2026-11-15.md)
 - [NorthStarCpp Qt Editor — Material Sphere Picker](materials/QT_EDITOR_MATERIAL_SPHERE_PICKER_2026-11-14.md)
 - [NorthStarCpp Material Editor 3.0 — implementation and QA](materials/QT_MATERIAL_EDITOR_3_2026-11-15.md)
 - [NorthStarCpp Material Editor 3.0 — P0 Acceptance and Preview Studio Key Light](materials/QT_MATERIAL_EDITOR_P0_QA_PREVIEW_LIGHT_2026-11-15.md)
 - [NorthStarCpp Qt Material Graph Editor — first authoring milestone](materials/QT_MATERIAL_GRAPH_EDITOR_2026-11-14.md)
 - [NorthStarCpp — Material Graph 2.0 and native GPU Material Preview](materials/QT_MATERIAL_GRAPH_V2_GPU_PREVIEW_2026-11-15.md)
+- [RED4 MultilayerMask import adapter (2026-11-21)](materials/RED4_MASKLIST_INTEROP_2026-11-21.md)
 - [NorthStarCpp — P0 Async GPU Object Picking & Material Graph Editor](materials/UE532_EDITOR_ASYNC_GPU_PICK_MATERIAL_GRAPH_2026-11-16.md)
 - [NorthStarCpp — YMAT kind 30 loading and Win32 error dialog stabilization](materials/YMAT_KIND30_AND_DIALOG_STORM_FIX_2026-11-14.md)
 - [NorthStarCpp — Editable Native YMAT Libraries QA](materials/YMAT_MULTI_ENTRY_EDITABLE_MATERIAL_EDITOR_QA_2026-11-15.md)
 
-### Physics / Collisions (9)
+### Physics / Collisions (15)
 
 - [NorthStarCpp — Character self-collision, Abby grip and weapon attachment](physics/ABBY_SELF_COLLISION_GRIP_2026-11-17.md)
 - [Camera-versus-player collision regression — 2026-11-18](physics/CAMERA_OWNER_COLLISION_2026-11-18.md)
@@ -284,9 +341,15 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — UE-style advanced collision authoring](physics/EDITOR_COLLISION_UE_STYLE_ADVANCED_2026-11-15.md)
 - [NorthStarCpp — V-HACD Auto Convex и Collision Response Matrix](physics/EDITOR_COLLISION_VHACD_RESPONSE_MATRIX_2026-11-15.md)
 - [NorthStarCpp — Collider Authoring and Wireframe (2026-11-15)](physics/EDITOR_COLLISION_WIREFRAME_PREFABS_2026-11-15.md)
+- [Endorphin geometry and balance](physics/ENDORPHIN_GEOMETRY_BALANCE.md)
+- [Endorphin physical step execution (experimental)](physics/ENDORPHIN_PHYSICAL_STEP.md)
+- [Endorphin indexed rig profile v1](physics/ENDORPHIN_RIG_PROFILE_V1.md)
+- [Endorphin solved contacts and load-aware coordination](physics/ENDORPHIN_SOLVED_CONTACTS.md)
+- [Endorphin whole-body coordination](physics/ENDORPHIN_WHOLE_BODY_COORDINATION.md)
 - [Jolt Physics — NorthStarCpp](physics/JOLT_PHYSICS.md)
 - [KaylaNightCity native Jolt first-frame crash fix — NorthStarCpp 0.6.1](physics/KAYLANIGHTCITY_JOLT_TEMP_ALLOCATOR_CRASH_FIX_0_6_1_2026-11-16.md)
 - [NorthStarCpp 0.6.2 — PhysicsScene streaming / allocation optimization](physics/PHYSICS_RESIDENCY_RUNTIME_OPTIMIZATION_2026-11-17.md)
+- [Player Motor — Stop Before Direction Change](physics/PLAYER_STOP_BEFORE_DIRECTION_CHANGE_2026-11-22.md)
 
 ### Release / QA / Documentation (21)
 
@@ -312,9 +375,22 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — UE 5.3.2 architecture and performance audit](release/UE532_NORTHSTAR_PERFORMANCE_STABILITY_2026-11-17.md)
 - [Windows FileInfo / VERSIONINFO for NorthStar Binaries](release/WINDOWS_FILEINFO_ALL_BINARIES_2026-11-15.md)
 
-### Rendering / GPU (39)
+### Render (7)
+
+- [NorthStarCpp renderer: built-in shader and C++ system refactor](render/BUILTIN_SHADERS_REFACTOR_2026-11-21.md)
+- [NorthStarCpp — CSM, engine.sky, GPU picking, Vulkan command lifetime](render/CSM_SKY_PICK_LIFECYCLE_QA_2026-11-21.md)
+- [NorthStarCpp — Native PCSS Soft Shadows (Vulkan + D3D12)](render/PCSS_SHADOWS_VULKAN_D3D12_2026-11-21.md)
+- [NorthStarCpp — renderer(10).zip reference and GPU acceptance](render/RENDERER10_GBUFFER_HIZ_REFERENCE_AUDIT_2026-11-21.md)
+- [Renderer(8) reference audit and NorthStarCpp rendering iteration](render/RENDERER8_GBUFFER_PCSS_OPTIMIZATION_2026-11-21.md)
+- [Vulkan Landscape shadows — implementation and QA (2026-11-20)](render/VULKAN_LANDSCAPE_SHADOWS_2026-11-20.md)
+- [Vulkan GPU Sky Material Graph — undeclared gpu_sky fix](render/VULKAN_SKY_MATERIAL_GLSL_FIX_2026-11-21.md)
+
+### Rendering / GPU (43)
 
 - [NorthStar Cinematic Sequencer + Native GPU Acceptance](rendering/CINEMATIC_SEQUENCER_GPU_QA_2026-11-16.md)
+- [Cyberpunk D3D12 hot-path — 2026-11-21](rendering/CYBERPUNK_D3D12_HOTPATH_2026-11-21.md)
+- [NorthStarCpp — Cyberpunk performance QA (2026-11-21)](rendering/CYBERPUNK_FPS_HOTPATH_2026-11-21.md)
+- [NorthStarCpp — Cyberpunk scene streaming and renderer load profiling](rendering/CYBERPUNK_SCENE_STREAMING_PERFORMANCE_2026-11-21.md)
 - [NorthStarCpp Renderer — D3D11/D3D12 Monolith Decomposition](rendering/D3D11_D3D12_RENDERER_DECOMPOSITION_2026-11-15.md)
 - [Direct3D 12 native provider — integration and verification](rendering/D3D12_RENDER_PROVIDER_2026-11-14.md)
 - [NorthStarCpp Qt Editor — Engine GPU Viewport and ECS Component Inspector](rendering/EDITOR_GPU_VIEWPORT_ECS_COMPONENTS_2026-11-14.md)
@@ -350,6 +426,7 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp GPU Picking v2 — ECS Entity IDs, Vulkan/D3D12](rendering/UE532_EDITOR_GPU_PICKING_ENTITY_ABI_V2_2026-11-16.md)
 - [NorthStarCpp Qt Editor — P0 Details / GPU hardware continuation](rendering/UE532_EDITOR_P0_DETAILS_GPU_ITERATION_2026-11-15.md)
 - [NorthStarCpp — independently compiled Viewport::draw](rendering/VIEWPORT_DRAW_SEPARATE_TU_2026-11-17.md)
+- [Vulkan material near-plane clipping regression — 2026-11-21](rendering/VULKAN_MATERIAL_NEAR_PLANE_CLIPPING_FIX_2026-11-21.md)
 - [NorthStarCpp — Win32/Viewport decomposition and native CPU/GPU profile](rendering/WINDOW_VIEWPORT_DECOMPOSITION_GPU_PROFILE_2026-11-17.md)
 - [NorthStarCpp D3D12 — CSM/PSSM and HDR Postprocessing Acceptance](rendering/ZF_RENDERER_CSM_HDR_2026-11-15.md)
 - [NorthStarCpp Renderer — ZF/RAGE Renderer Migration](rendering/ZF_RENDERER_TRANSFER_2026-11-14.md)
@@ -409,12 +486,17 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — типизированные домены ScriptRuntime](scripting/WINDOW_SCRIPT_DOMAIN_INTERFACES_2026-11-17.md)
 - [NorthStarCpp — Scene / ECS / Camera capability refactor](scripting/WINDOW_SCRIPT_SCENE_ECS_CAMERA_CAPABILITIES_2026-11-17.md)
 
-### UI / HUD (6)
+### UI / HUD (11)
 
+- [CEF final GPU capture + timestamp acceptance — 2026-11-20](ui/CEF_GPU_CAPTURE_TIMESTAMPS_QA_2026-11-20.md)
+- [CEF HTML/CSS integration — 2026-11-20](ui/CEF_HTML_CSS_INTEGRATION_2026-11-20.md)
+- [NorthStarCpp — CEF Player/Qt World Outliner integration (2026-11-20)](ui/CEF_PLAYER_OUTLINER_INTEGRATION_2026-11-20.md)
+- [CEF GPU Player / embedded PIE input QA — 2026-11-20](ui/CEF_PLAYER_PIE_INPUT_QA_2026-11-20.md)
 - [NorthStarCpp CEF 150 — development integration / production gap](ui/CEF_PROVIDER_ACCEPTANCE_2026-11-20.md)
 - [NorthStarCpp — Qt Icon and UI Resources in NSP](ui/NSP_UI_RESOURCES.md)
 - [NorthStarCpp — .nui convergence: legacy FPS, hot reload and canvas](ui/NUI_CONVERGENCE_FPS_HOTRELOAD_CANVAS_2026-11-17.md)
 - [NorthStar UI XML v3 — format and implementation](ui/NUI_XML_V3_SPEC_2026-11-17.md)
+- [Qt development shell / CEF game UI — 2026-11-20](ui/QT_DEV_SHELL_CEF_GAME_UI_INPUTS_2026-11-20.md)
 - [NorthStarCpp — project-owned UI assets, schema v2 and authoring editor](ui/UI_ASSET_PIPELINE_V2_2026-11-17.md)
 - [NorthStarCpp: UI Document assets (.nui)](ui/UI_DOCUMENT_ASSETS_2026-11-17.md)
 
@@ -440,83 +522,71 @@ Later findings do not retroactively overwrite earlier test evidence.
 - [NorthStarCpp — VFX reference audit / weapon particles (2026-11-18)](vfx/VFX_WEAPON_REFERENCE_PARITY_2026-11-18.md)
 - [NorthStarCpp Weather VFX — 2026-11-19](vfx/WEATHER_VFX_VFX3_REFERENCE_2026-11-19.md)
 
-### World / Scenes (4)
+### World / Scenes (10)
 
 - [NorthStarCpp — NEF8 Scene V2 Binary Compatibility](world/BINARY_SCENES.md)
+- [NorthStar Landscape Brush Parity (UE 5.3.2, 2026-11-20)](world/LANDSCAPE_BRUSH_PARITY_UE532_2026-11-20.md)
+- [NorthStar — Landscape Entity workflow (implementation checkpoint)](world/LANDSCAPE_ENTITY_WORKFLOW_2026-11-20.md)
+- [NorthStar Sculpt: no height changes — root-cause fix (2026-11-20)](world/LANDSCAPE_SCULPT_FIX_2026-11-20.md)
+- [NorthStar Landscape Mode — UE 5.3.2 parity ledger](world/LANDSCAPE_UE53_MANAGE_PARITY_2026-11-20.md)
 - [NorthStarCpp — physical world pickups and hover prompts (2026-11-18)](world/PHYSICAL_WORLD_PICKUPS_2026-11-18.md)
 - [NorthStarCpp: typed scene lights (Point, Spot, Directional, Sky)](world/SCENE_LIGHT_ACTORS_2026-11-17.md)
 - [Scene architecture and persistence: targeted optimization — 2026-11-17](world/SCENE_REFERENCE_COMPACT_INDEX_IDEMPOTENT_SAVE_2026-11-17.md)
+- [NorthStar Terrain & Landscape Authoring — 2026-11-20](world/TERRAIN_LANDSCAPE_AUTHORING_2026-11-20.md)
+- [Unreal Engine 5.3.2 Landscape source review → NorthStar Landscape design](world/UE532_LANDSCAPE_SOURCE_REVIEW_2026-11-20.md)
 
-## Project, engine and tool documentation (66)
+### Other reference (7)
+
+- [NorthStar Material Editor — async GPU readback and 256-node QA](MATERIAL_EDITOR_ASYNC_READBACK_STRESS_2026-11-23.md)
+- [NorthStar Material Editor: GPU Node Preview Scheduler](MATERIAL_EDITOR_GPU_NODE_SCHEDULER_2026-11-23.md)
+- [NorthStar Material Editor vs Unreal Engine 5.3.2](MATERIAL_EDITOR_UE53_PARITY_2026-11-22.md)
+- [NorthStar Material Editor — follow-up on UE 5.3.2 parity](MATERIAL_EDITOR_UE53_PROGRESS_2026-11-23.md)
+- [NorthStar Pack (.nsp)](NORTHSTAR_PAK.md)
+- [Проверка ориентации оружия, muzzle и ADS (23.11.2026)](WEAPON_PRESENTATION_BASIS_2026-11-23.md)
+- [Weather wind GPU integration (NorthStar 0.8 alpha)](weather_wind_gpu_integration.md)
+
+## Project, engine and tool documentation (38)
 
 These retain their own ownership; their contents are not reproduced here.
 
-### Projects (55)
+### Projects (18)
 
-- [Projects/AbbyPistolDemo/docs/FPS_VIEWMODEL_ACCEPTANCE_2026-11-16.md](../Projects/AbbyPistolDemo/docs/FPS_VIEWMODEL_ACCEPTANCE_2026-11-16.md)
-- [Projects/AbbyPistolDemo/README.md](../Projects/AbbyPistolDemo/README.md)
-- [Projects/CharacterSwitchLab/README.md](../Projects/CharacterSwitchLab/README.md)
-- [Projects/KaylaNightCity/docs/CYBERPUNK_2077_MAIN_MENU_INK_REFERENCE_2026-11-17.md](../Projects/KaylaNightCity/docs/CYBERPUNK_2077_MAIN_MENU_INK_REFERENCE_2026-11-17.md)
-- [Projects/KaylaNightCity/docs/ELLIE_ISAAC_NPC_WORLD_2026-11-18.md](../Projects/KaylaNightCity/docs/ELLIE_ISAAC_NPC_WORLD_2026-11-18.md)
-- [Projects/KaylaNightCity/docs/ELLIE_ISAAC_RETARGET_WALK_FIX_2026-11-18.md](../Projects/KaylaNightCity/docs/ELLIE_ISAAC_RETARGET_WALK_FIX_2026-11-18.md)
-- [Projects/KaylaNightCity/docs/FULL_BUTTON_RGBA_GLITCH_2026-11-16.md](../Projects/KaylaNightCity/docs/FULL_BUTTON_RGBA_GLITCH_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/HOLOGRAPHIC_REDRAW_2026-11-16.md](../Projects/KaylaNightCity/docs/HOLOGRAPHIC_REDRAW_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/HOLOGRAPHIC_UI_INTERFERENCE_2026-11-16.md](../Projects/KaylaNightCity/docs/HOLOGRAPHIC_UI_INTERFERENCE_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/MENU_CLICK_REGRESSION_FIX_2026-11-17.md](../Projects/KaylaNightCity/docs/MENU_CLICK_REGRESSION_FIX_2026-11-17.md)
-- [Projects/KaylaNightCity/docs/MENU_INTERMITTENT_GLITCH_ENGINE_VERSION_2026-11-16.md](../Projects/KaylaNightCity/docs/MENU_INTERMITTENT_GLITCH_ENGINE_VERSION_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/MENU_VISUAL_STYLE_2026-11-16.md](../Projects/KaylaNightCity/docs/MENU_VISUAL_STYLE_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/MENU_YTD_CONTENT_BROWSER_FIX_2026-11-16.md](../Projects/KaylaNightCity/docs/MENU_YTD_CONTENT_BROWSER_FIX_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/NPC_ANIMATION_SKY_RUNTIME_FIX_2026-11-18.md](../Projects/KaylaNightCity/docs/NPC_ANIMATION_SKY_RUNTIME_FIX_2026-11-18.md)
-- [Projects/KaylaNightCity/docs/ORIGINAL_MT28_IMPORT.md](../Projects/KaylaNightCity/docs/ORIGINAL_MT28_IMPORT.md)
-- [Projects/KaylaNightCity/docs/PROJECT_MAIN_MENU.md](../Projects/KaylaNightCity/docs/PROJECT_MAIN_MENU.md)
-- [Projects/KaylaNightCity/docs/PROJECT_OWNED_MENU_SHADERS_2026-11-16.md](../Projects/KaylaNightCity/docs/PROJECT_OWNED_MENU_SHADERS_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/TACTILE_MENU_PRESS_2026-11-17.md](../Projects/KaylaNightCity/docs/TACTILE_MENU_PRESS_2026-11-17.md)
-- [Projects/KaylaNightCity/docs/UI_AUDIO_NAC_2026-11-16.md](../Projects/KaylaNightCity/docs/UI_AUDIO_NAC_2026-11-16.md)
-- [Projects/KaylaNightCity/docs/VEHICLE_FLEET_2026-11-19.md](../Projects/KaylaNightCity/docs/VEHICLE_FLEET_2026-11-19.md)
-- [Projects/KaylaNightCity/migration/story/ambient_traffic_import.md](../Projects/KaylaNightCity/migration/story/ambient_traffic_import.md)
-- [Projects/KaylaNightCity/migration/story/coach_highway101_terminal_route_and_paint_status.md](../Projects/KaylaNightCity/migration/story/coach_highway101_terminal_route_and_paint_status.md)
-- [Projects/KaylaNightCity/migration/story/mt28_complete_source_transfer_2026-11-11.md](../Projects/KaylaNightCity/migration/story/mt28_complete_source_transfer_2026-11-11.md)
-- [Projects/KaylaNightCity/migration/story/mt28_seat_collision_and_spawn_stability_status.md](../Projects/KaylaNightCity/migration/story/mt28_seat_collision_and_spawn_stability_status.md)
-- [Projects/KaylaNightCity/migration/story/newviso_original_road_material_status.md](../Projects/KaylaNightCity/migration/story/newviso_original_road_material_status.md)
-- [Projects/KaylaNightCity/migration/story/night_highway_101_arrival_lighting_status.md](../Projects/KaylaNightCity/migration/story/night_highway_101_arrival_lighting_status.md)
-- [Projects/KaylaNightCity/migration/story/nightcity_render_flicker_stabilization_2026-11-11.md](../Projects/KaylaNightCity/migration/story/nightcity_render_flicker_stabilization_2026-11-11.md)
-- [Projects/KaylaNightCity/migration/story/NPC_CYBERPUNK_MIGRATION.md](../Projects/KaylaNightCity/migration/story/NPC_CYBERPUNK_MIGRATION.md)
-- [Projects/KaylaNightCity/migration/story/reversed_z_integration_validation_2026-11-11.md](../Projects/KaylaNightCity/migration/story/reversed_z_integration_validation_2026-11-11.md)
-- [Projects/KaylaNightCity/migration/story/reversed_z_migration_2026-11-11.md](../Projects/KaylaNightCity/migration/story/reversed_z_migration_2026-11-11.md)
-- [Projects/KaylaNightCity/migration/story/road_surface_lane_link_audit.md](../Projects/KaylaNightCity/migration/story/road_surface_lane_link_audit.md)
-- [Projects/KaylaNightCity/migration/story/road_transfer_2026-11-11.md](../Projects/KaylaNightCity/migration/story/road_transfer_2026-11-11.md)
-- [Projects/KaylaNightCity/migration/story/road_transport_source_status_2026-11-10.md](../Projects/KaylaNightCity/migration/story/road_transport_source_status_2026-11-10.md)
-- [Projects/KaylaNightCity/migration/story/traffic_navigation_2026-11-10.md](../Projects/KaylaNightCity/migration/story/traffic_navigation_2026-11-10.md)
-- [Projects/KaylaNightCity/migration/story/vehicle_navigation_a_to_b_and_road_rules.md](../Projects/KaylaNightCity/migration/story/vehicle_navigation_a_to_b_and_road_rules.md)
-- [Projects/KaylaNightCity/migration/story/z_fighting_systemic_render_fix_2026-11-11.md](../Projects/KaylaNightCity/migration/story/z_fighting_systemic_render_fix_2026-11-11.md)
-- [Projects/KaylaNightCity/prefabs/README.md](../Projects/KaylaNightCity/prefabs/README.md)
-- [Projects/KaylaNightCity/README.md](../Projects/KaylaNightCity/README.md)
-- [Projects/MovingCitiesPrototype/docs/ASSET_RESEARCH_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/ASSET_RESEARCH_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/ASYNC_TERRAIN_SUSPENSION_FLOATING_ORIGIN_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/ASYNC_TERRAIN_SUSPENSION_FLOATING_ORIGIN_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/BASTION_DISAPPEARANCE_KINEMATIC_FIX_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/BASTION_DISAPPEARANCE_KINEMATIC_FIX_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/BASTION_VISUAL_REWORK_V2_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/BASTION_VISUAL_REWORK_V2_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/CITY_COMPOUND_COLLISION_DRIVE_2026-11-18.md](../Projects/MovingCitiesPrototype/docs/CITY_COMPOUND_COLLISION_DRIVE_2026-11-18.md)
-- [Projects/MovingCitiesPrototype/docs/CITYROOT_ENGINE_VEHICLE_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/CITYROOT_ENGINE_VEHICLE_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/NATIVE_RENDER_FIX_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/NATIVE_RENDER_FIX_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/PROCEDURAL_INFINITE_WASTELAND_2026-11-17.md](../Projects/MovingCitiesPrototype/docs/PROCEDURAL_INFINITE_WASTELAND_2026-11-17.md)
-- [Projects/MovingCitiesPrototype/docs/STABLE_PASSENGER_CARRIER_SYNC_2026-11-18.md](../Projects/MovingCitiesPrototype/docs/STABLE_PASSENGER_CARRIER_SYNC_2026-11-18.md)
-- [Projects/MovingCitiesPrototype/migration/pre_bastion_silhouette_v2_20261117/README.md](../Projects/MovingCitiesPrototype/migration/pre_bastion_silhouette_v2_20261117/README.md)
-- [Projects/MovingCitiesPrototype/migration/pre_procedural_terrain_20261117/README.md](../Projects/MovingCitiesPrototype/migration/pre_procedural_terrain_20261117/README.md)
-- [Projects/MovingCitiesPrototype/migration/pre_rustsea_native_art_20261117/README.md](../Projects/MovingCitiesPrototype/migration/pre_rustsea_native_art_20261117/README.md)
-- [Projects/MovingCitiesPrototype/migration/pre_world_drive_20261117/README.md](../Projects/MovingCitiesPrototype/migration/pre_world_drive_20261117/README.md)
-- [Projects/MovingCitiesPrototype/README.md](../Projects/MovingCitiesPrototype/README.md)
-- [Projects/NorthStarFirstPersonPlatform/prefabs/README.md](../Projects/NorthStarFirstPersonPlatform/prefabs/README.md)
-- [Projects/NorthStarFirstPersonPlatform/README.md](../Projects/NorthStarFirstPersonPlatform/README.md)
-- [Projects/VehicleSystemsTest/docs/ORIGINAL_TRAFFIC_SIGNALS_2026-11-19.md](../Projects/VehicleSystemsTest/docs/ORIGINAL_TRAFFIC_SIGNALS_2026-11-19.md)
+- [Projects/AbbyPistolDemo/docs/FPS_VIEWMODEL_ACCEPTANCE_2026-11-16.md](../../Projects/AbbyPistolDemo/docs/FPS_VIEWMODEL_ACCEPTANCE_2026-11-16.md)
+- [Projects/AbbyPistolDemo/README.md](../../Projects/AbbyPistolDemo/README.md)
+- [Projects/ActionRPG_NorthStar/migration/README.md](../../Projects/ActionRPG_NorthStar/migration/README.md)
+- [Projects/ActionRPG_NorthStar/migration/ue58_workcopy/README.md](../../Projects/ActionRPG_NorthStar/migration/ue58_workcopy/README.md)
+- [Projects/ActionRPG_NorthStar/README.md](../../Projects/ActionRPG_NorthStar/README.md)
+- [Projects/ActionRPG_UE5-main/README.md](../../Projects/ActionRPG_UE5-main/README.md)
+- [Projects/CityPedestrianLab/README.md](../../Projects/CityPedestrianLab/README.md)
+- [Projects/CyberpunkRendererBenchmark/README.md](../../Projects/CyberpunkRendererBenchmark/README.md)
+- [Projects/JacksonReconstruction/README.md](../../Projects/JacksonReconstruction/README.md)
+- [Projects/NPCTrainingYard/README.md](../../Projects/NPCTrainingYard/README.md)
+- [Projects/SeaOfDunes/backups/pre_player_20261124_093201/README.md](../../Projects/SeaOfDunes/backups/pre_player_20261124_093201/README.md)
+- [Projects/SeaOfDunes/backups/pre_v2_20261124_090520/README.md](../../Projects/SeaOfDunes/backups/pre_v2_20261124_090520/README.md)
+- [Projects/SeaOfDunes/README.md](../../Projects/SeaOfDunes/README.md)
+- [Projects/VehicleSystemsTest/docs/LIVING_ROADS_PHASE1_2026-11-22.md](../../Projects/VehicleSystemsTest/docs/LIVING_ROADS_PHASE1_2026-11-22.md)
+- [Projects/VehicleSystemsTest/docs/ORIGINAL_TRAFFIC_SIGNALS_2026-11-19.md](../../Projects/VehicleSystemsTest/docs/ORIGINAL_TRAFFIC_SIGNALS_2026-11-19.md)
+- [Projects/VehicleSystemsTest/README.md](../../Projects/VehicleSystemsTest/README.md)
+- [Projects/WindFoliageLab/README.md](../../Projects/WindFoliageLab/README.md)
+- [Projects/WindFoliageLab/SURFACE_TEXTURES.md](../../Projects/WindFoliageLab/SURFACE_TEXTURES.md)
 
-### engine (6)
+### engine (15)
 
+- [engine/northstarcpp/builtInShaders/README.md](../engine/northstarcpp/builtInShaders/README.md)
+- [engine/northstarcpp/docs/audio/REAL_THUNDER_PROPAGATION_2026-11-23.md](../engine/northstarcpp/docs/audio/REAL_THUNDER_PROPAGATION_2026-11-23.md)
 - [engine/northstarcpp/docs/VFX_REFERENCE_PARITY.md](../engine/northstarcpp/docs/VFX_REFERENCE_PARITY.md)
+- [engine/northstarcpp/docs/weather/RAIN_COLLISION_SURFACE_INTEGRATION_2026-11-23.md](../engine/northstarcpp/docs/weather/RAIN_COLLISION_SURFACE_INTEGRATION_2026-11-23.md)
+- [engine/northstarcpp/docs/weather/RPF9_WEATHER_REFERENCE_IMPORT_2026-11-23.md](../engine/northstarcpp/docs/weather/RPF9_WEATHER_REFERENCE_IMPORT_2026-11-23.md)
+- [engine/northstarcpp/docs/weather/WIND_INTERACTIONS_SOURCE_AUDIT_2026-11-23.md](../engine/northstarcpp/docs/weather/WIND_INTERACTIONS_SOURCE_AUDIT_2026-11-23.md)
+- [engine/northstarcpp/modules/render/README.md](../engine/northstarcpp/modules/render/README.md)
 - [engine/northstarcpp/modules/ui/cef/README.md](../engine/northstarcpp/modules/ui/cef/README.md)
 - [engine/northstarcpp/resources/sharedAssets/api/core/MODULES.md](../engine/northstarcpp/resources/sharedAssets/api/core/MODULES.md)
 - [engine/northstarcpp/resources/sharedAssets/api/README.md](../engine/northstarcpp/resources/sharedAssets/api/README.md)
 - [engine/northstarcpp/resources/sharedAssets/api/ui/README.md](../engine/northstarcpp/resources/sharedAssets/api/ui/README.md)
+- [engine/northstarcpp/resources/sharedAssets/audio/weather/README.md](../engine/northstarcpp/resources/sharedAssets/audio/weather/README.md)
 - [engine/northstarcpp/resources/sharedAssets/characters/README.md](../engine/northstarcpp/resources/sharedAssets/characters/README.md)
+- [engine/northstarcpp/resources/sharedAssets/characters/SKELETON_REGISTRY.md](../engine/northstarcpp/resources/sharedAssets/characters/SKELETON_REGISTRY.md)
+- [engine/northstarcpp/resources/sharedAssets/README.md](../engine/northstarcpp/resources/sharedAssets/README.md)
 
 ### tests (1)
 

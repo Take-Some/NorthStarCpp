@@ -472,25 +472,54 @@ declare module "@northstar/engine" {
         position: Vector3;
     }
 
+    export type NavigationFormation = "column" | "pairs" | "wedge";
+    export interface NavigationGroup {
+        /** Stable scene ID of the current leader; changes on leader removal. */
+        readonly leader:string;
+        /** Ordered, distinct followers, excluding the leader. */
+        readonly followers:ReadonlyArray<string>;
+        readonly formation:NavigationFormation;
+        readonly spacing:number;
+    }
+    export interface NavigationStatus {
+        readonly state:"idle" | "waiting" | "moving" | "blocked" | "arrived" | "paused";
+        readonly hasGoal:boolean;
+        readonly partial:boolean;
+        readonly waypointIndex:number;
+        readonly waypointCount:number;
+        readonly goal:Readonly<Vector3> | null;
+    }
     export class Navigation {
         static available():boolean;
+        /** Assign a movement goal; a follower leaves its group. */
         static moveTo(entity:string | Entity | AuthoredEntityHandle,
             destination:Vector3):boolean;
+        /** Stop movement; a follower leaves its group. */
         static stop(entity:string | Entity | AuthoredEntityHandle):boolean;
-        /** Replace the ordered followers, or pass [] to disband the group. */
+        /** Replace the ordered followers, or pass [] to disband this leader's group.
+         * Members of another group must leave it explicitly before joining. */
         static setGroup(leader:string | Entity | AuthoredEntityHandle,
             followers:ReadonlyArray<string | Entity | AuthoredEntityHandle>,
-            options?:{formation?:"column"|"pairs"|"wedge",spacing?:number}):boolean;
+            options?:{formation?:NavigationFormation,spacing?:number}):boolean;
+        /** Query by leader or follower; returns null when ungrouped. */
+        static getGroup(entity:string | Entity | AuthoredEntityHandle):NavigationGroup | null;
+        /** Remove one member. Removing the leader promotes the first remaining follower. */
+        static removeFromGroup(entity:string | Entity | AuthoredEntityHandle):boolean;
+        /** Disband the group containing this leader or follower. */
+        static disbandGroup(entity:string | Entity | AuthoredEntityHandle):boolean;
+        /** Inspect the native planner/motor state without starting navigation work. */
+        static status(entity:string | Entity | AuthoredEntityHandle):NavigationStatus;
+        /** Whether a movement goal is active, including planning or blocked states. */
         static isMoving(entity:string | Entity | AuthoredEntityHandle):boolean;
     }
 
     export class Events {
         static available(): boolean;
         static on(event: "environment.wind.changed"|"environment.wind.gust",
-                  callback: (payload: SkyWindEvent) => void): () => void;
-        static on(event: string, callback: (payload: any) => void): () => void;
+                  callback: (payload: SkyWindEvent) => void): () => boolean;
+        static on(event: string, callback: (payload: any) => void): () => boolean;
         static off(event: string, callback: (payload: any) => void): boolean;
-        static once(event: string, callback: (payload: any) => void): () => void;
+        static once(event: string, callback: (payload: any) => void): () => boolean;
         static emit(event: string, payload?: unknown): number;
         /** Queue a payload by reference for explicit flush. Returns false when 256 events are pending. */
         static enqueue(event: string, payload?: unknown, priority?: number): boolean;
@@ -660,8 +689,38 @@ declare module "@northstar/engine" {
         /** Validate and restore source paths, maintaining the same actor ID. */
         restore(index:number,payload:string):string;
     }
+    export interface PopulationPreset { readonly id:string; readonly prefab:string; readonly model:string; readonly slots:Readonly<Record<string,string>>; readonly rig:string; readonly graph:string; readonly candidate:boolean; }
+    export type WardrobeCategory = "Head"|"Hair"|"UpperBody"|"LowerBody"|"Footwear"|"Headwear"|"Eyewear"|"Neckwear"|"InnerTop"|"Outerwear";
+    export interface WardrobeOptions { seed?:number; rig?:string; includeCandidates?:boolean; }
+    export interface WardrobeItem {
+        readonly id:string; readonly category:WardrobeCategory;
+        readonly model:string; readonly rig:string; readonly candidate:boolean;
+    }
+    export interface WardrobeLook {
+        readonly id:string; readonly rig:string; readonly prefab:string; readonly model:string;
+        readonly items:Readonly<Partial<Record<WardrobeCategory,string|null>>>;
+        readonly layers:Readonly<{inner:string|null;outer:string|null}>;
+        readonly coverage:Readonly<{policy:string;visibleSkin:readonly string[];hiddenRawBody:boolean}>|null;
+        readonly slots:Readonly<Partial<Record<"Head"|"Hair"|"UpperBody"|"LowerBody"|"Footwear"|"Accessories",string>>>;
+        readonly candidate:boolean; readonly visualVerified:false;
+    }
+    export interface CharacterWardrobe {
+        list(category?:WardrobeCategory):readonly WardrobeItem[];
+        generate():WardrobeLook;
+    }
+    export interface CharacterPopulation {
+        readonly capacity:number; readonly size:number;
+        nextPreset():PopulationPreset;
+        nextLook():WardrobeLook|PopulationPreset;
+        spawn(position:Vector3,options?:{collision?:boolean}):Readonly<{actor:Entity;preset:string;rig:string;look:WardrobeLook|PopulationPreset}>;
+        setMotion(actor:Entity,options?:{speed?:number;action?:""|"relaxed"|"upstairs"|"downstairs"|"upslope"|"downslope"|"start"|"stop"|"left"|"right"}):void;
+        despawn(actor:Entity):boolean;
+        clear():void;
+    }
     export class Character {
         static readonly appearance: AppearanceComponentAPI;
+        static createPopulation(options?: WardrobeOptions & {randomize?:boolean}): CharacterPopulation;
+        static createWardrobe(options?:WardrobeOptions):CharacterWardrobe;
         static createController(options: CharacterOptions): CharacterController;
         static readonly Controller:
             (new (options: CharacterOptions) => CharacterController) | null;
@@ -669,22 +728,31 @@ declare module "@northstar/engine" {
         static on(action: CharacterAction | "action",
             handler:(event: CharacterActionEvent)=>void):()=>boolean;
     }
+    export type EndorphinState = "idle" | "walk" | "run" | "sprint" |
+        "jumping" | "falling" | "landingSoft" | "landingMedium" |
+        "landingHard" | "obstacleBrace" | "crouchIdle";
     export class Endorphin {
         constructor(locomotion?: CharacterOptions["locomotion"],
             tuning?:CharacterTuning, initialHeading?:number);
         readonly heading:number;
+        /** Select the landing reaction from native impact/fall measurements. */
+        land(options?:{impactSpeed?:number;fallDistance?:number}):void;
+        static canProbe():boolean;
+        /** Test support below the actor; ignore its scene index when supplied. */
+        static probeSupport(position:Vector3,index?:number):boolean;
+        /** Resolve an authored label for a supported locomotion/reaction state. */
+        static animationLabel(state:EndorphinState,states?:CharacterStates|null):string;
         react(event:Pick<CharacterActionEvent,"action"> &
             Partial<Pick<CharacterActionEvent,"impactSpeed"|"fallDistance">>):void;
         sample(position:Vector3, deltaTime:number,
             options?:{motion?:(CharacterMotionInput & {crouched?:boolean})|null;
                       probeGround?:()=>boolean}): {
-                state:"idle"|"walk"|"run"|"sprint"|"jumping"|"falling"|
-                    "landingSoft"|"landingMedium"|"landingHard"|
-                    "obstacleBrace"|"crouchIdle";
+                state:EndorphinState;
                 gait:"idle"|"walk"|"run"|"sprint";
-                phase:"idle"|"starting"|"moving"|"stopping"|
+                phase:"idle"|"starting"|"moving"|"stopping"|"braking"|
                     "takeoff"|"airborne"|"reacting";
                 heading:number;
+                travelHeading:number;
                 direction:{x:number;z:number};
                 speed:number;
                 airborne:boolean;
@@ -817,10 +885,15 @@ declare module "@northstar/engine" {
         collision?: boolean;
     }
 
-    export class PrefabInstance {
+    /** Non-owning view of a living actor root, including authored visuals. */
+    export interface EntityRootHandle {
+        readonly root: Entity | AuthoredEntityHandle;
+        readonly alive: boolean;
+    }
+    /** Type of a result from Prefab.instantiate/Factory.prefab; no named runtime constructor. */
+    export interface PrefabInstance extends EntityRootHandle {
         readonly root: Entity;
         readonly entities: readonly Entity[];
-        readonly alive: boolean;
         destroy(): number;
     }
 
@@ -949,34 +1022,42 @@ declare module "@northstar/engine" {
         readonly backend:string; readonly particles:number; readonly decals:number;
     }
     /** Shared skeletal visual controller for an authored Scene V3 child mesh. */
-    export class PlayerCharacterVisual extends Script {}
-    export class VFXExplosions {
-        static emit(options:{position:Vector3;radius?:number;intensity?:number}):boolean;
+    export class PlayerCharacterVisual extends Script {
+        /** Existing authored visual or owned prefab root; null while unavailable. */
+        readonly holder:EntityRootHandle|null;
     }
-    export class VFXFire {
-        static start(options:{
+    /** Type-only shape of VFX.explosions; use the VFX namespace at runtime. */
+    export interface VFXExplosions {
+        emit(options:{position:Vector3;radius?:number;intensity?:number}):boolean;
+    }
+    /** Type-only shape of VFX.fire. */
+    export interface VFXFire {
+        start(options:{
             position:Vector3;radius?:number;lifetime?:number}):number;
-        static stop(handle:number):boolean;
+        stop(handle:number):boolean;
     }
-    export class VFXWeather {
-        static configure(options:{
+    /** Type-only shape of VFX.weather. */
+    export interface VFXWeather {
+        configure(options?:{
             type?:"clear"|"rain"|"snow";intensity?:number}):boolean;
-        static state():Readonly<{type:"clear"|"rain"|"snow";intensity:number}>;
+        state():Readonly<{type:"clear"|"rain"|"snow";intensity:number}>;
     }
-    export class VFXDecals {
-        static add(options:{position:Vector3;normal:Vector3;width?:number;
+    /** Type-only shape of VFX.decals. */
+    export interface VFXDecals {
+        add(options:{position:Vector3;normal:Vector3;width?:number;
             height?:number;lifetime?:number;materialId?:number}):number;
-        static remove(handle:number):boolean;
+        remove(handle:number):boolean;
     }
-    export class VFXParticles {
-        static stats():Readonly<VFXParticleStats>;
+    /** Type-only shape of VFX.particles. */
+    export interface VFXParticles {
+        stats():Readonly<VFXParticleStats>;
     }
     export class VFX {
-        static readonly explosions:typeof VFXExplosions;
-        static readonly fire:typeof VFXFire;
-        static readonly weather:typeof VFXWeather;
-        static readonly decals:typeof VFXDecals;
-        static readonly particles:typeof VFXParticles;
+        static readonly explosions:VFXExplosions;
+        static readonly fire:VFXFire;
+        static readonly weather:VFXWeather;
+        static readonly decals:VFXDecals;
+        static readonly particles:VFXParticles;
     }
     export class Particles {
         static available(effect?:string):boolean;
@@ -1157,6 +1238,10 @@ declare module "@northstar/engine" {
         patternYawRadians?: number;
     }
     export class WeaponEffects {
+        /** Normalize contact material metadata. Water returns null to suppress dry impacts. */
+        static surfaceFromHit(hit?:Readonly<Partial<PhysicsHit> & {
+            surface?:string;
+        }>|null):ImpactSurface|null;
         /** Resolve a native weapon-local casing port, falling back behind
          *  the muzzle when a firearm omits authored ejectionLocal metadata.
          *  Returns null only for explicit emitCasing:false. */
@@ -1268,7 +1353,7 @@ declare module "@northstar/engine" {
         }>>;
     }
     export interface WeaponInventoryOptions {
-        holder?:(()=>PrefabInstance|Entity|AuthoredEntityHandle|null|undefined)|null;
+        holder?:(()=>WeaponHolder|null|undefined)|null;
         controls?:(()=>{trigger:boolean;reload:boolean})|null;
         aim?:(()=>{eye?:Vector3;direction?:Vector3;mode?:"auto"|"sight"|"barrel"})|null;
         onHit?:((event:unknown)=>void)|null;
@@ -1397,11 +1482,14 @@ declare module "@northstar/engine" {
         apply():string|boolean;
         dispose():boolean;
     }
+    export type WeaponHolder = Entity | AuthoredEntityHandle | EntityRootHandle;
     export class WeaponController extends Script {
+        /** Currently equipped player-driven controller, or null. */
+        static readonly activePlayer:WeaponController|null;
         constructor(options?: {
             profile?: (()=>WeaponProfile|null|undefined)|null;
             playerDriven?:boolean|null;
-            holder?: (()=>PrefabInstance|Entity|AuthoredEntityHandle|null|undefined)|null;
+            holder?: (()=>WeaponHolder|null|undefined)|null;
             /** Explicit input source for NPC/AI, no keyboard read is performed. */
             controls?: (()=>{trigger:boolean;reload:boolean})|null;
             aim?: (()=>{eye?:Vector3;direction?:Vector3;mode?:"auto"|"sight"|"barrel"})|null;
@@ -1506,6 +1594,12 @@ declare module "@northstar/engine" {
         mount(): this; unmount(): this; dispose(): void;
         setTransient(id: string, changes: Record<string, string | boolean | number>): this;
         setText(id: string, text: string): this; setProgress(id: string, fraction: number): this; }
+    /** Constructor contract for the registered root authoring implementation. */
+    export interface UIRootConstructor {
+        new (layer?:string,options?:WorldUiOptions & {
+            entityId?:string;target?:"screen"|"world";
+        }):UIRoot;
+    }
     /** V8-controlled per-DOM-element GPU material, using CEF layout geometry. */
     export interface UiShaderMaterialDefinition {
         id:string;
@@ -1520,21 +1614,16 @@ declare module "@northstar/engine" {
         set(id:string,values:Partial<Omit<UiShaderMaterialDefinition,"id">>):this;
         dispose():void;
     }
-    /** Native GPU-composited effect selectors owned by one HTML panel. */
-    export interface UIShaderMaterialBinding {
-        set(id:string,parameters:{
-            effect?:"none"|"glow"|"scan"|"phosphor";
-            strength?:number;radius?:number;tint?:string;opacity?:number;
-        }):UIShaderMaterialBinding;
-        dispose():void;
-        readonly count:number;
-    }
+    /** Compatibility spelling of the same GPU material binding shape. */
+    export type UIShaderMaterialBinding = UiShaderMaterialBinding;
     export class UI {
+        /** Register the root authoring implementation once, before creating roots. */
+        static registerRoot(RootType:UIRootConstructor):void;
+        /** @internal Called by UIRoot.dispose() to remove asset tracking. */
+        static releaseAssetRoot(root:UIRoot):boolean;
         /** Binds CEF layout rectangles to Vulkan UI shader material uniforms. */
-        static bindShaderMaterials(root:UIRoot,panelId:string,definitions:readonly {
-            id:string;effect?:"none"|"glow"|"scan"|"phosphor";
-            strength?:number;radius?:number;tint?:string;opacity?:number;
-        }[]):Readonly<UIShaderMaterialBinding>;
+        static bindShaderMaterials(root:UIRoot,panelId:string,
+            definitions:readonly UiShaderMaterialDefinition[]):Readonly<UiShaderMaterialBinding>;
         static viewportSize(): {width: number; height: number} | null;
         static setTitle(title: string): void;
         static createRoot(layer?: string): UIRoot;
@@ -1547,9 +1636,6 @@ declare module "@northstar/engine" {
             shaderSpirv?:string;
         }): UIRoot;
         /** Poll local HTML/CSS source edits in development. */
-        /** Bind up to 12 HTML DOM elements to Vulkan GPU material uniforms. */
-        static bindShaderMaterials(root:UIRoot,panelId:string,
-            definitions:UiShaderMaterialDefinition[]):UiShaderMaterialBinding;
         static reloadChangedHtmlAssets(): number;
         /** Resize auto-sized HTML roots after a Player/PIE viewport change. */
         static resizeHtmlAssets(viewport: {width:number;height:number}): number;
@@ -1565,6 +1651,8 @@ declare module "@northstar/engine" {
         static unmountSurface(entityId: string | number): void;
         static hasLayer(layer: string): boolean;
         static mount(layer: string, elements: UiNode[]): void;
+        /** Compatibility convenience for mount("default", elements). */
+        static render(elements:UiNode[]):ReturnType<typeof UI.mount>;
         static unmount(layer: string): void;
         static clear(): void;
     }
@@ -1648,6 +1736,21 @@ declare module "@northstar/engine" {
     }
 
     /** Shared creation and acquisition facade: existing native providers only. */
+    /** A concrete script constructor. Factory always supplies one options object. */
+    export type ScriptConstructor<T extends Script = Script> = new (options:any)=>T;
+    /** Constructor-owned options, including required project-specific fields. */
+    export type ScriptOptions<T extends ScriptConstructor> =
+        ConstructorParameters<T> extends [] ? Record<string,never> :
+        Extract<NonNullable<ConstructorParameters<T>[0]>,object>;
+    type FactoryEntityOptions<T> = T extends object ? Omit<T,"entity"> : never;
+    /** The factory supplies entity separately and cannot be overridden by options. */
+    export type EntityScriptOptions<T extends ScriptConstructor<EntityScript>> =
+        FactoryEntityOptions<ScriptOptions<T>>;
+    type FactoryOptionsArguments<T> = {} extends T ? [options?:T] : [options:T];
+    type FactoryOptionsRequest<T> = {} extends T ? {options?:T} : {options:T};
+    export type EngineFactoryBuiltinKind = "entity" | "prefab" | "existing" |
+        "vehicle" | "weapon" | "camera" | "character" | "script" | "entityScript";
+
     export interface EngineFactory {
         entity(descriptor:SpawnOptions):Entity;
         prefab(path:string,options?:{position?:Vector3;collision?:boolean;mass?:number;physics?:"authored"|"visual"}):PrefabInstance;
@@ -1656,10 +1759,11 @@ declare module "@northstar/engine" {
         weapon(options?:ConstructorParameters<typeof WeaponController>[0]):WeaponController;
         camera(options?:CameraOptions):CameraViewController;
         character(options?:CharacterOptions):CharacterController;
-        script<T extends Script>(Type:new (options?:any)=>T,options?:Record<string,unknown>):T;
-        entityScript<T extends EntityScript>(
-            Type:new (options:{entity:Entity | AuthoredEntityHandle;owner?:unknown})=>T,
-            entity:Entity | AuthoredEntityHandle,options?:Record<string,unknown>):T;
+        script<T extends ScriptConstructor>(Type:T,
+            ...options:FactoryOptionsArguments<ScriptOptions<T>>):InstanceType<T>;
+        entityScript<T extends ScriptConstructor<EntityScript>>(Type:T,
+            entity:Entity | AuthoredEntityHandle,
+            ...options:FactoryOptionsArguments<EntityScriptOptions<T>>):InstanceType<T>;
         create(kind:"entity",descriptor:SpawnOptions):Entity;
         create(kind:"prefab",descriptor:string|{path:string;options?:{position?:Vector3;collision?:boolean;mass?:number;physics?:"authored"|"visual"}}):PrefabInstance;
         create(kind:"existing",descriptor:string|{name:string;required?:boolean}):AuthoredEntityHandle|null;
@@ -1667,7 +1771,16 @@ declare module "@northstar/engine" {
         create(kind:"weapon",descriptor?:ConstructorParameters<typeof WeaponController>[0]):WeaponController;
         create(kind:"camera",descriptor?:CameraOptions):CameraViewController;
         create(kind:"character",descriptor?:CharacterOptions):CharacterController;
-        create(kind:string,descriptor?:unknown):unknown;
+        create<T extends ScriptConstructor>(kind:"script",
+            descriptor:{Type:T} & FactoryOptionsRequest<ScriptOptions<T>>):InstanceType<T>;
+        create<T extends ScriptConstructor<EntityScript>>(kind:"entityScript",
+            descriptor:{Type:T;entity:Entity | AuthoredEntityHandle} &
+                FactoryOptionsRequest<EntityScriptOptions<T>>):InstanceType<T>;
+        /** Custom recipes and dynamic editor names remain available. Built-in
+         * literal names must use their checked descriptor overload above. */
+        create<Kind extends string>(
+            kind:Kind extends EngineFactoryBuiltinKind ? never : Kind,
+            descriptor?:unknown):unknown;
         register(kind:string,creator:(descriptor:unknown,api:EngineAPI)=>unknown):Readonly<{dispose():boolean}>;
         kinds():readonly string[];
     }
@@ -1713,6 +1826,10 @@ declare module "@northstar/engine" {
         static unregisterItem(id:string):boolean;
         readonly ownerId:string;readonly disposed:boolean;readonly revision:number;
         readonly weapons:WeaponInventory;
+        /** @internal Weapon equipment binds to its owner's exact inventory storage. */
+        _bindWeaponEquipment(adapter:WeaponInventory):void;
+        /** @internal Only the currently bound equipment can release its binding. */
+        _releaseWeaponEquipment(adapter:WeaponInventory):void;
         readonly stacks:readonly Readonly<{item:string;count:number}>[];
         list():readonly PlayerInventoryEntry[];
         entries():readonly PlayerInventoryEntry[];
@@ -1857,10 +1974,18 @@ declare module "@northstar/engine" {
         readonly moonIllumination:number;
         readonly worldSeconds:number;
         readonly lightningFlash:number;
-        readonly lightningStrike:Readonly<{id:number;position:Readonly<Vector3>;timeSeconds:number}>;
+        readonly airTemperatureCelsius:number;
+        readonly relativeHumidity:number;
+        readonly pressureHpa:number;
+        readonly dewPointCelsius:number;
+        readonly atmosphereInfluence:number;
+        readonly atmosphereFeatureId:number;
+        readonly lightningStrike:Readonly<{id:number;stormCellId:number;position:Readonly<Vector3>;timeSeconds:number;origin:Readonly<Vector3>;resolved:boolean}>;
+        readonly lightningStrikes:readonly SkyState["lightningStrike"][];
         readonly listenerPosition:Readonly<Vector3>;
         readonly daylight:number;
         readonly cloudOffset:number;
+        readonly cloudProfileActive:boolean;
         readonly timeCycleKeys:number;
         readonly timeCycleModifierActive:boolean;
         readonly environmentVolumeCount:number;
@@ -1888,7 +2013,55 @@ declare module "@northstar/engine" {
         readonly topPriority:number;
     }
     /** Built-in atmosphere provider, works with Vulkan/D3D12 sky meshes. */
+    export interface SkyAtmosphereFeature {
+        kind:"storm_cell"|"weather_front";
+        id:number; x:number; z:number; radiusM:number;
+        radiusZM?:number; velocityX?:number; velocityZ?:number;
+        normalX?:number; normalZ?:number; strength?:number;
+        durationSeconds?:number; cloudBaseM?:number;
+        temperatureOffsetC?:number; pressureOffsetHpa?:number;
+        humidity?:number; windMps?:number; updraftMps?:number; downdraftMps?:number;
+        preset?:"clear"|"scattered"|"overcast"|"rain"|"storm"|"hurricane"|"snow"|"fog";
+    }
+    export interface SkyAtmosphereSample {
+        readonly airTemperatureCelsius:number; readonly relativeHumidity:number;
+        readonly pressureHpa:number; readonly dewPointCelsius:number;
+        readonly influence:number; readonly featureId:number;
+        readonly rainIntensity:number; readonly snowIntensity:number;
+        readonly cloudCoverage:number; readonly wind:SkyWindSample;
+    }
+    /** Recorded world-weather audio driven by the native sky state. */
+    export interface SkyWeatherAudioStatus {
+        readonly installed:boolean;
+        readonly enabled:boolean;
+        readonly available:boolean;
+        readonly asset:string;
+        readonly wind:number;
+        readonly rain:number;
+        readonly pendingThunder:number;
+        readonly lastStrikeId:number;
+        readonly lastPropagation:{
+            strikeId:number;distanceMeters:number;
+            soundSpeedMps:number;delaySeconds:number;
+        } | null;
+        readonly windPlaying:boolean;
+        readonly rainPlaying:boolean;
+        readonly activeAmbientVoices:number;
+        readonly recordedOnly:true;
+        readonly proceduralNoise:false;
+    }
+    export class SkyWeatherAudio {
+        private constructor();
+        static install():boolean;
+        static uninstall():void;
+        static enable(value?:boolean):boolean;
+        static status():Readonly<SkyWeatherAudioStatus>;
+    }
+
     export class Sky {
+        static configureAtmosphere(features:readonly SkyAtmosphereFeature[]):Readonly<SkyState>;
+        static clearAtmosphere():Readonly<SkyState>;
+        static atmosphereAt(position:Readonly<Vector3>):Readonly<SkyAtmosphereSample>;
         static configure(settings?:SkySettings):Readonly<SkyState>;
         /** Sample horizontal wind in metres per second at a world position. */
         static configureWindSources(sources:readonly SkyWindSource[]):Readonly<SkyState>;
@@ -1911,6 +2084,9 @@ declare module "@northstar/engine" {
         static clearTimeCycle():Readonly<SkyState>;
         static setTimeCycleModifier(values:SkyTimeCycleValues,fadeSeconds?:number):Readonly<SkyState>;
         static clearTimeCycleModifier(fadeSeconds?:number):Readonly<SkyState>;
+        static configureCloudProfile(xml:string):Readonly<SkyState>;
+        static exportCloudProfile():string|null;
+        static clearCloudProfile():Readonly<SkyState>;
         static setCloudCoverage(coverage:number):Readonly<SkyState>;
         /** Set cloud coverage 0..1 or change enabled, coverage and UV speed. */
         static setClouds(settings?:number|{enabled?:boolean;coverage?:number;speed?:number}):Readonly<SkyState>;
@@ -2010,6 +2186,12 @@ declare module "@northstar/engine" {
     }
     export class Time {
         private constructor();
+        /** Retain the shared simulation clock; release this ownership once. */
+        static attach():()=>boolean;
+        /** Legacy manual release; prefer the disposer returned by attach(). */
+        static release():void;
+        /** Release all clock owners and detach native subscriptions. */
+        static detach():void;
         static readonly delta:number;
         static readonly elapsed:number;
         static readonly frame:number;

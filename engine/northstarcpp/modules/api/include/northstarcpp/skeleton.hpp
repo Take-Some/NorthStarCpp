@@ -103,7 +103,7 @@ public:
     // Maintains imported mirrored helpers and secondary skinning constraints.
     void set_local_transforms(Skeleton const&,
         std::vector<JointTransform> const& locals,
-        std::vector<std::uint8_t> const& keyed);
+        std::vector<std::uint8_t> const& keyed,bool preserve_keyed=false);
     // Presentation-only CCD grip; never modifies the authored YCD clip.
     // Targets are in the same skeleton-local space as joints_world().
     bool aim_hand(Skeleton const&, char const* shoulder, char const* elbow,

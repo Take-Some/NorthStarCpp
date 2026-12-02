@@ -1,0 +1,7 @@
+# Cinematic V8.1 — optical balance and readability
+
+V8 introduced linear floating-point radiance, multi-radius soft-knee bloom, authored exposure and hue-preserving filmic display transform in the existing UI shader. It did not introduce FP16 render targets or a Render Graph bloom pyramid. User feedback reported excessive glow and duplicate glyph contours. V8.1 removes wide sparse and anamorphic glyph taps from the official mode 12 path, renders the wordmark sharp without blurred-copy mixing, uses two narrow halation kernels and smooth environmental glow, caps halo radiance at .025 per channel, composites glow behind logo alpha, and reduces exposure and face-gain excursions. Musical score, camera, original logo/audio and single 12.3s sequence are preserved. HLSL and GLSL changed together, SPIR-V compiled.
+
+GPU captures at 6220 ms, 768x432: bright pixel count V8 49601, V8.1 11366 on both providers. This measures reduced bright area, not subjective legibility. Final RGB energy zero. Fresh regression 7/7 passed (32.87s). Production Player and Qt Editor relinked, normal NSP publication succeeded. System NSP verified and archived intro.hlsl, intro.spv and logos.json matched working-tree sources byte-for-byte. V8.1 is deployed in the local Release build. No final V8.1 full-resolution timing or subjective visual acceptance claimed. No commit/push or public release.
+
+Logs: out/build/qa/cinematic_v8_readability_gpu.log, cinematic_v8_readability_release.log, cinematic_v8_readability_test.log.

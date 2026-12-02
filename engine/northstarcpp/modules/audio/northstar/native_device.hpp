@@ -17,6 +17,8 @@ public:
     Device(Device const&) = delete;
     Device& operator=(Device const&) = delete;
     bool available() const noexcept { return available_; }
+    // Caller holds the mixer mutex. No synthetic clock on unsupported devices.
+    bool played_frames(std::uint64_t& frames) noexcept;
 private:
     void run();
     Mixer& mixer_;
@@ -29,6 +31,8 @@ private:
     // event, rather than coarse Windows Sleep(2), drives every refill.
     static constexpr std::size_t count = 12;
     HWAVEOUT wave_ = nullptr;
+    std::uint64_t position_epoch_=0;
+    std::uint32_t last_position_=0;
     HANDLE completion_event_ = nullptr;
     std::array<WAVEHDR,count> headers_{};
     std::array<std::array<std::int16_t,block_frames*2>,count> pcm_{};

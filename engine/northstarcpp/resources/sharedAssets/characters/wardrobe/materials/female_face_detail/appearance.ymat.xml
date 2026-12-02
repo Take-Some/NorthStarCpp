@@ -1,0 +1,75 @@
+<?xml version='1.0' encoding='utf8'?>
+<YmatMaterialLibrary version="2" schema="northstarcpp.ymat.material_library.v2">
+  <Material name="skin_young" shader="pbr.skin">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@young_skin" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@young_normal" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@skin_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1.0" />
+    </Params>
+  </Material>
+  <Material name="skin_middle" shader="pbr.skin">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@middle_skin" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@middle_normal" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@skin_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1.0" />
+    </Params>
+  </Material>
+  <Material name="eye_young" shader="pbr.eye">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@green_iris" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="0.24" />
+    </Params>
+  </Material>
+  <Material name="eye_middle" shader="pbr.eye">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@hazel_iris" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="0.24" />
+    </Params>
+  </Material>
+  <Material name="lashes" shader="pbr.default">
+    <Surface blend="masked" two_sided="true" alpha_cutoff=".20" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@lashes" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="0.65" />
+    </Params>
+  </Material>
+  <Material name="oral" shader="pbr.default">
+    <Surface blend="opaque" two_sided="false" alpha_cutoff="0" />
+    <Textures>
+      <Texture slot="base_color" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@oral_color" />
+      <Texture slot="normal" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@oral_normal" />
+      <Texture slot="roughness" ref="characters/wardrobe/materials/female_face_detail/appearance.ytd@oral_roughness" />
+    </Textures>
+    <Params>
+      <Param name="base_color" type="color" value="1,1,1,1" />
+      <Param name="metallic" type="float" value="0" />
+      <Param name="roughness" type="float" value="1.0" />
+    </Params>
+  </Material>
+</YmatMaterialLibrary>

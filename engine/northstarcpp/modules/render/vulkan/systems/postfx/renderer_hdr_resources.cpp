@@ -107,7 +107,8 @@ void Renderer::create_hdr_resources() {
         ensure_hdr(vkCreateImageView(device_,&create,nullptr,&view),
                    "vkCreateImageView(HDR)");
     };
-    allocate(extent_,hdr_scene_image_,hdr_scene_memory_,hdr_scene_view_);
+    allocate(extent_,hdr_scene_image_,hdr_scene_memory_,hdr_scene_view_,
+             hdr_format_,VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     if(velocity_enabled_) {
         VkFormatProperties velocity_features{};
         vkGetPhysicalDeviceFormatProperties(

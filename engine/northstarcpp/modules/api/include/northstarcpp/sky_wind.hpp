@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include "sky_wind_disturbances.hpp"
+#include "sky_atmosphere.hpp"
 
 namespace northstarcpp {
 struct SkyWindSample {
@@ -52,9 +53,13 @@ struct SkyWindFrame {
     double seconds=0., cloud_speed=0., heading_degrees=0., gustiness=0.;
     // Snapshot shares immutable source records without per-entity allocations.
     std::shared_ptr<std::vector<SkyWindSource> const> sources;
+    SkyAtmosphereFrame atmosphere;
     SkyWindSample at(double world_x,double world_y,double world_z) const noexcept {
-        auto result=SkyWindField::sample(seconds,cloud_speed,
+        auto const local=atmosphere.at(world_x,world_y,world_z);
+        const double speed=cloud_speed+(local.weather.values.wind_speed-cloud_speed)*local.influence;
+        auto result=SkyWindField::sample(seconds,speed,
             heading_degrees,gustiness,world_x,world_z);
+        result.x_mps+=local.x_mps;result.y_mps+=local.y_mps;result.z_mps+=local.z_mps;
         if(sources)for(auto const& s:*sources) {
             const auto v=sample_wind_source(s,seconds,world_x,world_y,world_z);
             result.x_mps+=v.x;

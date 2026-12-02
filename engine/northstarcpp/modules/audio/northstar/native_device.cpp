@@ -72,6 +72,26 @@ Device::~Device() {
     if(completion_event_)CloseHandle(completion_event_);
 #endif
 }
+bool Device::played_frames(std::uint64_t& frames) noexcept {
+#ifdef _WIN32
+    if(!available_ || !wave_ || !running_.load())return false;
+    MMTIME pos{};
+    pos.wType=TIME_SAMPLES;
+    if(waveOutGetPosition(wave_,&pos,sizeof(pos))!=MMSYSERR_NOERROR ||
+       pos.wType!=TIME_SAMPLES)return false;
+    const auto raw=static_cast<std::uint32_t>(pos.u.sample);
+    if(raw<last_position_) {
+        if(last_position_-raw>0x80000000u)position_epoch_+=1ull<<32;
+        else { frames=position_epoch_+last_position_;return true; }
+    }
+    last_position_=raw;
+    frames=position_epoch_+raw;
+    return true;
+#else
+    (void)frames;
+    return false;
+#endif
+}
 void Device::run() {
 #ifdef _WIN32
     // Protect audio deadlines without starving render/game threads.

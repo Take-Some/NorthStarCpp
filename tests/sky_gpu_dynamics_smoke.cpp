@@ -125,6 +125,16 @@ static void check_world_cloud_shadows(
     profile.dynamics[0][1]=1.65f;
     require(cloud_layers.set_layers(state,&profile),"Cannot submit low cloud deck");
     auto const east=draw();
+    profile.geometry[0][2]=.22f;
+    require(cloud_layers.set_layers(state,&profile),"Cannot submit scattered shadow coverage");
+    auto const scattered=draw();
+    unsigned coverage_delta=0;
+    for(std::size_t i=0;i<clear.size();i+=4) {
+        if(clear[i]<50 || clear[i]<clear[i+1]+22 || clear[i]<clear[i+2]+22)continue;
+        coverage_delta+=int(scattered[i])-int(east[i])>6;
+    }
+    require(coverage_delta>1000,"Expanding the cloud deck did not darken the ground");
+    profile.geometry[0][2]=1.f;
     profile.dynamics[0][1]=-1.65f;
     require(cloud_layers.set_layers(state,&profile),"Cannot reverse cloud wind");
     auto const west=draw();
@@ -150,8 +160,8 @@ static void check_world_cloud_shadows(
         "Cloud shadow altered ambient lighting after sunset");
     require(changed(clear,clear_night)>8000,
         "Opaque world still received daylight with the sun below the horizon");
-    std::printf("WORLD_CLOUD_SHADOW_GPU receiver=%u darkened=%u wind=%llu altitude=%llu\n",
-        receivers,darkened,static_cast<unsigned long long>(wind_delta),
+    std::printf("WORLD_CLOUD_SHADOW_GPU receiver=%u darkened=%u coverage=%u wind=%llu altitude=%llu\n",
+        receivers,darkened,coverage_delta,static_cast<unsigned long long>(wind_delta),
         static_cast<unsigned long long>(height_delta));
 }
 
@@ -290,6 +300,10 @@ int main(int argc,char** argv) {
             require(!sky_frame->set_frame(ctx,&valid,&invalid_celestial),
                     "GPU Sky accepted invalid star density");
         }
+        // Fixed local weather is injected only by the cloud-layer raster
+        // regressions below. Sun, atmosphere, atlas and world time stay fixed.
+        bool spatial_cloud_fixture=false;
+        bool suppress_lightning_flash=false;
         auto submit_uniform=[&] {
             const auto snapshot=env.snapshot();
             NorthStarGpuSkyUniforms uniform{};
@@ -300,7 +314,7 @@ int main(int argc,char** argv) {
             uniform.moon_direction[0]=snapshot.moon_direction.x;
             uniform.moon_direction[1]=snapshot.moon_direction.y;
             uniform.moon_direction[2]=snapshot.moon_direction.z;
-            uniform.moon_direction[3]=float(snapshot.lightning_flash);
+            uniform.moon_direction[3]=suppress_lightning_flash?0.f:float(snapshot.lightning_flash);
             uniform.camera_world[3]=float(snapshot.convective_clouds);
             uniform.atmosphere[0]=float(snapshot.daylight);
             uniform.atmosphere[1]=float(snapshot.settings.haze);
@@ -318,6 +332,18 @@ int main(int argc,char** argv) {
             uniform.flags[1]=snapshot.settings.sun?1.f:0.f;
             uniform.flags[2]=snapshot.settings.moon?1.f:0.f;
             uniform.flags[3]=snapshot.settings.clouds?1.f:0.f;
+            if(spatial_cloud_fixture) {
+                uniform.spatial_meta[0]=1.f;
+                uniform.spatial_meta[2]=0.f;
+                uniform.spatial_meta[3]=0.f;
+                // A stationary, broad storm cell covers the visible cloud
+                // rays. No rain or lightning can change the comparison.
+                uniform.spatial_geometry[0][2]=.01f;
+                uniform.spatial_geometry[0][3]=.01f;
+                uniform.spatial_weather[0][0]=1.f;
+                uniform.spatial_weather[0][1]=.8f;
+                uniform.spatial_weather[0][3]=1.f;
+            }
             const double latitude=snapshot.settings.latitude_degrees*.017453292519943295;
             const NorthStarGpuCelestialUniforms celestial{float(std::sin(latitude)),
                 float(std::cos(latitude)),float(snapshot.sidereal_angle),
@@ -326,6 +352,7 @@ int main(int argc,char** argv) {
                     "Sky GPU uniform update failed");
         };
         unsigned frame_dump_index=0;
+        std::uint32_t captured_width=0,captured_height=0;
         auto draw=[&](const char* label) {
             auto rgba=env.render_rgba(128,64);
             std::uint64_t srcsum=0;
@@ -370,6 +397,8 @@ int main(int argc,char** argv) {
                 require(capture->read(ctx,result.data(),
                     std::uint32_t(result.size()),&width,&height)!=0,
                     "GPU pixel copy failed");
+                captured_width=width;
+                captured_height=height;
                 std::uint64_t sum=0;
                 for(std::size_t i=0;i<result.size();i+=4)
                     sum+=result[i]+result[i+1]+result[i+2];
@@ -404,17 +433,24 @@ int main(int argc,char** argv) {
         auto sunset=draw("sunset");
         config.cloud_coverage=.96;env.configure(config);
         auto overcast=draw("overcast");
+        // Verify 5 seconds of advection in daylight with the Sun fixed.
+        // Clock movement must not satisfy the cloud-motion assertion.
+        env.set_time(12.);
+        auto flow_start=draw("flow-start");
         for(int i=0;i<5;++i)env.advance(1.);
+        env.set_time(12.);
         auto moved=draw("flow+5sec");
         if(gpu_uniform_test) {
             // Advance across phase 1.0: shader wind is continuous and the
             // static cloud weather atlas must not be re-uploaded.
             for(int i=0;i<6;++i)env.advance(1.);
+            env.set_time(12.);
             auto after_wrap=draw("flow+11sec-no-reset");
             if(capture)
                 require(changed(moved,after_wrap)>20u,
                         "Cloud wind stopped after the 0..1 atlas wrap");
         }
+        env.set_time(config.time_of_day);
         if(gpu_uniform_test && capture) {
             // Translation of the actual camera must change world-space
             // clouds while the sun and weather uniforms are held constant.
@@ -439,18 +475,29 @@ int main(int argc,char** argv) {
             auto storm_weather=draw("weather-profile-storm");
             require(changed(clear_weather,storm_weather)>800u,
                     "Storm cloud morphology/coverage did not change on GPU");
-            // Storm clock may already have advanced before this test;
-            // search the next complete lightning cycle, not a fixed offset.
-            bool flashed=false;
-            for(int i=0;i<80;++i) {
-                env.advance(.25);
-                if(env.snapshot().lightning_flash>.015) {flashed=true;break;}
+            // Resolve the bright primary stroke instead of accidentally
+            // selecting a dim tail with 250 ms sampling. Search at most
+            // 20 simulation seconds without drawing every integration step.
+            double sampled_flash=0.;
+            for(int i=0;i<2400;++i) {
+                env.advance(1./120.);
+                sampled_flash=env.snapshot().lightning_flash;
+                if(sampled_flash>=.85)break;
             }
-            require(flashed,
-                    "Storm lighting envelope did not reach GPU frame");
+            require(sampled_flash>=.85,
+                    "Storm lighting envelope did not reach a resolved bright stroke");
+            // Hold the resolved world state fixed. The two captures differ
+            // only in the submitted lightning intensity, so wind or a later
+            // solar position cannot satisfy the lighting assertion.
+            suppress_lightning_flash=true;
+            auto no_lightning=draw("weather-storm-flash-suppressed");
+            suppress_lightning_flash=false;
             auto lightning=draw("weather-storm-flash");
-            require(changed(storm_weather,lightning)>150u,
-                    "Storm sky failed to respond to lightning/wind");
+            const auto flash_pixels=changed(no_lightning,lightning);
+            std::printf("CLOUD_LIGHTNING_GPU %s flash=%.6f changed_pixels=%llu\n",
+                mod->provider,sampled_flash,static_cast<unsigned long long>(flash_pixels));
+            require(flash_pixels>150u,
+                    "Storm sky failed to respond to an isolated lightning pulse");
             require(texture_uploads==1,
                     "Weather profile updated GPU texture instead of uniforms");
             env.clear_weather_preset(0.);
@@ -581,6 +628,59 @@ int main(int argc,char** argv) {
                 mod->provider,(unsigned long long)pixels);
             require(pixels>160u,
                     "Authored cloud bands did not change real GPU pixels");
+
+            // Keep the world coverage, sun, atmosphere and atlas fixed.
+            // Only the low band's occupied fraction changes on the GPU.
+            auto low=bands;
+            low.dynamics[1][3]=low.dynamics[2][3]=0.f;
+            low.geometry[0][3]=1.f;
+            auto draw_coverage=[&](float coverage,const char* label) {
+                low.geometry[0][2]=coverage;
+                require(sky_layers->set_layers(ctx,&low),"Cannot submit low cloud coverage");
+                return draw(label);
+            };
+            const auto clear_low=draw_coverage(0.f,"low-clear");
+            const auto scattered_low=draw_coverage(.34f,"low-scattered");
+            const auto overcast_low=draw_coverage(.94f,"low-overcast");
+            const auto scattered_pixels=changed(clear_low,scattered_low);
+            const auto overcast_pixels=changed(clear_low,overcast_low);
+            std::printf("CLOUD_COVERAGE_GPU %s scattered=%llu overcast=%llu\n",
+                mod->provider,static_cast<unsigned long long>(scattered_pixels),
+                static_cast<unsigned long long>(overcast_pixels));
+            require(scattered_pixels>100u && overcast_pixels>scattered_pixels,
+                    "Higher coverage did not occupy more pixels with light and density fixed");
+
+            // Centre the camera on the same Sun below and above the deck.
+            // Atmosphere, solar intensity and the atlas stay fixed.
+            const auto cloud_frame=frame;
+            env.set_time(14.);
+            const auto sun=env.snapshot().sun_direction;
+            frame.camera_override=1;
+            frame.camera_y=0.f;
+            frame.camera_pitch=std::asin(sun.y);
+            frame.camera_yaw=std::atan2(sun.x,sun.z);
+            frame.camera_fov_y_degrees=12.f;
+            auto centre_light=[&](std::vector<std::uint8_t> const& pixels) {
+                unsigned sum=0;
+                for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x) {
+                    const auto i=(std::size_t(int(captured_height/2)+y)*captured_width+
+                        (int(captured_width/2)+x))*4;
+                    sum+=pixels[i]+pixels[i+1]+pixels[i+2];
+                }
+                return sum/25u;
+            };
+            const auto sun_clear=centre_light(draw_coverage(0.f,"sun-clear"));
+            low.geometry[0][3]=4.f;
+            const auto sun_hidden=centre_light(draw_coverage(1.f,"sun-behind-cloud"));
+            frame.camera_y=6000.f;
+            const auto sun_above=centre_light(draw("sun-above-cloud"));
+            std::printf("CLOUD_SUN_GPU %s clear=%u behind=%u above=%u\n",
+                mod->provider,sun_clear,sun_hidden,sun_above);
+            require(sun_clear>sun_hidden+90u && sun_above>sun_hidden+90u,
+                    "Cloud volume did not occlude the solar disc along the view ray");
+            frame=cloud_frame;
+            env.set_time(config.time_of_day);
+
             bands.geometry[0][0]=2.6f;
             bands.geometry[0][1]=3.4f;
             bands.dynamics[0][0]=-2.4f;
@@ -662,6 +762,64 @@ int main(int argc,char** argv) {
                 (unsigned long long)above_pixels,(unsigned long long)below_pixels);
             require(above_pixels>150u && below_pixels>150u,
                     "Cirrus was not visible from both sides");
+
+            // Spatial weather controls coverage only for enabled bands.
+            // Compare actual framebuffer pixels with precisely the same
+            // atlas, lighting, camera and clock on each side of the toggle.
+            const auto spatial_config=config;
+            const auto spatial_frame=frame;
+            const auto spatial_bands=bands;
+            config.cloud_coverage=0.;
+            config.moon=false;
+            env.configure(config);
+            frame.camera_override=1;
+            frame.camera_x=frame.camera_z=0.f;
+            frame.camera_y=10.f;
+            frame.camera_pitch=.65f;
+            frame.camera_yaw=.4f;
+            frame.camera_fov_y_degrees=70.f;
+            for(unsigned band=0;band<3;++band)bands.dynamics[band][3]=0.f;
+            bands.geometry[1][2]=0.f;
+            bands.geometry[1][3]=2.f;
+            require(sky_layers->set_layers(ctx,&bands),
+                    "Cannot submit disabled spatial-weather cloud bands");
+            const auto disabled_without_cell=draw("spatial-cloud-bands-disabled-clear");
+            spatial_cloud_fixture=true;
+            const auto disabled_with_cell=draw("spatial-cloud-bands-disabled-storm");
+            const auto disabled_delta=changed(disabled_without_cell,disabled_with_cell);
+            require(disabled_delta<25u,
+                    "Spatial weather re-enabled an explicitly disabled cloud band");
+
+            // Remove cirrus optical density as well as its enable flag, so
+            // the old cirrus resurrection bug cannot make this low-band
+            // regression pass accidentally. Background coverage remains zero.
+            bands.geometry[1][3]=0.f;
+            bands.geometry[0][0]=1.2f;
+            bands.geometry[0][1]=4.8f;
+            bands.geometry[0][2]=0.f;
+            bands.geometry[0][3]=2.8f;
+            bands.dynamics[0][0]=1.f;
+            bands.dynamics[0][1]=0.f;
+            bands.dynamics[0][3]=1.f;
+            require(sky_layers->set_layers(ctx,&bands),
+                    "Cannot submit an enabled band with zero background coverage");
+            spatial_cloud_fixture=false;
+            const auto empty_background=draw("spatial-low-band-clear-background");
+            spatial_cloud_fixture=true;
+            const auto local_storm=draw("spatial-low-band-local-storm");
+            const auto local_storm_pixels=changed(empty_background,local_storm);
+            std::printf("CLOUD_SPATIAL_GPU %s disabled_delta=%llu local_storm=%llu\n",
+                mod->provider,static_cast<unsigned long long>(disabled_delta),
+                static_cast<unsigned long long>(local_storm_pixels));
+            require(local_storm_pixels>400u,
+                    "Local weather could not populate an enabled zero-background cloud band");
+            spatial_cloud_fixture=false;
+            config=spatial_config;
+            env.configure(config);
+            frame=spatial_frame;
+            bands=spatial_bands;
+            require(sky_layers->set_layers(ctx,&bands),
+                    "Cannot restore cloud profile after spatial-weather regression");
             require(sky_layers->set_layers(ctx,nullptr),"Cannot restore default cloud layers");
             frame.camera_override=0;
             frame.camera_pitch=0.f;
@@ -722,7 +880,7 @@ int main(int argc,char** argv) {
         require(gpu->draw(ctx,&frame)!=0,"Cannot draw after sky reset");
         if(capture){
             auto t=changed(noon,sunset),c=changed(sunset,overcast),
-                m=changed(overcast,moved);
+                m=changed(flow_start,moved);
             auto noon_clouds=changed(noon,noon_overcast);
             std::printf("GPU sky changed_pixels: sun=%llu coverage=%llu "
                         "noon_clouds=%llu flow=%llu\n",

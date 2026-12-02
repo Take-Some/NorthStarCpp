@@ -47,6 +47,17 @@ bool extension_supported(VkPhysicalDevice gpu,const char* wanted) {
         return std::strcmp(e.extensionName,wanted)==0;
     });
 }
+bool instance_extension_supported(const char* wanted) {
+    std::uint32_t count=0;
+    if(vkEnumerateInstanceExtensionProperties(nullptr,&count,nullptr)!=VK_SUCCESS)
+        return false;
+    std::vector<VkExtensionProperties> extensions(count);
+    if(vkEnumerateInstanceExtensionProperties(nullptr,&count,extensions.data())!=VK_SUCCESS)
+        return false;
+    return std::any_of(extensions.begin(),extensions.end(),[&](auto const& e) {
+        return std::strcmp(e.extensionName,wanted)==0;
+    });
+}
 }
 std::uint32_t Renderer::find_memory_type(std::uint32_t bits,
     VkMemoryPropertyFlags properties) const {
@@ -70,13 +81,20 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
         const bool validation=validation_env&&validation_env[0]=='1';
         if(validation&&!layer_supported("VK_LAYER_KHRONOS_validation"))
             throw std::runtime_error("Vulkan validation layer not installed");
-        const char* extensions[]{VK_KHR_SURFACE_EXTENSION_NAME,
-            VK_KHR_WIN32_SURFACE_EXTENSION_NAME,VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
         const char* layers[]{"VK_LAYER_KHRONOS_validation"};
+        std::vector<const char*> instance_extensions{
+            VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+        hdr_colorspace_extension_enabled_=
+            instance_extension_supported("VK_EXT_swapchain_colorspace");
+        if(hdr_colorspace_extension_enabled_)
+            instance_extensions.push_back("VK_EXT_swapchain_colorspace");
+        if(validation)instance_extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        const char* hdr_output=std::getenv("NORTHSTARCPP_HDR_OUTPUT");
+        hdr10_output_requested_=hdr_output && hdr_output[0]=='1' && hdr_output[1]=='\0';
         VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ici.pApplicationInfo=&app;
-        ici.enabledExtensionCount=validation?3u:2u;
-        ici.ppEnabledExtensionNames=extensions;
+        ici.enabledExtensionCount=static_cast<std::uint32_t>(instance_extensions.size());
+        ici.ppEnabledExtensionNames=instance_extensions.data();
         ici.enabledLayerCount=validation?1u:0u;
         ici.ppEnabledLayerNames=validation?layers:nullptr;
         check(vkCreateInstance(&ici,nullptr,&instance_),"vkCreateInstance");
@@ -94,6 +112,8 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
             debug.pUserData=&validation_errors_;
             check(create_debug(instance_,&debug,nullptr,&messenger_),
                   "vkCreateDebugUtilsMessengerEXT");
+            std::fprintf(stderr,
+                "[INFO] [render.vulkan] validation_enabled=1 layer=VK_LAYER_KHRONOS_validation\n");
         }
         VkWin32SurfaceCreateInfoKHR sci{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
         sci.hinstance=GetModuleHandleW(nullptr);
@@ -157,12 +177,20 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
         vkGetPhysicalDeviceFeatures2(physical_,&feature_query);
         required.shaderDemoteToHelperInvocation=
             supported.shaderDemoteToHelperInvocation;
-        const char* swap_extension=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        std::vector<const char*> device_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        hdr_metadata_extension_enabled_=
+            extension_supported(physical_,"VK_EXT_hdr_metadata");
+        if(hdr_metadata_extension_enabled_)
+            device_extensions.push_back("VK_EXT_hdr_metadata");
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext=&required;
         dci.queueCreateInfoCount=1;dci.pQueueCreateInfos=&qi;
-        dci.enabledExtensionCount=1;dci.ppEnabledExtensionNames=&swap_extension;
+        dci.enabledExtensionCount=static_cast<std::uint32_t>(device_extensions.size());
+        dci.ppEnabledExtensionNames=device_extensions.data();
         check(vkCreateDevice(physical_,&dci,nullptr,&device_),"vkCreateDevice");
+        if(hdr_metadata_extension_enabled_)
+            set_hdr_metadata_=reinterpret_cast<PFN_vkSetHdrMetadataEXT>(
+                vkGetDeviceProcAddr(device_,"vkSetHdrMetadataEXT"));
         vkGetDeviceQueue(device_,family_,0,&queue_);
         create_pipeline_cache();
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -194,7 +222,7 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
            family_properties[family_].timestampValidBits>0 &&
            gpu_properties.limits.timestampPeriod>0.f) {
             VkQueryPoolCreateInfo pool{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-            pool.queryType=VK_QUERY_TYPE_TIMESTAMP;pool.queryCount=5;
+            pool.queryType=VK_QUERY_TYPE_TIMESTAMP;pool.queryCount=9;
             check(vkCreateQueryPool(device_,&pool,nullptr,&timing_queries_),
                   "vkCreateQueryPool(timing)");
             timestamp_period_ns_=gpu_properties.limits.timestampPeriod;
@@ -267,6 +295,9 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
             "NORTHSTARCPP_ENABLE_VULKAN_HDR",
             hdr_setting,sizeof(hdr_setting))>0 &&
             hdr_setting[0]=='1' && hdr_setting[1]==0;
+        if(const auto* common_hdr=std::getenv("NORTHSTARCPP_ENABLE_HDR");
+           common_hdr && (common_hdr[0]=='0'||common_hdr[0]=='1') && common_hdr[1]==0)
+            hdr_enabled_=deferred_enabled_ && common_hdr[0]=='1';
         if(hdr_enabled_) {
             char velocity_setting[8]{};
             velocity_enabled_=GetEnvironmentVariableA(
@@ -283,11 +314,16 @@ Renderer::Renderer(HWND window,bool software):hwnd_(window) {
                 GetEnvironmentVariableA("NORTHSTARCPP_VULKAN_AUTO_EXPOSURE",
                     auto_setting,sizeof(auto_setting))>0 &&
                 auto_setting[0]=='1'&&auto_setting[1]==0;
+            if(const auto* common_auto=std::getenv("NORTHSTARCPP_HDR_AUTO_EXPOSURE");
+               common_auto && (common_auto[0]=='0'||common_auto[0]=='1') && common_auto[1]==0)
+                auto_exposure_enabled_=common_auto[0]=='1';
             char quality[8]{};
             if(GetEnvironmentVariableA("NORTHSTARCPP_VULKAN_BLOOM_QUALITY",
                                       quality,sizeof(quality))>0 &&
                quality[0]>='0'&&quality[0]<='3'&&quality[1]==0)
                 bloom_quality_=unsigned(quality[0]-'0');
+            if(const auto* common_bloom=std::getenv("NORTHSTARCPP_ENABLE_BLOOM");
+               common_bloom && common_bloom[0]=='0' && common_bloom[1]==0)bloom_quality_=0;
             active_bloom_levels_=bloom_quality_==0?0:bloom_quality_+1;
             auto option=[&](const char* name,float& target,float lo,float hi){
                 char buffer[32]{};
@@ -528,9 +564,8 @@ void Renderer::create_depth() {
     for(auto candidate:{VK_FORMAT_D32_SFLOAT,VK_FORMAT_D24_UNORM_S8_UINT}) {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(physical_,candidate,&properties);
-        VkFormatFeatureFlags needed=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        if(deferred_enabled_)needed=static_cast<VkFormatFeatureFlags>(
-            needed|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+        VkFormatFeatureFlags needed=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         if((properties.optimalTilingFeatures&needed)==needed) {
             depth_format_=candidate;break;
         }
@@ -544,8 +579,7 @@ void Renderer::create_depth() {
     desc.mipLevels=1;desc.arrayLayers=1;
     desc.samples=VK_SAMPLE_COUNT_1_BIT;
     desc.tiling=VK_IMAGE_TILING_OPTIMAL;
-    desc.usage=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|
-        (deferred_enabled_?VK_IMAGE_USAGE_SAMPLED_BIT:0u);
+    desc.usage=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
     desc.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
     check(vkCreateImage(device_,&desc,nullptr,&depth_image_),
           "vkCreateImage(depth)");
@@ -566,6 +600,241 @@ void Renderer::create_depth() {
     view.subresourceRange.levelCount=1;view.subresourceRange.layerCount=1;
     check(vkCreateImageView(device_,&view,nullptr,&depth_view_),
           "vkCreateImageView(depth)");
+
+}
+void Renderer::destroy_water_history_resources() noexcept {
+    // The caller has completed the frame fence (or device idle at teardown).
+    // Keep an unsupported/allocation-failed result for this renderer lifetime
+    // rather than attempting the same allocation on every subsequent frame.
+    if(device_) {
+        for(unsigned i=0;i<water_history_images_.size();++i) {
+            if(water_history_views_[i])vkDestroyImageView(device_,water_history_views_[i],nullptr);
+            if(water_history_hit_views_[i])vkDestroyImageView(device_,water_history_hit_views_[i],nullptr);
+            if(water_history_images_[i])vkDestroyImage(device_,water_history_images_[i],nullptr);
+            if(water_history_hit_images_[i])vkDestroyImage(device_,water_history_hit_images_[i],nullptr);
+            if(water_history_memories_[i])vkFreeMemory(device_,water_history_memories_[i],nullptr);
+            if(water_history_hit_memories_[i])vkFreeMemory(device_,water_history_hit_memories_[i],nullptr);
+        }
+    }
+    water_history_images_={};water_history_hit_images_={};
+    water_history_memories_={};water_history_hit_memories_={};
+    water_history_views_={};water_history_hit_views_={};
+    water_history_initialized_={};
+    water_history_write_=0;
+    water_history_valid_=false;
+    water_history_recorded_=false;
+    water_history_usable_=false;
+    water_history_camera_={};
+    water_history_last_frame_={};
+    water_history_frames_=0;
+    water_history_scene_revision_=0;
+}
+void Renderer::ensure_water_history_resources() {
+    // Water is optional in most scenes. Allocate history only after an actual
+    // water source is staged, and only for an enabled SSR quality tier.
+    static const auto setting=[](const char* name,int fallback,int hi) {
+        const char* value=std::getenv(name);
+        if(!value||!*value)return fallback;
+        char* end=nullptr;
+        const long number=std::strtol(value,&end,10);
+        return end!=value && end && !*end?
+            static_cast<int>(std::clamp(number,0L,static_cast<long>(hi))):fallback;
+    };
+    static const bool requested=setting("NORTHSTARCPP_WATER_TEMPORAL",1,1)!=0;
+    static const int quality=setting("NORTHSTARCPP_WATER_QUALITY",2,3);
+    // The swapchain/forward path may already contain display-encoded colour.
+    // Accumulate only the linear pre-tonemap HDR scene used by deferred water.
+    if(!requested || quality==0 || !water_history_supported_ ||
+       !hdr_enabled_ || !deferred_enabled_)return;
+    const bool water=std::any_of(material_sources_.begin(),material_sources_.end(),
+        [](const MaterialSource& source) {
+            return source.shading_model==6u && source.blend_mode>=2u &&
+                   !source.vertices.empty();
+        });
+    if(!water) {
+        water_history_valid_=false;
+        water_history_usable_=false;
+        return;
+    }
+    if(water_history_images_[0] || !device_ || !physical_ ||
+       !extent_.width || !extent_.height)return;
+
+    VkPhysicalDeviceProperties device_properties{};
+    vkGetPhysicalDeviceProperties(physical_,&device_properties);
+    if(device_properties.limits.maxColorAttachments<3 ||
+       device_properties.limits.maxFragmentOutputAttachments<3) {
+        water_history_supported_=false;
+        std::fprintf(stderr,
+            "[WARN] [render.vulkan.water] temporal_history=disabled reason=three_color_attachments_unsupported\n");
+        return;
+    }
+    constexpr VkImageUsageFlags usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|
+        VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    constexpr std::array<VkFormat,2> formats{
+        VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT};
+    for(const auto format:formats) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(physical_,format,&properties);
+        constexpr VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        VkImageFormatProperties image_properties{};
+        const auto result=vkGetPhysicalDeviceImageFormatProperties(physical_,format,
+            VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,usage,0,&image_properties);
+        if((properties.optimalTilingFeatures&required)!=required ||
+           result!=VK_SUCCESS ||
+           extent_.width>image_properties.maxExtent.width ||
+           extent_.height>image_properties.maxExtent.height ||
+           !(image_properties.sampleCounts&VK_SAMPLE_COUNT_1_BIT)) {
+            water_history_supported_=false;
+            std::fprintf(stderr,
+                "[WARN] [render.vulkan.water] temporal_history=disabled reason=history_format_unsupported format=%d target=%ux%u\n",
+                int(format),extent_.width,extent_.height);
+            return;
+        }
+    }
+    VkDeviceSize allocated_bytes=0;
+    try {
+        const auto allocate=[&](VkFormat format,VkImage& image,
+                               VkDeviceMemory& memory,VkImageView& view) {
+            VkImageCreateInfo create{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            create.imageType=VK_IMAGE_TYPE_2D;
+            create.format=format;
+            create.extent={extent_.width,extent_.height,1};
+            create.mipLevels=1;create.arrayLayers=1;
+            create.samples=VK_SAMPLE_COUNT_1_BIT;
+            create.tiling=VK_IMAGE_TILING_OPTIMAL;
+            create.usage=usage;
+            create.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+            check(vkCreateImage(device_,&create,nullptr,&image),
+                  "vkCreateImage(water reflection history)");
+            VkMemoryRequirements requirements{};
+            vkGetImageMemoryRequirements(device_,image,&requirements);
+            VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            allocation.allocationSize=requirements.size;
+            allocation.memoryTypeIndex=find_memory_type(requirements.memoryTypeBits,
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            check(vkAllocateMemory(device_,&allocation,nullptr,&memory),
+                  "vkAllocateMemory(water reflection history)");
+            check(vkBindImageMemory(device_,image,memory,0),
+                  "vkBindImageMemory(water reflection history)");
+            allocated_bytes+=requirements.size;
+            VkImageViewCreateInfo image_view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            image_view.image=image;
+            image_view.viewType=VK_IMAGE_VIEW_TYPE_2D;
+            image_view.format=format;
+            image_view.subresourceRange.aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;
+            image_view.subresourceRange.levelCount=1;
+            image_view.subresourceRange.layerCount=1;
+            check(vkCreateImageView(device_,&image_view,nullptr,&view),
+                  "vkCreateImageView(water reflection history)");
+        };
+        for(unsigned i=0;i<water_history_images_.size();++i) {
+            allocate(formats[0],water_history_images_[i],water_history_memories_[i],
+                     water_history_views_[i]);
+            allocate(formats[1],water_history_hit_images_[i],water_history_hit_memories_[i],
+                     water_history_hit_views_[i]);
+        }
+    } catch(const std::exception& error) {
+        destroy_water_history_resources();
+        water_history_supported_=false;
+        std::fprintf(stderr,
+            "[WARN] [render.vulkan.water] temporal_history=disabled reason=allocation_failed detail=%s\n",
+            error.what());
+        return;
+    }
+    // Images deliberately remain UNDEFINED. The water pass clears the first
+    // read pair before transitioning it, so even rejected history is initialized.
+    water_history_initialized_={};
+    water_history_write_=0;
+    water_history_valid_=false;
+    water_history_recorded_=false;
+    water_history_usable_=false;
+    water_history_camera_={};
+    water_history_last_frame_={};
+    water_history_frames_=0;
+    water_history_scene_revision_=0;
+    ++material_pipeline_revision_;
+    std::fprintf(stderr,
+        "[INFO] [render.vulkan.water] temporal_history=allocated target=%ux%u pairs=2 allocation_mib=%.3f\n",
+        extent_.width,extent_.height,double(allocated_bytes)/(1024.*1024.));
+}
+void Renderer::destroy_water_resources() noexcept {
+    destroy_water_history_resources();
+    if(!device_)return;
+    if(water_scene_sampler_)vkDestroySampler(device_,water_scene_sampler_,nullptr);
+    if(water_depth_sampler_)vkDestroySampler(device_,water_depth_sampler_,nullptr);
+    if(water_scene_view_)vkDestroyImageView(device_,water_scene_view_,nullptr);
+    if(water_scene_image_)vkDestroyImage(device_,water_scene_image_,nullptr);
+    if(water_scene_memory_)vkFreeMemory(device_,water_scene_memory_,nullptr);
+    water_scene_sampler_=VK_NULL_HANDLE;
+    water_depth_sampler_=VK_NULL_HANDLE;
+    water_scene_view_=VK_NULL_HANDLE;
+    water_scene_image_=VK_NULL_HANDLE;
+    water_scene_memory_=VK_NULL_HANDLE;
+    water_scene_initialized_=false;
+}
+void Renderer::create_water_resources() {
+    destroy_water_resources();
+    if(format_==VK_FORMAT_UNDEFINED || !depth_view_)
+        throw std::runtime_error("Vulkan water resources require a swapchain and depth image");
+    const VkFormat scene_format=(hdr_enabled_&&deferred_enabled_)?hdr_format_:format_;
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(physical_,scene_format,&properties);
+    if(!(properties.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
+        throw std::runtime_error("Vulkan water scene format is not sampleable");
+    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    image.imageType=VK_IMAGE_TYPE_2D;
+    image.format=scene_format;
+    image.extent={extent_.width,extent_.height,1};
+    image.mipLevels=1;image.arrayLayers=1;
+    image.samples=VK_SAMPLE_COUNT_1_BIT;
+    image.tiling=VK_IMAGE_TILING_OPTIMAL;
+    image.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+    image.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+    try {
+        check(vkCreateImage(device_,&image,nullptr,&water_scene_image_),
+              "vkCreateImage(water scene)");
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device_,water_scene_image_,&requirements);
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize=requirements.size;
+        allocation.memoryTypeIndex=find_memory_type(
+            requirements.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        check(vkAllocateMemory(device_,&allocation,nullptr,&water_scene_memory_),
+              "vkAllocateMemory(water scene)");
+        check(vkBindImageMemory(device_,water_scene_image_,water_scene_memory_,0),
+              "vkBindImageMemory(water scene)");
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view.image=water_scene_image_;
+        view.viewType=VK_IMAGE_VIEW_TYPE_2D;
+        view.format=scene_format;
+        view.subresourceRange.aspectMask=VK_IMAGE_ASPECT_COLOR_BIT;
+        view.subresourceRange.levelCount=1;
+        view.subresourceRange.layerCount=1;
+        check(vkCreateImageView(device_,&view,nullptr,&water_scene_view_),
+              "vkCreateImageView(water scene)");
+        VkSamplerCreateInfo colorSampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        colorSampler.magFilter=VK_FILTER_LINEAR;
+        colorSampler.minFilter=VK_FILTER_LINEAR;
+        colorSampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        colorSampler.addressModeU=colorSampler.addressModeV=
+            colorSampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        colorSampler.maxLod=0.f;
+        check(vkCreateSampler(device_,&colorSampler,nullptr,&water_scene_sampler_),
+              "vkCreateSampler(water scene)");
+        auto depthSampler=colorSampler;
+        depthSampler.magFilter=VK_FILTER_NEAREST;
+        depthSampler.minFilter=VK_FILTER_NEAREST;
+        check(vkCreateSampler(device_,&depthSampler,nullptr,&water_depth_sampler_),
+              "vkCreateSampler(water depth)");
+    } catch(...) {
+        destroy_water_resources();
+        throw;
+    }
+    material_textures_dirty_=true;
+    std::fprintf(stderr,
+        "[INFO] [render.vulkan.water] scene refraction target=%ux%u format=%d depth_sampled=1\n",
+        extent_.width,extent_.height,int(scene_format));
 }
 void Renderer::destroy_vertex_buffer() noexcept {
     if(!device_)return;
@@ -577,6 +846,7 @@ void Renderer::destroy_swapchain() noexcept {
     if(!device_)return;
     destroy_ui_resources();
     destroy_hdr_resources();
+    destroy_water_resources();
     destroy_pipeline();
     destroy_deferred_resources();
     // Must be called after vkDeviceWaitIdle on resize/shutdown, including
@@ -598,6 +868,7 @@ void Renderer::shutdown() noexcept {
     destroy_async_pick();
     destroy_swapchain();
     destroy_rigid_meshes();
+    destroy_resident();
     destroy_skin_resources();
     destroy_world_resources();
     destroy_material_resources();
@@ -641,7 +912,9 @@ void Renderer::create_vertex_buffer() {
 }
 void Renderer::create_readback() {
     destroy_readback();
-    const VkDeviceSize bytes=static_cast<VkDeviceSize>(extent_.width)*extent_.height*4;
+    const VkDeviceSize pixel_count=static_cast<VkDeviceSize>(extent_.width)*extent_.height;
+    const VkDeviceSize bytes=std::getenv("NORTHSTARCPP_QA_LIGHTNING_GPU_CAPTURE_BMP")?
+        ((pixel_count*4u+7u)&~VkDeviceSize(7u))+pixel_count*8u:pixel_count*4u;
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     ci.size=bytes;ci.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     check(vkCreateBuffer(device_,&ci,nullptr,&readback_buffer_),"vkCreateBuffer(readback)");
@@ -672,6 +945,21 @@ void Renderer::create_swapchain() {
         if(format.format==VK_FORMAT_B8G8R8A8_UNORM) {chosen=format;break;}
         if(format.format==VK_FORMAT_B8G8R8A8_SRGB)chosen=format;
     }
+    hdr10_output_=false;
+    if(hdr10_output_requested_ && hdr_colorspace_extension_enabled_) {
+        const auto hdr=std::find_if(choices.begin(),choices.end(),[](auto const& value) {
+            return value.format==VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
+                   value.colorSpace==VK_COLOR_SPACE_HDR10_ST2084_EXT;
+        });
+        if(hdr!=choices.end()) {
+            chosen=*hdr;
+            hdr10_output_=true;
+        }
+    }
+    if(hdr10_output_requested_ && !hdr10_output_)
+        std::fprintf(stderr,
+            "[WARN] [render.vulkan.hdr] HDR10 output requested but this surface "
+            "does not expose A2B10G10R10 + HDR10_ST2084; using SDR\n");
     VkExtent2D dimensions=caps.currentExtent;
     if(dimensions.width==UINT32_MAX) {
         RECT client{};
@@ -717,7 +1005,31 @@ void Renderer::create_swapchain() {
     for(auto& signal:present_ready_)
         check(vkCreateSemaphore(device_,&semaphore,nullptr,&signal),
               "vkCreateSemaphore(per swapchain image)");
-    extent_=dimensions;format_=chosen.format;swapchain_transfer_src_=true;
+    extent_=dimensions;format_=chosen.format;color_space_=chosen.colorSpace;
+    swapchain_transfer_src_=true;
+    if(hdr10_output_) {
+        if(set_hdr_metadata_) {
+            VkHdrMetadataEXT metadata{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+            metadata.displayPrimaryRed={.708f,.292f};
+            metadata.displayPrimaryGreen={.170f,.797f};
+            metadata.displayPrimaryBlue={.131f,.046f};
+            metadata.whitePoint={.3127f,.3290f};
+            metadata.maxLuminance=1000.f;
+            metadata.minLuminance=.05f;
+            metadata.maxContentLightLevel=1000.f;
+            metadata.maxFrameAverageLightLevel=400.f;
+            set_hdr_metadata_(device_,1,&swapchain_,&metadata);
+        } else {
+            std::fprintf(stderr,
+                "[WARN] [render.vulkan.hdr] HDR10 colorspace active without "
+                "VK_EXT_hdr_metadata support\n");
+        }
+    }
+    std::fprintf(stderr,
+        "[INFO] [render.vulkan.hdr] output=%s format=%d colorspace=%d metadata=%s\n",
+        hdr10_output_?"HDR10_PQ_10BIT":"SDR",
+        int(format_),int(color_space_),
+        set_hdr_metadata_?"enabled":"unavailable");
     for(std::uint32_t i=0;i<count;++i) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image=images_[i];vi.viewType=VK_IMAGE_VIEW_TYPE_2D;
@@ -738,6 +1050,7 @@ void Renderer::create_swapchain() {
         create_deferred_pipelines();
         if(hdr_enabled_)create_hdr_pipelines();
     }
+    create_water_resources();
 }
 void Renderer::create_pipeline() {
     const auto shader=[&](const std::uint32_t* words,std::size_t n,

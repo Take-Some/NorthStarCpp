@@ -2,6 +2,8 @@
 #include "renderer_private.hpp"
 #include "deferred_spirv.hpp"
 #include "material_spirv.hpp"
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -20,13 +22,19 @@ void Renderer::create_csm_pipelines() {
     shader.pCode=shaders::deferred_shadow_vertex;
     shadow_check(vkCreateShaderModule(device_,&shader,nullptr,&vertex),
                  "vkCreateShaderModule(CSM)");
-    VkShaderModule rigid_vertex=VK_NULL_HANDLE;
+    VkShaderModule rigid_vertex=VK_NULL_HANDLE,rigid_fragment=VK_NULL_HANDLE;
     try {
-        VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(unsigned)};
+        const std::array<VkPushConstantRange,2> pushes{{
+            {VK_SHADER_STAGE_VERTEX_BIT,0,4},
+            {VK_SHADER_STAGE_FRAGMENT_BIT,4,12}}};
+        const std::array<VkDescriptorSetLayout,2> descriptor_layouts{
+            csm_descriptor_layout_,material_set_layout_};
         VkPipelineLayoutCreateInfo layout{
             VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        layout.setLayoutCount=1;layout.pSetLayouts=&csm_descriptor_layout_;
-        layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&push;
+        layout.setLayoutCount=static_cast<std::uint32_t>(descriptor_layouts.size());
+        layout.pSetLayouts=descriptor_layouts.data();
+        layout.pushConstantRangeCount=static_cast<std::uint32_t>(pushes.size());
+        layout.pPushConstantRanges=pushes.data();
         shadow_check(vkCreatePipelineLayout(device_,&layout,nullptr,
                      &csm_pipeline_layout_),"vkCreatePipelineLayout(CSM)");
         VkPipelineShaderStageCreateInfo stage{
@@ -99,9 +107,19 @@ void Renderer::create_csm_pipelines() {
         shadow_check(vkCreateShaderModule(device_,&shader,nullptr,&rigid_vertex),
                      "vkCreateShaderModule(rigid CSM)");
         stage.module=rigid_vertex;
+        shader.codeSize=sizeof(shaders::rigid_shadow_alpha_fragment);
+        shader.pCode=shaders::rigid_shadow_alpha_fragment;
+        shadow_check(vkCreateShaderModule(device_,&shader,nullptr,&rigid_fragment),
+            "vkCreateShaderModule(rigid CSM alpha)");
+        std::array<VkPipelineShaderStageCreateInfo,2> rigid_stages{stage,stage};
+        rigid_stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;
+        rigid_stages[1].module=rigid_fragment;
+        pipeline.stageCount=static_cast<std::uint32_t>(rigid_stages.size());
+        pipeline.pStages=rigid_stages.data();
         const VkVertexInputAttributeDescription rigid_shadow_attributes[]{
-            rigid_attributes[0],rigid_attributes[3],rigid_attributes[4],
-            rigid_attributes[5],rigid_attributes[6]};
+            rigid_attributes[0],rigid_attributes[1],rigid_attributes[3],rigid_attributes[4],
+            rigid_attributes[5],rigid_attributes[6],rigid_attributes[7],
+            rigid_attributes[8],rigid_attributes[9]};
         input.vertexBindingDescriptionCount=static_cast<std::uint32_t>(rigid_bindings.size());
         input.pVertexBindingDescriptions=rigid_bindings.data();
         input.vertexAttributeDescriptionCount=static_cast<std::uint32_t>(std::size(rigid_shadow_attributes));
@@ -109,10 +127,12 @@ void Renderer::create_csm_pipelines() {
         shadow_check(create_cached_graphics_pipelines(1,&pipeline,&csm_rigid_pipeline_),
                      "vkCreateGraphicsPipelines(rigid CSM)");
     } catch(...) {
+        if(rigid_fragment)vkDestroyShaderModule(device_,rigid_fragment,nullptr);
         if(rigid_vertex)vkDestroyShaderModule(device_,rigid_vertex,nullptr);
         vkDestroyShaderModule(device_,vertex,nullptr);
         throw;
     }
+    vkDestroyShaderModule(device_,rigid_fragment,nullptr);
     vkDestroyShaderModule(device_,rigid_vertex,nullptr);
     vkDestroyShaderModule(device_,vertex,nullptr);
 }
@@ -170,8 +190,29 @@ void Renderer::record_csm_pass(VkCommandBuffer cmd) {
         }
         if(!rigid_draws_.empty()) {
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,csm_rigid_pipeline_);
-            for(const auto& draw:rigid_draws_)draw_rigid_geometry(cmd,draw);
+            const auto descriptor_start=material_sources_.size()+skinned_sources_.size();
+            std::uint32_t current_material=UINT32_MAX;
+            for(const auto& draw:rigid_draws_) {
+                if(draw.material_index!=current_material) {
+                    current_material=draw.material_index;
+                    const auto& material=rigid_material_sources_[current_material];
+                    const auto cutoff=static_cast<std::uint32_t>(
+                        std::lround(std::clamp(material.alpha_cutoff,0.f,1.f)*255.f));
+                    const std::uint32_t flags=(material.textures[0].empty()?0u:1u) |
+                        (material.blend_mode==1?1u<<5u:0u) | (cutoff<<6u);
+                    struct ShadowMaterial {std::uint32_t flags;float cutoff,alpha;};
+                    static_assert(sizeof(ShadowMaterial)==12);
+                    const ShadowMaterial material_push{flags,material.alpha_cutoff,material.tint[3]};
+                    vkCmdPushConstants(cmd,csm_pipeline_layout_,VK_SHADER_STAGE_FRAGMENT_BIT,
+                        4,sizeof(material_push),&material_push);
+                    const auto set=material_sets_.at(descriptor_start+current_material);
+                    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
+                        csm_pipeline_layout_,1,1,&set,0,nullptr);
+                }
+                draw_rigid_geometry(cmd,draw);
+            }
         }
+        draw_resident_shadows(cmd);
         vkCmdEndRendering(cmd);
     }
 }

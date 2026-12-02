@@ -71,11 +71,12 @@ struct FontRasterizer {
     }
 };
 bool paint_shaped_text(uint8_t* dst,uint32_t stride,Rect screen,Rect bounds,
-                       const std::string& value,uint32_t rgba,int scale) {
+                       const std::string& value,uint32_t rgba,int pixels,
+                       const std::string& align) {
     // Thread-local: the UI API serializes calls on its UI thread.
     static thread_local FontRasterizer font;
-    const unsigned pixels=static_cast<unsigned>(std::clamp(scale,1,5)*9);
-    if(!font.size(pixels))return false;
+    pixels=std::clamp(pixels,9,160);
+    if(!font.size(static_cast<unsigned>(pixels)))return false;
     hb_buffer_t* buffer=hb_buffer_create();
     if(!buffer)return false;
     hb_buffer_add_utf8(buffer,value.c_str(),static_cast<int>(value.size()),0,-1);
@@ -87,7 +88,13 @@ bool paint_shaped_text(uint8_t* dst,uint32_t stride,Rect screen,Rect bounds,
     const int red=(rgba>>24)&255,green=(rgba>>16)&255,blue=(rgba>>8)&255;
     const int alpha=rgba&255;
     // 26.6 fixed-point pen, matches HarfBuzz FT font units.
-    int64_t penx=static_cast<int64_t>(bounds.x+8)*64;
+    int64_t advance=0;
+    for(unsigned i=0;i<count;++i)advance+=positions[i].x_advance;
+    const int64_t available=static_cast<int64_t>(std::max(0,bounds.w-16))*64;
+    int64_t padding=0;
+    if(align=="center")padding=std::max<int64_t>(0,(available-advance)/2);
+    else if(align=="right")padding=std::max<int64_t>(0,available-advance);
+    int64_t penx=static_cast<int64_t>(bounds.x+8)*64+padding;
     int64_t peny=static_cast<int64_t>(bounds.y+std::max(0,(bounds.h-static_cast<int>(pixels))/2)
                                      +static_cast<int>(pixels))*64;
     const Rect clip=intersect(screen,bounds);
@@ -120,7 +127,8 @@ bool paint_shaped_text(uint8_t* dst,uint32_t stride,Rect screen,Rect bounds,
     return true;
 }
 #else
-bool paint_shaped_text(uint8_t*,uint32_t,Rect,Rect,const std::string&,uint32_t,int) {
+bool paint_shaped_text(uint8_t*,uint32_t,Rect,Rect,const std::string&,uint32_t,int,
+                       const std::string&) {
     return false;
 }
 #endif

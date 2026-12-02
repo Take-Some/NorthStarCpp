@@ -6,22 +6,33 @@
             if (this.#disposed)
                 throw new Error("Event scope has already been disposed");
             const unsubscribe = Events.on(name, handler);
-            this.#subscriptions.add(unsubscribe);
             let active = true;
-            return () => {
+            const dispose = () => {
                 if (!active) return false;
                 active = false;
-                this.#subscriptions.delete(unsubscribe);
+                this.#subscriptions.delete(dispose);
                 return unsubscribe();
             };
+            // A native provider can synchronously deliver a buffered event
+            // whose callback disposes this scope before on() returns.
+            if (this.#disposed) dispose();
+            else this.#subscriptions.add(dispose);
+            return dispose;
         }
 
         dispose() {
             if (this.#disposed) return;
             this.#disposed = true;
-            for (const unsubscribe of this.#subscriptions)
-                unsubscribe();
+            const subscriptions = [...this.#subscriptions];
             this.#subscriptions.clear();
+            let failed = false, failure;
+            for (const unsubscribe of subscriptions) {
+                try { unsubscribe(); }
+                catch (error) {
+                    if (!failed) { failed = true; failure = error; }
+                }
+            }
+            if (failed) throw failure;
         }
     }
 
@@ -54,19 +65,34 @@
             Events.#validateName(name);
             if (typeof handler !== "function")
                 throw new TypeError("Event listener must be a function");
-            const nativeDispose = engine.on(name, handler);
+            let active = true;
+            // Even a failing native unsubscribe must not execute a disposed
+            // script through a callback retained by the host.
+            const listener = function(...args) {
+                if (active) return handler.apply(this, args);
+            };
+            let nativeDispose;
+            try { nativeDispose = engine.on(name, listener); }
+            catch (error) {
+                active = false;
+                // Registration can throw after eager delivery of a callback.
+                // Preserve that original error while undoing native ownership.
+                try {
+                    if (typeof engine.off === "function") engine.off(name, listener);
+                } catch (_) {}
+                throw error;
+            }
             let records = Events.#subscriptions.get(name);
             if (!records) {
                 records = new Map();
                 Events.#subscriptions.set(name, records);
             }
-            let active = true;
             const dispose = () => {
                 if (!active) return false;
                 active = false;
                 try {
                     if (typeof nativeDispose === "function") nativeDispose();
-                    else if (typeof engine.off === "function") engine.off(name, handler);
+                    else if (typeof engine.off === "function") engine.off(name, listener);
                 } finally {
                     // A failing native disposer must not corrupt JS bookkeeping.
                     records.delete(dispose);
@@ -82,9 +108,15 @@
             const records = Events.#subscriptions.get(name);
             if (!records) return false;
             let removed = false;
+            let failed = false, failure;
             for (const [dispose, callback] of [...records]) {
-                if (callback === handler) removed = dispose() || removed;
+                if (callback !== handler) continue;
+                try { removed = dispose() || removed; }
+                catch (error) {
+                    if (!failed) { failed = true; failure = error; }
+                }
             }
+            if (failed) throw failure;
             return removed;
         }
         static emit(name, payload = null) {
@@ -143,9 +175,8 @@
         static scope() { return new EventScope(); }
 
         static stats() {
-            const subscriptions = {};
-            for (const [name, records] of Events.#subscriptions)
-                subscriptions[name] = records.size;
+            const subscriptions = Object.fromEntries(
+                [...Events.#subscriptions].map(([name, records]) => [name, records.size]));
             return Object.freeze({
                 declared: Events.#contracts.size,
                 emitted: Events.#sequence,

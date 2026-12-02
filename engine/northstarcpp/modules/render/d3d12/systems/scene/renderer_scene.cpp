@@ -9,8 +9,9 @@ void RendererState::set_triangles(const NorthStarRenderTriangleVertex* source,UI
             auto const& v=source[i];
             if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))
                 throw std::invalid_argument("Invalid D3D12 mesh vertex");
-            result.push_back({v.x,v.y,v.z,float((v.rgb>>16)&255)/255.f,
-                float((v.rgb>>8)&255)/255.f,float(v.rgb&255)/255.f});
+            const float scale=northstarcpp_triangle_radiance_scale(v.rgb)/255.f;
+            result.push_back({v.x,v.y,v.z,float((v.rgb>>16)&255)*scale,
+                float((v.rgb>>8)&255)*scale,float(v.rgb&255)*scale});
         }
         mesh_vertices.swap(result);
     }

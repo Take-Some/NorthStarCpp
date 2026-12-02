@@ -11,6 +11,7 @@ import struct
 import subprocess
 import tempfile
 from pathlib import Path
+from builtin_shaders import shader_path
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +30,7 @@ def main() -> None:
             output = Path(directory) / (name + ".spv")
             subprocess.run(
                 [compiler, "--target-env=vulkan1.3", "-O",
-                 str(SHADERS / ("ui_overlay." + suffix)), "-o", str(output)],
+                 str(shader_path("ui_overlay." + suffix)), "-o", str(output)],
                 check=True,
             )
             if validator:
@@ -51,7 +52,7 @@ def main() -> None:
 
     source = HEADER.read_text(encoding="utf-8")
     for name, block in generated.items():
-        pattern = (rf"inline constexpr std::uint32_t {name}\[\] = "
+        pattern = (rf"inline constexpr std::uint32_t {name}\[\]\s*=\s*"
                    r"\{.*?\n\};")
         source, count = re.subn(
             pattern, lambda match: block, source, count=1, flags=re.DOTALL

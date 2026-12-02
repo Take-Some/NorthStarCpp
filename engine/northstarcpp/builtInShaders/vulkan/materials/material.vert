@@ -10,6 +10,7 @@ layout(location=1) out vec3 vertex_normal;
 layout(location=2) out vec4 vertex_tint;
 layout(location=3) out vec4 vertex_params;
 layout(location=4) out vec3 vertex_world;
+layout(location=5) out vec3 vertex_eye_delta;
 void main() {
     gl_Position=clip_position;
     vertex_uv=input_uv;
@@ -17,4 +18,5 @@ void main() {
     vertex_tint=input_tint;
     vertex_params=input_params;
     vertex_world=input_world;
+    vertex_eye_delta=vec3(0.,0.,1.);
 }

@@ -62,7 +62,7 @@ class Mesh:
   if min(indices)<0 or max(indices)>=len(vertices):
    raise ValueError("Mesh index outside vertex stream: "+name)
 
-def target_skeleton():
+def target_skeleton(expected_count=71):
  joints=decode(RIG.read_bytes()).findall("./Skeleton/Joint")
  native={}
  world=[]
@@ -78,11 +78,11 @@ def target_skeleton():
    q=mul(pq,q)
   world.append((p,q))
   native[a["name"]]=i
- if len(joints)!=71 or len(native)!=71:
+ if len(joints)!=expected_count or len(native)!=expected_count:
   raise ValueError("Native female skeleton changed")
  return joints,native,world
 
-def read_source_glb(path,roles,native,world):
+def read_source_glb(path,roles,native,world,extra_joint_mapper=None,bind_tolerance=.001):
  d,blob=read_glb(path)
  if len(d.get("skins",[]))!=1 or len(d.get("meshes",[]))!=len(roles):
   raise ValueError("Source skinned mesh count changed: "+path.name)
@@ -102,7 +102,7 @@ def read_source_glb(path,roles,native,world):
    loc=node.get("translation")
    if loc is None:raise ValueError("Missing source bind pose node "+name)
    delta=math.dist(loc,world[native[name]][0])
-   if delta>0.001:
+   if delta>bind_tolerance:
     raise ValueError("Source and native bind pose diverge "+
        path.name+" "+name+" "+str(delta))
    shared.append((name,delta))
@@ -119,6 +119,8 @@ def read_source_glb(path,roles,native,world):
     candidate=native[name]
     break
    at=parent.get(at)
+  if candidate is None and extra_joint_mapper is not None:
+   candidate=extra_joint_mapper(nodes[node_idx],path,native,world)
   if candidate is None:
    label=nodes[node_idx].get("name","?")
    fallback.add(label)
@@ -265,7 +267,7 @@ def mesh_to_authored_coordinates(p):
  # skinning can stretch adjacent vertices by over 100x.
  return (-p[0],p[1],-p[2])
 
-def pack(meshes, model_name="female_urban_01"):
+def pack(meshes, model_name="female_urban_01", joint_count=71):
  strings=bytearray()
  def add(s):
   i=len(strings)
@@ -292,7 +294,7 @@ def pack(meshes, model_name="female_urban_01"):
    n=mesh_to_authored_coordinates(orig_n)
    if len(joints)!=8 or len(weights)!=8:
     raise ValueError("Invalid native skin palette length")
-   if not all(0<=k<71 for k in joints):
+   if not all(0<=k<joint_count for k in joints):
     raise ValueError("Index references non-native bone")
    if abs(sum(weights)-1.)>.008:
     raise ValueError("Skinning weights are not normalized")

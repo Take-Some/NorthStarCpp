@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 #define REQUIRE(condition) do { if (!(condition)) \
@@ -205,6 +206,8 @@ void check_look_direction()
             neutral.joints_world()[2].transform_direction({0,0,1}).x)<.01f);
     }
 }
+
+#include "red4_head_look_regression.inc"
 
 void check_abby_look_direction(std::filesystem::path const& root)
 {
@@ -1187,9 +1190,106 @@ void check_abby_grip(std::filesystem::path const& root) {
     }
 }
 
+void check_cpu_skinning()
+{
+    MeshAsset mesh;
+    mesh.vertices={
+        {{-2.f,5.f,0.f},{0.f,1.f,0.f},.2f,.8f},
+        {{2.f,-1.f,3.f},{1.f,2.f,-1.f},.5f,.3f},
+        {{4.f,7.f,-2.f},{0.f,1.f,1.f},.9f,.1f}};
+    mesh.indices={0,1,2};
+    mesh.sections={{"body","materials/body.ymat",0,3}};
+    Skeleton rig;
+    rig.joints.resize(8);
+    std::vector<math::float4x4> palette(rig.joints.size());
+    for(std::size_t i=0;i<palette.size();++i) {
+        auto& m=palette[i];
+        m.identity();
+        m.elements[0][1]=float(i)*.2f;
+        m.elements[1][0]=-.15f*float(i);
+        m.elements[2][2]=1.f+float(i)*.2f;
+        m.elements[3][0]=float(i)*.7f;
+        m.elements[3][1]=-float(i)*.3f;
+    }
+    std::vector<SkinWeights> weights(3);
+    weights[0].weights[0]=1.f;
+    weights[1].weights[0]=.2f;
+    weights[1].weights[7]=.8f;
+    weights[1].joints[7]=7;
+    weights[1].joints[4]=65535; // Zero-weight slots do not index the palette.
+    for(unsigned i=0;i<8;++i) {
+        weights[2].joints[i]=static_cast<std::uint16_t>(i);
+        weights[2].weights[i]=1.f/8.f;
+    }
+
+    auto equal=[](Vector3 a,Vector3 b) {
+        return std::abs(a.x-b.x)<1e-5f && std::abs(a.y-b.y)<1e-5f &&
+               std::abs(a.z-b.z)<1e-5f;
+    };
+    auto reference=[&](std::size_t i) {
+        auto vertex=mesh.vertices[i];
+        vertex.position={0,0,0};
+        vertex.normal={0,0,0};
+        for(unsigned j=0;j<8;++j) {
+            const auto w=weights[i].weights[j];
+            if(w==0.f)continue;
+            const auto& m=palette[weights[i].joints[j]];
+            vertex.position+=m.transform_position(mesh.vertices[i].position)*w;
+            vertex.normal+=m.transform_direction(mesh.vertices[i].normal)*w;
+        }
+        const auto n=vertex.normal;
+        const auto length=std::sqrt(n.x*n.x+n.y*n.y+n.z*n.z);
+        vertex.normal={n.x/length,n.y/length,n.z/length};
+        return vertex;
+    };
+    auto output=skin_native_mesh_cpu(mesh,rig,weights,palette);
+    for(std::size_t i=0;i<mesh.vertices.size();++i) {
+        REQUIRE(equal(output.vertices[i].position,reference(i).position));
+        REQUIRE(equal(output.vertices[i].normal,reference(i).normal));
+        REQUIRE(output.vertices[i].u==mesh.vertices[i].u &&
+                output.vertices[i].v==mesh.vertices[i].v);
+    }
+    REQUIRE(output.indices==mesh.indices &&
+            output.sections[0].material_reference==mesh.sections[0].material_reference);
+
+    const auto* indices=output.indices.data();
+    const auto* vertices=output.vertices.data();
+    const auto inactive=output.vertices[0].position;
+    palette[0].elements[3][0]+=10.f;
+    weights[0].weights[0]=std::numeric_limits<float>::quiet_NaN();
+    std::vector<std::uint8_t> mask{0,1,0};
+    skin_native_mesh_cpu_into(output,mesh,rig,weights,palette,&mask);
+    REQUIRE(indices==output.indices.data() && vertices==output.vertices.data());
+    REQUIRE(equal(output.vertices[0].position,inactive));
+    REQUIRE(equal(output.minimum,reference(1).position) &&
+            equal(output.maximum,reference(1).position));
+
+    auto expect_rejection=[&](std::vector<std::uint8_t> const* subset) {
+        try {
+            skin_native_mesh_cpu_into(output,mesh,rig,weights,palette,subset);
+        } catch(std::invalid_argument const&) {
+            return;
+        }
+        throw std::runtime_error("CPU skinning accepted invalid input");
+    };
+    expect_rejection(nullptr);
+    const std::vector<std::uint8_t> empty_mask(3,0u);
+    expect_rejection(&empty_mask);
+    weights[1].joints[7]=65535;
+    expect_rejection(&mask);
+    weights[1].joints[7]=7;
+    weights[1].weights[7]=std::numeric_limits<float>::infinity();
+    expect_rejection(&mask);
+}
+
 int main(int argc,char** argv)
 {
     check_look_direction();
+    check_red4_head_look_direction();
+    if(argc>=3 && std::string_view(argv[1])=="--cp77-look") {
+        check_cp77_female_head_look(argv[2]);
+        return 0;
+    }
     if(argc>=2 && std::string_view(argv[1])=="--look-direction") {
         if(argc>=3)check_abby_look_direction(argv[2]);
         std::puts("PASS head and neck direction, independent root and release");
@@ -1197,6 +1297,7 @@ int main(int argc,char** argv)
     }
     check_animation();
     check_mesh_space_skin_palette();
+    check_cpu_skinning();
     check_grip_ik();
     check_cache();
     if(argc>1)check_abby_grip(argv[1]);

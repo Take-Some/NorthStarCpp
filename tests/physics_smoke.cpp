@@ -5,6 +5,8 @@
 // Updated: 2026
 
 #include <northstarcpp/physics.hpp>
+#include <northstarcpp/sky_lightning_bolt.hpp>
+#include <northstarcpp/sky_thunder_acoustics.hpp>
 #include <northstarcpp/fps_weapon_effects.hpp>
 #include <northstarcpp/collision_authoring.hpp>
 #include <northstarcpp/collision_mesh.hpp>
@@ -44,6 +46,49 @@ int fail(char const* reason)
 
 int main(int argc,char** argv)
 {
+    if(argc==2 && std::string(argv[1])=="--lightning-terrain") {
+        SkySettings settings{}; settings.enabled=true;
+        SkyEnvironment sky{settings};
+        sky.set_observer({10.,30.,20.});
+        sky.set_weather_preset("storm");
+        for(int i=0;i<1200 && !sky.lightning_strike().id;++i)
+            sky.advance(1./60.);
+        const auto pending=sky.lightning_strike();
+        if(!pending.id || pending.resolved)
+            return fail("Storm must generate an unresolved world strike");
+        Scene const source=qa::make({
+            {"Elevated roof",{float(pending.position.x),17.f,
+               float(pending.position.z)},4.f,0xbcbcbc,false,0.f}
+        });
+        PhysicsScene world(source);
+        const Vector3 start{float(pending.origin.x),
+            float(pending.origin.y),float(pending.origin.z)};
+        const Vector3 end{start.x,-5000.f,start.z};
+        const auto hit=world.sweep_sphere(start,end,.05f);
+        if(!hit || !std::isfinite(hit->fraction) ||
+           hit->fraction<0.f || hit->fraction>1.f)
+            return fail("Jolt did not resolve the elevated roof");
+        const auto y=start.y+(end.y-start.y)*hit->fraction;
+        if(std::abs(y-21.05f)>.8f)
+            return fail("Lightning hit is not on the elevated roof");
+        if(!sky.resolve_lightning_strike(pending.id,{
+            pending.position.x,double(y),pending.position.z}))
+            return fail("Physics contact not committed");
+        const auto confirmed=sky.snapshot().lightning_strike;
+        const auto bolt=build_sky_lightning_bolt(
+            confirmed,{10.,30.,20.},confirmed.time_seconds+.02);
+        if(!bolt.visible || bolt.triangles.empty())
+            return fail("Contact did not generate visible discharge");
+        const auto sound=thunder_propagation(
+            {confirmed.position.x,confirmed.position.y,confirmed.position.z},
+            {10.,30.,20.});
+        if(!sound.valid || sound.delay_seconds<=0.)
+            return fail("Thunder was not located at physical contact");
+        std::cout<<"PASS Jolt lightning roof impact Y="<<y
+            <<"m, bolt vertices="<<bolt.triangles.size()
+            <<", thunder delay="<<sound.delay_seconds<<"s\n";
+        return 0;
+    }
     if(argc==2 && std::string(argv[1])=="--wind-entities") {
         Scene const debris=qa::make({
             {"Airborne debris",{0.f,15.f,0.f},.4f,0xffffff,false,1.f},

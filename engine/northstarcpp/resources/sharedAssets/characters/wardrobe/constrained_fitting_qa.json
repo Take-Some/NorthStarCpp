@@ -1,0 +1,937 @@
+{
+  "schema": "northstar.wardrobe.fitting.qa.v2",
+  "sourceCatalogSHA256": "b03e2521edcd9ac6b5b1454389ea1cac02b305161fa01f5c7e4866fc502b417e",
+  "rows": [
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_casual_02_inner__female_corporate_01_outer.ydd",
+      "inner": "female_casual_02_inner",
+      "outer": "female_corporate_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5120,
+          "outerTriangles": 12744,
+          "testedPairs": 28947,
+          "intersectionPairs": 1560,
+          "affectedInnerTriangles": 566,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5120,
+          "outerTriangles": 12744,
+          "testedPairs": 31740,
+          "intersectionPairs": 1439,
+          "affectedInnerTriangles": 575,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 2343,
+        "maxOffsetM": 0.023088618584992216,
+        "maxEdgeRatio": 1.3448285106832738,
+        "minEdgeRatio": 0.7024614782426317,
+        "minProjectedAreaRatio": 0.23690105437956133,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 0,
+            "factor": 1.0,
+            "pairs": 1439,
+            "maxOffsetM": 0.023088618584992216,
+            "maxEdgeRatio": 1.3448285106832738,
+            "minEdgeRatio": 0.7024614782426317,
+            "minProjectedAreaRatio": 0.23690105437956133
+          },
+          {
+            "iteration": 1,
+            "factor": 0.25,
+            "pairs": 1549,
+            "maxOffsetM": 0.0058115227053730355,
+            "maxEdgeRatio": 1.1833142580768035,
+            "minEdgeRatio": 0.8258530692416386,
+            "minProjectedAreaRatio": 0.7877126707011899
+          },
+          {
+            "iteration": 2,
+            "factor": 0.25,
+            "pairs": 1553,
+            "maxOffsetM": 0.005933414038021648,
+            "maxEdgeRatio": 1.3019666367957126,
+            "minEdgeRatio": 0.7999506084611129,
+            "minProjectedAreaRatio": 0.7585981060212625
+          },
+          {
+            "iteration": 3,
+            "factor": 0.125,
+            "pairs": 1604,
+            "maxOffsetM": 0.003027247164690225,
+            "maxEdgeRatio": 1.2974802426787633,
+            "minEdgeRatio": 0.8974365865301456,
+            "minProjectedAreaRatio": 0.8625232870382595
+          },
+          {
+            "iteration": 4,
+            "factor": 0.125,
+            "pairs": 1604,
+            "maxOffsetM": 0.003027247164690225,
+            "maxEdgeRatio": 1.2974802426787633,
+            "minEdgeRatio": 0.8974365865301456,
+            "minProjectedAreaRatio": 0.8625232870382595
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 18240,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false,
+      "integrity": {
+        "faces": 12742,
+        "orientationReversals": 0,
+        "minProjectedAreaRatio": 0.23690105437956135,
+        "uvSkinIndicesPreserved": true
+      },
+      "fitted": {
+        "id": "safe_fit_female_casual_02_inner__female_corporate_01_outer",
+        "category": "ConstrainedQA",
+        "model": "characters/wardrobe/ConstrainedQA/safe_fit_female_casual_02_inner__female_corporate_01_outer.ydd",
+        "rig": "female_base",
+        "candidate": true,
+        "source": [
+          "characters/wardrobe/UpperLayers/layer_female_casual_02_inner__female_corporate_01_outer.ydd"
+        ],
+        "sections": [
+          "hands_skinned",
+          "shirt_casual_0_skinned",
+          "jacket_business_0_skinned",
+          "jacket_business_1_skinned",
+          "jacket_business_2_skinned",
+          "jacket_business_3_skinned"
+        ],
+        "vertices": 13984,
+        "triangles": 22798,
+        "sha256": "5a2a80322f7d5cd309e9b9ee8cc0543b8acd5cca25c2f690214389b6d098105c"
+      },
+      "bodyMasks": [
+        {
+          "section": "hands_skinned",
+          "triangles": 4934,
+          "hidden": 0,
+          "visible": 4934,
+          "maskHex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "sourceSha256": "bce1d7ca8726bd93cd9d87d2f50fe703800346ff56acfc390426c34d79b006eb"
+        }
+      ]
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_casual_02_inner__female_punk_01_outer.ydd",
+      "inner": "female_casual_02_inner",
+      "outer": "female_punk_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5120,
+          "outerTriangles": 11404,
+          "testedPairs": 23961,
+          "intersectionPairs": 2265,
+          "affectedInnerTriangles": 926,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5120,
+          "outerTriangles": 11404,
+          "testedPairs": 24470,
+          "intersectionPairs": 2260,
+          "affectedInnerTriangles": 923,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 1503,
+        "maxOffsetM": 0.0017306924132875895,
+        "maxEdgeRatio": 1.0290487510250153,
+        "minEdgeRatio": 0.7497063426262515,
+        "minProjectedAreaRatio": 0.7063883763404647,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 0,
+            "factor": 1.0,
+            "pairs": 2260,
+            "maxOffsetM": 0.0017306924132875895,
+            "maxEdgeRatio": 1.0290487510250153,
+            "minEdgeRatio": 0.7497063426262515,
+            "minProjectedAreaRatio": 0.7063883763404647
+          },
+          {
+            "iteration": 1,
+            "factor": 0.0625,
+            "pairs": 2278,
+            "maxOffsetM": 0.0005440457454852662,
+            "maxEdgeRatio": 1.2721991764460152,
+            "minEdgeRatio": 0.9473903787522597,
+            "minProjectedAreaRatio": 0.9478062227270073
+          },
+          {
+            "iteration": 2,
+            "factor": 0.0625,
+            "pairs": 2271,
+            "maxOffsetM": 0.0009334009250291669,
+            "maxEdgeRatio": 1.219127696389087,
+            "minEdgeRatio": 0.9468791255240923,
+            "minProjectedAreaRatio": 0.9481415871227169
+          },
+          {
+            "iteration": 3,
+            "factor": 0.0625,
+            "pairs": 2275,
+            "maxOffsetM": 0.001269212554223432,
+            "maxEdgeRatio": 1.1948093731797618,
+            "minEdgeRatio": 0.9465955817991859,
+            "minProjectedAreaRatio": 0.9446389965586148
+          },
+          {
+            "iteration": 4,
+            "factor": 0.0625,
+            "pairs": 2275,
+            "maxOffsetM": 0.001269212554223432,
+            "maxEdgeRatio": 1.1948093731797618,
+            "minEdgeRatio": 0.9465955817991859,
+            "minProjectedAreaRatio": 0.9446389965586148
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 16725,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false,
+      "integrity": {
+        "faces": 11404,
+        "orientationReversals": 0,
+        "minProjectedAreaRatio": 0.7063883763404646,
+        "uvSkinIndicesPreserved": true
+      },
+      "fitted": {
+        "id": "safe_fit_female_casual_02_inner__female_punk_01_outer",
+        "category": "ConstrainedQA",
+        "model": "characters/wardrobe/ConstrainedQA/safe_fit_female_casual_02_inner__female_punk_01_outer.ydd",
+        "rig": "female_base",
+        "candidate": true,
+        "source": [
+          "characters/wardrobe/UpperLayers/layer_female_casual_02_inner__female_punk_01_outer.ydd"
+        ],
+        "sections": [
+          "hands_skinned",
+          "shirt_casual_0_skinned",
+          "jacket_punk_0_skinned",
+          "jacket_punk_1_skinned"
+        ],
+        "vertices": 12440,
+        "triangles": 21458,
+        "sha256": "f284ef43c55c4b459dc61d69d114f423ef0f5804768b4a1ef6e60ed1f4cbaf20"
+      },
+      "bodyMasks": [
+        {
+          "section": "hands_skinned",
+          "triangles": 4934,
+          "hidden": 0,
+          "visible": 4934,
+          "maskHex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "sourceSha256": "bce1d7ca8726bd93cd9d87d2f50fe703800346ff56acfc390426c34d79b006eb"
+        }
+      ]
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_casual_02_inner__female_streetworn_01_outer.ydd",
+      "inner": "female_casual_02_inner",
+      "outer": "female_streetworn_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5120,
+          "outerTriangles": 13487,
+          "testedPairs": 27737,
+          "intersectionPairs": 2985,
+          "affectedInnerTriangles": 1061,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5120,
+          "outerTriangles": 13487,
+          "testedPairs": 28461,
+          "intersectionPairs": 2978,
+          "affectedInnerTriangles": 1076,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 2346,
+        "maxOffsetM": 0.0017313211853782465,
+        "maxEdgeRatio": 1.0356866967472935,
+        "minEdgeRatio": 0.7850090391429616,
+        "minProjectedAreaRatio": 0.673759917200224,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 0,
+            "factor": 1.0,
+            "pairs": 2978,
+            "maxOffsetM": 0.0017313211853782465,
+            "maxEdgeRatio": 1.0356866967472935,
+            "minEdgeRatio": 0.7850090391429616,
+            "minProjectedAreaRatio": 0.673759917200224
+          },
+          {
+            "iteration": 1,
+            "factor": 0.125,
+            "pairs": 3002,
+            "maxOffsetM": 0.0010871514546330128,
+            "maxEdgeRatio": 1.2364319261022354,
+            "minEdgeRatio": 0.903100556707711,
+            "minProjectedAreaRatio": 0.8946022186543684
+          },
+          {
+            "iteration": 2,
+            "factor": 0.125,
+            "pairs": 2994,
+            "maxOffsetM": 0.0019156721762251764,
+            "maxEdgeRatio": 1.2636908286100634,
+            "minEdgeRatio": 0.9004971300152437,
+            "minProjectedAreaRatio": 0.8722201041819704
+          },
+          {
+            "iteration": 3,
+            "factor": 0.125,
+            "pairs": 2992,
+            "maxOffsetM": 0.002620927175232875,
+            "maxEdgeRatio": 1.2276270617410532,
+            "minEdgeRatio": 0.8980671891410051,
+            "minProjectedAreaRatio": 0.8584738248611367
+          },
+          {
+            "iteration": 4,
+            "factor": 0.25,
+            "pairs": 3006,
+            "maxOffsetM": 0.005511060610622055,
+            "maxEdgeRatio": 1.275773171547718,
+            "minEdgeRatio": 0.800146205068007,
+            "minProjectedAreaRatio": 0.7225957130003863
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 19398,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false,
+      "integrity": {
+        "faces": 13487,
+        "orientationReversals": 0,
+        "minProjectedAreaRatio": 0.6737599172002239,
+        "uvSkinIndicesPreserved": true
+      },
+      "fitted": {
+        "id": "safe_fit_female_casual_02_inner__female_streetworn_01_outer",
+        "category": "ConstrainedQA",
+        "model": "characters/wardrobe/ConstrainedQA/safe_fit_female_casual_02_inner__female_streetworn_01_outer.ydd",
+        "rig": "female_base",
+        "candidate": true,
+        "source": [
+          "characters/wardrobe/UpperLayers/layer_female_casual_02_inner__female_streetworn_01_outer.ydd"
+        ],
+        "sections": [
+          "hands_skinned",
+          "shirt_casual_0_skinned",
+          "jacket_street_0_skinned",
+          "jacket_street_1_skinned"
+        ],
+        "vertices": 14520,
+        "triangles": 23541,
+        "sha256": "008dfa897edc1f44adb5717dd608c17505ffe1a4c6df2be91fe73f5d041aa9f0"
+      },
+      "bodyMasks": [
+        {
+          "section": "hands_skinned",
+          "triangles": 4934,
+          "hidden": 0,
+          "visible": 4934,
+          "maskHex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "sourceSha256": "bce1d7ca8726bd93cd9d87d2f50fe703800346ff56acfc390426c34d79b006eb"
+        }
+      ]
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_corporate_01_inner__female_punk_01_outer.ydd",
+      "inner": "female_corporate_01_inner",
+      "outer": "female_punk_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 7054,
+          "outerTriangles": 11404,
+          "testedPairs": 16286,
+          "intersectionPairs": 848,
+          "affectedInnerTriangles": 449,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 7054,
+          "outerTriangles": 11404,
+          "testedPairs": 16286,
+          "intersectionPairs": 848,
+          "affectedInnerTriangles": 449,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 0,
+        "maxOffsetM": 0.0,
+        "maxEdgeRatio": 1.0,
+        "minEdgeRatio": 1.0,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 1,
+            "factor": 0.5,
+            "pairs": 873,
+            "maxOffsetM": 0.0034934642220240245,
+            "maxEdgeRatio": 1.1445415028342982,
+            "minEdgeRatio": 0.8664947696156702,
+            "minProjectedAreaRatio": 0.7999000431273573
+          },
+          {
+            "iteration": 2,
+            "factor": 0.5,
+            "pairs": 899,
+            "maxOffsetM": 0.006473724935519712,
+            "maxEdgeRatio": 1.1703823245074374,
+            "minEdgeRatio": 0.8381464395883584,
+            "minProjectedAreaRatio": 0.641811451220503
+          },
+          {
+            "iteration": 3,
+            "factor": 0.5,
+            "pairs": 913,
+            "maxOffsetM": 0.007862778505672543,
+            "maxEdgeRatio": 1.32502257807554,
+            "minEdgeRatio": 0.8236892612534028,
+            "minProjectedAreaRatio": 0.6167371972451721
+          },
+          {
+            "iteration": 4,
+            "factor": 0.25,
+            "pairs": 851,
+            "maxOffsetM": 0.004014999696365611,
+            "maxEdgeRatio": 1.233246009054053,
+            "minEdgeRatio": 0.8424331332318867,
+            "minProjectedAreaRatio": 0.7859001657745563
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 16725,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_corporate_01_inner__female_streetworn_01_outer.ydd",
+      "inner": "female_corporate_01_inner",
+      "outer": "female_streetworn_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 7054,
+          "outerTriangles": 13487,
+          "testedPairs": 31256,
+          "intersectionPairs": 1989,
+          "affectedInnerTriangles": 761,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 7054,
+          "outerTriangles": 13487,
+          "testedPairs": 30634,
+          "intersectionPairs": 1184,
+          "affectedInnerTriangles": 505,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 2141,
+        "maxOffsetM": 0.012818494872049217,
+        "maxEdgeRatio": 1.271200584498778,
+        "minEdgeRatio": 0.7102032507284116,
+        "minProjectedAreaRatio": 0.20549493496505844,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 0,
+            "factor": 1.0,
+            "pairs": 1184,
+            "maxOffsetM": 0.012818494872049217,
+            "maxEdgeRatio": 1.271200584498778,
+            "minEdgeRatio": 0.7102032507284116,
+            "minProjectedAreaRatio": 0.20549493496505844
+          },
+          {
+            "iteration": 1,
+            "factor": 0.5,
+            "pairs": 1813,
+            "maxOffsetM": 0.006606332066431286,
+            "maxEdgeRatio": 1.2700204237978665,
+            "minEdgeRatio": 0.7400393620433351,
+            "minProjectedAreaRatio": 0.629376321407711
+          },
+          {
+            "iteration": 2,
+            "factor": 0.25,
+            "pairs": 2030,
+            "maxOffsetM": 0.0034839501635663445,
+            "maxEdgeRatio": 1.103811654773544,
+            "minEdgeRatio": 0.8356817293051646,
+            "minProjectedAreaRatio": 0.7973170760677637
+          },
+          {
+            "iteration": 3,
+            "factor": 0.25,
+            "pairs": 2028,
+            "maxOffsetM": 0.0036212735365896242,
+            "maxEdgeRatio": 1.1191755724956152,
+            "minEdgeRatio": 0.8236435875350756,
+            "minProjectedAreaRatio": 0.7963545684661696
+          },
+          {
+            "iteration": 4,
+            "factor": 0.25,
+            "pairs": 2031,
+            "maxOffsetM": 0.003724485751948542,
+            "maxEdgeRatio": 1.115024234824588,
+            "minEdgeRatio": 0.8206895641588141,
+            "minProjectedAreaRatio": 0.7962512782158458
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 19398,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false,
+      "integrity": {
+        "faces": 13487,
+        "orientationReversals": 0,
+        "minProjectedAreaRatio": 0.20549493496505836,
+        "uvSkinIndicesPreserved": true
+      },
+      "fitted": {
+        "id": "safe_fit_female_corporate_01_inner__female_streetworn_01_outer",
+        "category": "ConstrainedQA",
+        "model": "characters/wardrobe/ConstrainedQA/safe_fit_female_corporate_01_inner__female_streetworn_01_outer.ydd",
+        "rig": "female_base",
+        "candidate": true,
+        "source": [
+          "characters/wardrobe/UpperLayers/layer_female_corporate_01_inner__female_streetworn_01_outer.ydd"
+        ],
+        "sections": [
+          "hands_skinned",
+          "shirt_business_0_skinned",
+          "jacket_street_0_skinned",
+          "jacket_street_1_skinned"
+        ],
+        "vertices": 15568,
+        "triangles": 25475,
+        "sha256": "1f53f139bb690581f05ca993fccacdb434259d49c20d89feeae3b59587133d36"
+      },
+      "bodyMasks": [
+        {
+          "section": "hands_skinned",
+          "triangles": 4934,
+          "hidden": 160,
+          "visible": 4774,
+          "maskHex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e0ff7fc300000000000080000000000000f0ff7f3f0001f8ffffff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080f8ffffffa763d30f00000000000000000040000000700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fcffff3f",
+          "sourceSha256": "bce1d7ca8726bd93cd9d87d2f50fe703800346ff56acfc390426c34d79b006eb"
+        }
+      ]
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_punk_01_inner__female_corporate_01_outer.ydd",
+      "inner": "female_punk_01_inner",
+      "outer": "female_corporate_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 8320,
+          "outerTriangles": 12744,
+          "testedPairs": 14224,
+          "intersectionPairs": 544,
+          "affectedInnerTriangles": 80,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 8320,
+          "outerTriangles": 12744,
+          "testedPairs": 14224,
+          "intersectionPairs": 544,
+          "affectedInnerTriangles": 80,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 0,
+        "maxOffsetM": 0.0,
+        "maxEdgeRatio": 1.0,
+        "minEdgeRatio": 1.0,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 1,
+            "factor": 0.5,
+            "pairs": 544,
+            "maxOffsetM": 0.003147524725277306,
+            "maxEdgeRatio": 1.2417335521434905,
+            "minEdgeRatio": 0.7875542474247283,
+            "minProjectedAreaRatio": 0.5554811032481897
+          },
+          {
+            "iteration": 2,
+            "factor": 0.125,
+            "pairs": 544,
+            "maxOffsetM": 0.001463432732251761,
+            "maxEdgeRatio": 1.2379066144612312,
+            "minEdgeRatio": 0.9086123285173445,
+            "minProjectedAreaRatio": 0.8650226521043086
+          },
+          {
+            "iteration": 3,
+            "factor": 0.0625,
+            "pairs": 544,
+            "maxOffsetM": 0.000983513267002061,
+            "maxEdgeRatio": 1.202592644711647,
+            "minEdgeRatio": 0.9518855989509672,
+            "minProjectedAreaRatio": 0.9306642103028756
+          },
+          {
+            "iteration": 4,
+            "factor": 0.0625,
+            "pairs": 544,
+            "maxOffsetM": 0.0012909933697260842,
+            "maxEdgeRatio": 1.2242802237940702,
+            "minEdgeRatio": 0.9493828520957964,
+            "minProjectedAreaRatio": 0.929100020234754
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 18240,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_punk_01_inner__female_streetworn_01_outer.ydd",
+      "inner": "female_punk_01_inner",
+      "outer": "female_streetworn_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 8320,
+          "outerTriangles": 13487,
+          "testedPairs": 6339,
+          "intersectionPairs": 579,
+          "affectedInnerTriangles": 132,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 8320,
+          "outerTriangles": 13487,
+          "testedPairs": 6339,
+          "intersectionPairs": 579,
+          "affectedInnerTriangles": 132,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 0,
+        "maxOffsetM": 0.0,
+        "maxEdgeRatio": 1.0,
+        "minEdgeRatio": 1.0,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 1,
+            "factor": 0.25,
+            "pairs": 599,
+            "maxOffsetM": 0.0017555175128248358,
+            "maxEdgeRatio": 1.0914510877418941,
+            "minEdgeRatio": 0.816093204610975,
+            "minProjectedAreaRatio": 0.8111470376190726
+          },
+          {
+            "iteration": 2,
+            "factor": 0.25,
+            "pairs": 607,
+            "maxOffsetM": 0.0035341556370135597,
+            "maxEdgeRatio": 1.2323541199483654,
+            "minEdgeRatio": 0.8080863338926765,
+            "minProjectedAreaRatio": 0.78730823987107
+          },
+          {
+            "iteration": 3,
+            "factor": 0.25,
+            "pairs": 612,
+            "maxOffsetM": 0.0049815981925062525,
+            "maxEdgeRatio": 1.1827806866664972,
+            "minEdgeRatio": 0.8065972241805719,
+            "minProjectedAreaRatio": 0.7859240070180553
+          },
+          {
+            "iteration": 4,
+            "factor": 0.25,
+            "pairs": 623,
+            "maxOffsetM": 0.005390893004731849,
+            "maxEdgeRatio": 1.3482034927504754,
+            "minEdgeRatio": 0.7908447011401923,
+            "minProjectedAreaRatio": 0.7750413719442694
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 19398,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_streetworn_01_inner__female_corporate_01_outer.ydd",
+      "inner": "female_streetworn_01_inner",
+      "outer": "female_corporate_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5808,
+          "outerTriangles": 12744,
+          "testedPairs": 41976,
+          "intersectionPairs": 3201,
+          "affectedInnerTriangles": 858,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5808,
+          "outerTriangles": 12744,
+          "testedPairs": 41976,
+          "intersectionPairs": 3201,
+          "affectedInnerTriangles": 858,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 0,
+        "maxOffsetM": 0.0,
+        "maxEdgeRatio": 1.0,
+        "minEdgeRatio": 1.0,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 1,
+            "factor": 0.0625,
+            "pairs": 3238,
+            "maxOffsetM": 0.00046424805409866587,
+            "maxEdgeRatio": 1.1826764669127834,
+            "minEdgeRatio": 0.9549556034461358,
+            "minProjectedAreaRatio": 0.9467112772687213
+          },
+          {
+            "iteration": 2,
+            "factor": 0.125,
+            "pairs": 3229,
+            "maxOffsetM": 0.0017499908214107004,
+            "maxEdgeRatio": 1.3359196110132998,
+            "minEdgeRatio": 0.9026164650342708,
+            "minProjectedAreaRatio": 0.866996003716379
+          },
+          {
+            "iteration": 3,
+            "factor": 0.125,
+            "pairs": 3233,
+            "maxOffsetM": 0.0025509210992418585,
+            "maxEdgeRatio": 1.3409686267803276,
+            "minEdgeRatio": 0.9017726812068813,
+            "minProjectedAreaRatio": 0.8654705615722725
+          },
+          {
+            "iteration": 4,
+            "factor": 0.125,
+            "pairs": 3233,
+            "maxOffsetM": 0.0025509210992418585,
+            "maxEdgeRatio": 1.3409686267803276,
+            "minEdgeRatio": 0.9017726812068813,
+            "minProjectedAreaRatio": 0.8654705615722725
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 18240,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false
+    },
+    {
+      "original": "characters/wardrobe/UpperLayers/layer_female_streetworn_01_inner__female_punk_01_outer.ydd",
+      "inner": "female_streetworn_01_inner",
+      "outer": "female_punk_01_outer",
+      "fitting": {
+        "method": "constrained-local-fit-v2",
+        "before": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5808,
+          "outerTriangles": 11404,
+          "testedPairs": 33864,
+          "intersectionPairs": 2959,
+          "affectedInnerTriangles": 945,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "after": {
+          "method": "bind-pose-grid-strict-segment-triangle-v1",
+          "innerTriangles": 5808,
+          "outerTriangles": 11404,
+          "testedPairs": 35089,
+          "intersectionPairs": 2885,
+          "affectedInnerTriangles": 955,
+          "status": "intersection_detected",
+          "animationVerified": false,
+          "coplanarVerified": false
+        },
+        "movedGroups": 2902,
+        "maxOffsetM": 0.007000001427224791,
+        "maxEdgeRatio": 1.3472566141820725,
+        "minEdgeRatio": 0.720794920787724,
+        "minProjectedAreaRatio": 0.23342399457261906,
+        "maxAllowedOffsetM": 0.025,
+        "iterations": 4,
+        "trials": [
+          {
+            "iteration": 0,
+            "factor": 1.0,
+            "pairs": 2885,
+            "maxOffsetM": 0.007000001427224791,
+            "maxEdgeRatio": 1.3472566141820725,
+            "minEdgeRatio": 0.720794920787724,
+            "minProjectedAreaRatio": 0.23342399457261906
+          },
+          {
+            "iteration": 1,
+            "factor": 0.0625,
+            "pairs": 2944,
+            "maxOffsetM": 0.0008725265854432252,
+            "maxEdgeRatio": 1.2968460418732384,
+            "minEdgeRatio": 0.9507827533963622,
+            "minProjectedAreaRatio": 0.9380120219464756
+          },
+          {
+            "iteration": 2,
+            "factor": 0.0625,
+            "pairs": 2943,
+            "maxOffsetM": 0.0011307288513105213,
+            "maxEdgeRatio": 1.3349200008144024,
+            "minEdgeRatio": 0.9474580910725691,
+            "minProjectedAreaRatio": 0.9412265602606856
+          }
+        ],
+        "orientationGuard": true,
+        "minimumProjectedAreaRatio": 0.2,
+        "bendingConstraints": 16725,
+        "admitted": false
+      },
+      "candidate": true,
+      "automaticAdmission": false,
+      "integrity": {
+        "faces": 11404,
+        "orientationReversals": 0,
+        "minProjectedAreaRatio": 0.233423994572619,
+        "uvSkinIndicesPreserved": true
+      },
+      "fitted": {
+        "id": "safe_fit_female_streetworn_01_inner__female_punk_01_outer",
+        "category": "ConstrainedQA",
+        "model": "characters/wardrobe/ConstrainedQA/safe_fit_female_streetworn_01_inner__female_punk_01_outer.ydd",
+        "rig": "female_base",
+        "candidate": true,
+        "source": [
+          "characters/wardrobe/UpperLayers/layer_female_streetworn_01_inner__female_punk_01_outer.ydd"
+        ],
+        "sections": [
+          "hands_skinned",
+          "shirt_workwear_0_skinned",
+          "shirt_workwear_1_skinned",
+          "jacket_punk_0_skinned",
+          "jacket_punk_1_skinned"
+        ],
+        "vertices": 12920,
+        "triangles": 22146,
+        "sha256": "db9044113fd90b8cbdc21efd4100aad6b9d6fec55bd65199b56abae42ecd8d0f"
+      },
+      "bodyMasks": [
+        {
+          "section": "hands_skinned",
+          "triangles": 4934,
+          "hidden": 0,
+          "visible": 4934,
+          "maskHex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "sourceSha256": "bce1d7ca8726bd93cd9d87d2f50fe703800346ff56acfc390426c34d79b006eb"
+        }
+      ]
+    }
+  ],
+  "automaticAdmission": false
+}

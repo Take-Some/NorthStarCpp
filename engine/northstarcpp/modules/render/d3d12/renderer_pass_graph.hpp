@@ -7,17 +7,17 @@
 namespace northstarcpp::render::d3d12::detail {
 enum class FrameStage:std::uint32_t {
     Shadow=0,GBuffer=1,Deferred=2,Translucency=3,
-    Bloom=4,Exposure=5,Tonemap=6,Composite=7,Present=8,Motion=9
+    Bloom=4,Exposure=5,Tonemap=6,Composite=7,Present=8,Motion=9,CharacterDeformation=10
 };
 enum class FrameResource:std::uint32_t {
     Shadow=0,GBufferAlbedo=1,GBufferNormal=2,GBufferMaterial=3,
     Depth=4,Scene=5,Output=6,Bloom=7,Exposure=8,ToneMapped=9,
-    GBufferAuxiliary=10,Velocity=11
+    GBufferAuxiliary=10,Velocity=11,CharacterVertices=12
 };
 inline northstarcpp::render::RenderGraph build_frame_graph(
     bool extended=false,bool bloom_enabled=false,
     bool hdr_enabled=false,bool composite_enabled=false,
-    bool velocity_enabled=false) {
+    bool velocity_enabled=false,bool resident_characters=false) {
     using namespace northstarcpp::render;
     RenderGraph graph;
     auto shadow=graph.add_resource("shadow depth array",true,ResourceAccess::ShaderRead);
@@ -33,7 +33,15 @@ inline northstarcpp::render::RenderGraph build_frame_graph(
     auto auxiliary=graph.add_resource("G-buffer v2 auxiliary");
     auto velocity=graph.add_resource("RG16F camera motion");
     using A=ResourceAccess;
-    auto p0=graph.add_pass({"shadow",{}, {shadow}, {},{{shadow,A::DepthWrite}}});
+    auto character=resident_characters?graph.add_resource("resident character vertices",true,A::VertexRead,ResourceKind::Buffer):ResourceId(0);
+    std::vector<ResourceId> shadow_reads;
+    std::vector<ResourceUsage> shadow_usage{{shadow,A::DepthWrite}};
+    std::vector<PassId> shadow_after;
+    if(resident_characters){
+        auto deformation=graph.add_pass({"character deformation",{}, {character},{},{{character,A::StorageWrite}}});
+        shadow_reads.push_back(character);shadow_usage.push_back({character,A::VertexRead});shadow_after.push_back(deformation);
+    }
+    auto p0=graph.add_pass({"shadow",std::move(shadow_reads), {shadow},std::move(shadow_after),std::move(shadow_usage)});
     std::vector<ResourceId> gbuffer_writes{albedo,normal,material,depth,scene};
     std::vector<ResourceUsage> gbuffer_usage{
         {shadow,A::ShaderRead},{albedo,A::ColorAttachment},
@@ -43,7 +51,9 @@ inline northstarcpp::render::RenderGraph build_frame_graph(
         gbuffer_writes.push_back(auxiliary);
         gbuffer_usage.push_back({auxiliary,A::ColorAttachment});
     }
-    auto p1=graph.add_pass({"opaque G-buffer",{shadow},
+    std::vector<ResourceId> gbuffer_reads{shadow};
+    if(resident_characters){gbuffer_reads.push_back(character);gbuffer_usage.push_back({character,A::VertexRead});}
+    auto p1=graph.add_pass({"opaque G-buffer",std::move(gbuffer_reads),
         std::move(gbuffer_writes),{p0},std::move(gbuffer_usage)});
     std::vector<ResourceId> lighting_reads{albedo,normal,material,depth,shadow};
     std::vector<ResourceUsage> lighting_usage{

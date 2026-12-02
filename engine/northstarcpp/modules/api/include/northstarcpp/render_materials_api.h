@@ -32,6 +32,20 @@ typedef struct NorthStarMaterialTexture {
     uint32_t width,height;
     uint32_t data_bytes;
 } NorthStarMaterialTexture;
+// Optional tagged use of the existing reserved word; older callers use zero.
+// Unknown tags must retain standard PBR. No struct size/ABI change.
+#define NORTHSTARCPP_CHARACTER_SHADING_TAG 0x4e530000u
+#define NORTHSTARCPP_WATER_SHADING_TAG (NORTHSTARCPP_CHARACTER_SHADING_TAG+6u)
+#define NORTHSTARCPP_RIGID_MATERIAL_TAG 0x52460000u
+#define NORTHSTARCPP_RIGID_MATERIAL_ALPHA_MASK 0x00000001u
+#define NORTHSTARCPP_RIGID_MATERIAL_FOLIAGE_WIND 0x00000002u
+#define NORTHSTARCPP_RIGID_MATERIAL_INTERACTIVE_GRASS 0x00000004u
+#define NORTHSTARCPP_RIGID_MATERIAL_ALPHA_SHIFT 8u
+static inline uint32_t northstar_material_shading_model(uint32_t tag) {
+    return (tag>=NORTHSTARCPP_CHARACTER_SHADING_TAG+1u &&
+            tag<=NORTHSTARCPP_WATER_SHADING_TAG)
+        ? tag-NORTHSTARCPP_CHARACTER_SHADING_TAG : 0u;
+}
 typedef struct NorthStarMaterialBatch {
     const NorthStarMaterialVertex* vertices;
     uint32_t vertex_count;  // triangles; no separate index buffer

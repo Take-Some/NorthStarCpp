@@ -85,10 +85,7 @@ locationless thunder recording. No procedural thunder synthesizer is used.
 
 1. A full updated Player binary and real interactive scene listening test
    are not confirmed by these unit/component tests.
-2. The automatic storm strike currently chooses a deterministic XZ position and
-   **assumes ground level Y=0**. It does not raycast the actual terrain or
-   spawn a localized 3D bolt. For a physically accurate terrain or roof strike,
-   a scene system must raycast and call `Sky.registerLightningStrike(hitXYZ)`.
+2. **Updated 2026-11-24:** automatic strikes now start as unresolved candidates. The Player sky advance binding invokes `PhysicsScene::sweep_sphere()` vertically through actual Jolt scene collision and commits the returned impact height. Only resolved hits generate a visible branching bolt and spatial thunder. The viewport renderer adds the bolt mesh and a real point light at the contact. The Jolt integration smoke struck an elevated roof at Y=21.0498 m, not Y=0. Full in-game visual/audio acceptance is still pending an updated Player build.
 3. Humidity, vertical atmospheric layering, temperature-by-altitude,
    sound refraction, obstruction/occlusion, atmospheric frequency absorption,
    distinct distant-roll soundscape and measured HRTF are not modeled yet.

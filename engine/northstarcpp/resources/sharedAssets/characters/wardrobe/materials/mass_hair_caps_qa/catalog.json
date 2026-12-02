@@ -1,0 +1,58 @@
+{
+  "schema": "northstar.cp77.hair.caps.v1",
+  "caps": [
+    {
+      "id": "cp77_male_mohawk",
+      "capMaterial": "characters/wardrobe/materials/mass_hair_caps_qa/caps.ymat@cp77_male_mohawk_cap",
+      "sourceMesh": "base\\characters\\common\\hair\\hh_035_ma__mohawk_tall\\hh_035_ma__mohawk_tall.mesh",
+      "sourceMaterial": "base\\characters\\common\\hair\\hh_035_ma__mohawk_tall\\textures\\hh_035_blonde_platinum__cap.mi",
+      "sourceMaterialSha256": "c25023717fcf05740ab1d203b265aac1142ed494ced63c642c86cda43fe7e12e",
+      "diffuse": "base\\characters\\common\\hair\\hh_035_ma__mohawk_tall\\textures\\hh_035_ma__mohawk_tall_cap_d02.xbm",
+      "diffuseSha256": "8c4a743582f2673c5704d73e22b45b8227edba739c4c1191963d6af237298a51",
+      "mask": "base\\characters\\common\\hair\\hh_035_ma__mohawk_tall\\textures\\hh_035_ma__mohawk_tall_cap_mask.xbm",
+      "maskSha256": "59e854b8a3375f24e730ae4b317c8830403e6567272fc8aed9349299b07628ec",
+      "bakedRgbaSha256": "354fe3805bfeb71b29a3108849428e6573855a029c318978b6534a283ffc71b9",
+      "originalCard": "blonde_platinum_cards",
+      "originalCap": "blonde_platinum_cap",
+      "originalCapRigidityPreserved": true,
+      "red4ShaderParity": false,
+      "runtimeSelectable": false
+    },
+    {
+      "id": "cp77_male_afrohawk",
+      "capMaterial": "characters/wardrobe/materials/mass_hair_caps_qa/caps.ymat@cp77_male_afrohawk_cap",
+      "sourceMesh": "base\\characters\\common\\hair\\hh_142_ma__afrohawk\\hh_142_ma__afrohawk.mesh",
+      "sourceMaterial": "base\\characters\\common\\hair\\hh_141_ma__afro\\textures\\hh_141_blonde_platinum__cap.mi",
+      "sourceMaterialSha256": "04f1cce1061d4657bbb11e989779a2e875581a97064b1eb059fba0b84a9a60e5",
+      "diffuse": "base\\characters\\common\\hair\\hh_141_ma__afro\\textures\\hh_141_ma__afro_buzz_cap_d02.xbm",
+      "diffuseSha256": "85a17058588d23b10c3079c48167d2b9130b8eebfeda222c5a853ea4d085683a",
+      "mask": "base\\characters\\common\\hair\\hh_141_ma__afro\\textures\\hh_141_ma__afro_buzz_cap_mask.xbm",
+      "maskSha256": "9668b4aed7d3552637160287bba23452737a991e899893f4bc27b47cd259a85c",
+      "bakedRgbaSha256": "6be07cb4e7d0e55ede3e7be0f55c866fdac11955ce4b0c1f439973f42f52e0cd",
+      "originalCard": "blonde_platinum_cards",
+      "originalCap": "blonde_platinum_afro_cap",
+      "originalCapRigidityPreserved": true,
+      "red4ShaderParity": false,
+      "runtimeSelectable": false
+    },
+    {
+      "id": "cp77_female_afrohawk",
+      "capMaterial": "characters/wardrobe/materials/mass_hair_caps_qa/caps.ymat@cp77_female_afrohawk_cap",
+      "sourceMesh": "base\\characters\\common\\hair\\hh_142_ma__afrohawk\\hh_142_wa__afrohawk.mesh",
+      "sourceMaterial": "base\\characters\\common\\hair\\hh_141_ma__afro\\textures\\hh_141_blonde_platinum__cap.mi",
+      "sourceMaterialSha256": "04f1cce1061d4657bbb11e989779a2e875581a97064b1eb059fba0b84a9a60e5",
+      "diffuse": "base\\characters\\common\\hair\\hh_141_ma__afro\\textures\\hh_141_ma__afro_buzz_cap_d02.xbm",
+      "diffuseSha256": "85a17058588d23b10c3079c48167d2b9130b8eebfeda222c5a853ea4d085683a",
+      "mask": "base\\characters\\common\\hair\\hh_141_ma__afro\\textures\\hh_141_ma__afro_buzz_cap_mask.xbm",
+      "maskSha256": "9668b4aed7d3552637160287bba23452737a991e899893f4bc27b47cd259a85c",
+      "bakedRgbaSha256": "6be07cb4e7d0e55ede3e7be0f55c866fdac11955ce4b0c1f439973f42f52e0cd",
+      "originalCard": "blonde_platinum_cards",
+      "originalCap": "blonde_platinum_afro_cap",
+      "originalCapRigidityPreserved": true,
+      "red4ShaderParity": false,
+      "runtimeSelectable": false
+    }
+  ],
+  "materialParity": false,
+  "visualAccepted": false
+}

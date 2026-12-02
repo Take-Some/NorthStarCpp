@@ -96,11 +96,11 @@ int main(int argc,char** argv) {
         }
     }
 
-    { // Project scripts must appear even though the scene mounts assets/.
+    { // Project scripts live under the scene's assets/ mount.
         require(QDir().mkpath(dir.filePath("assets")),"assets fixture");
-        require(QDir().mkpath(dir.filePath("scripts/player")),"script fixture");
-        QString const script=dir.filePath("scripts/main.js");
-        QString const nested=dir.filePath("scripts/player/controller.ts");
+        require(QDir().mkpath(dir.filePath("assets/scripts/player")),"script fixture");
+        QString const script=dir.filePath("assets/scripts/main.js");
+        QString const nested=dir.filePath("assets/scripts/player/controller.ts");
         require(write(script,"const game = 1;\n"),"main script source");
         require(write(nested,"export const speed = 4;\n"),"nested script source");
         QString const scene=dir.filePath("menu.nscn");
@@ -142,7 +142,7 @@ int main(int argc,char** argv) {
             QMetaObject::invokeMethod(grid,"doubleClicked",Qt::DirectConnection,
                                       Q_ARG(QModelIndex,entry));
         require(QDir::cleanPath(activated)==QDir::cleanPath(script) && !shared,
-                "double click opens editable project script, not assets path");
+                "double click opens the editable project script at its physical path");
         require(text_assets::formatFor(nested)==text_assets::Format::TypeScript,
                 "nested .ts opens in TypeScript editor");
     }
@@ -167,6 +167,15 @@ int main(int argc,char** argv) {
         auto* preview=dialog->findChild<QTextBrowser*>("northstarMarkdownPreview");
         require(preview!=nullptr,"Markdown preview widget");
         require(source->isReadOnly(),"Markdown source is read-only");
+        auto* find=dialog->findChild<QLineEdit*>("textAssetFind");
+        auto* next=dialog->findChild<QPushButton*>("textAssetFindNext");
+        require(find && next,"Markdown search controls");
+        if(find && next) {
+            find->setText("Markdown");
+            next->click();
+            require(source->isVisible() && source->textCursor().hasSelection(),
+                    "Markdown search reveals the matching source");
+        }
         require(preview && preview->toPlainText().contains("Markdown preview"),
                 "Markdown content rendered");
         require(!dialog->findChild<QPushButton*>("textAssetSave"),
@@ -303,6 +312,30 @@ int main(int argc,char** argv) {
                 editor->insertPlainText("const value = 1;\nconst value = 1;\n");
                 find->setText("value");
                 replacement->setText("score");
+                auto* next=active->findChild<QPushButton*>("textAssetFindNext");
+                auto* previous=active->findChild<QPushButton*>("textAssetFindPrevious");
+                auto* one=active->findChild<QPushButton*>("textAssetReplaceOne");
+                require(next && previous && one,"directional search controls");
+                if(next && previous && one) {
+                    editor->moveCursor(QTextCursor::Start);
+                    next->click();
+                    auto first=editor->textCursor();
+                    previous->click();
+                    require(editor->textCursor().selectionStart()>first.selectionStart(),
+                            "backward search wraps to the last match");
+                    next->click();
+                    require(editor->textCursor().selectionStart()==first.selectionStart(),
+                            "forward search wraps to the first match");
+                    find->setText("missing");
+                    const auto before=editor->toPlainText();
+                    next->click();
+                    one->click();
+                    require(editor->textCursor().anchor()==first.anchor() &&
+                            editor->textCursor().position()==first.position() &&
+                            editor->toPlainText()==before,
+                            "failed find and replace preserve selection and document");
+                    find->setText("value");
+                }
                 all->click();
                 require(editor->toPlainText().count("score")==2,
                         "Replace All changed both occurrences");

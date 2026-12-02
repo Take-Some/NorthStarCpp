@@ -129,6 +129,78 @@
         "Accessories": "characters/accessories/punk_gold_goggles/models/punk_gold_goggles.ydd",
         "UpperBody": "characters/garments/misty_blouse/models/misty_blouse.ydd"
       }
+    },
+    {
+      "id": "street_courier",
+      "prefab": "prefabs/characters/female_streetworn_01.nprefab",
+      "model": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+      "slots": {
+        "Accessories": "characters/accessories/street_cap_scarf/models/street_cap_scarf.ydd"
+      },
+      "visualApproval": "candidate",
+      "rig": "characters/humanoid/skeletons/female_base.ymt"
+    },
+    {
+      "id": "nomad_scout",
+      "prefab": "prefabs/characters/female_streetworn_01.nprefab",
+      "model": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "LowerBody": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "Accessories": "characters/accessories/nomad_full_gear/models/nomad_full_gear.ydd"
+      },
+      "visualApproval": "candidate",
+      "rig": "characters/humanoid/skeletons/female_base.ymt"
+    },
+    {
+      "id": "urban_technician",
+      "prefab": "prefabs/characters/female_casual_02.nprefab",
+      "model": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+      "slots": {
+        "Accessories": "characters/accessories/urban_gold_gear/models/urban_gold_gear.ydd"
+      },
+      "visualApproval": "candidate",
+      "rig": "characters/humanoid/skeletons/female_base.ymt"
+    },
+    {
+      "id": "night_market_runner",
+      "prefab": "prefabs/characters/female_punk_01.nprefab",
+      "model": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+        "LowerBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/street_cap_scarf/models/street_cap_scarf.ydd"
+      },
+      "visualApproval": "candidate",
+      "rig": "characters/humanoid/skeletons/female_base.ymt"
+    },
+    {
+      "id": "corporate_field_agent",
+      "prefab": "prefabs/characters/female_corporate_01.nprefab",
+      "model": "characters/humanoid/variants/female_corporate_01/models/female_corporate_01.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+        "UpperBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "LowerBody": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+        "Footwear": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/urban_gold_gear/models/urban_gold_gear.ydd"
+      },
+      "visualApproval": "candidate",
+      "rig": "characters/humanoid/skeletons/female_base.ymt"
+    },
+    {
+      "id": "junction_traveler",
+      "prefab": "prefabs/characters/female_casual_02.nprefab",
+      "model": "characters/humanoid/variants/female_casual_02/models/female_casual_02.ydd",
+      "slots": {
+        "Hair": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "UpperBody": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "LowerBody": "characters/humanoid/variants/female_punk_01/models/female_punk_01.ydd",
+        "Footwear": "characters/humanoid/variants/female_streetworn_01/models/female_streetworn_01.ydd",
+        "Accessories": "characters/accessories/nomad_full_gear/models/nomad_full_gear.ydd"
+      },
+      "visualApproval": "candidate",
+      "rig": "characters/humanoid/skeletons/female_base.ymt"
     }
   ],
   "assetRights": "Local use of original-game source assets; do not redistribute proprietary source models",

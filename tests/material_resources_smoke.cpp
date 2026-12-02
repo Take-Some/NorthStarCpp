@@ -4,6 +4,7 @@
 #include <northstarcpp/material.hpp>
 #include <northstarcpp/material_ymat_authoring.hpp>
 #include <northstarcpp/shared_assets.hpp>
+#include <northstarcpp/native_model.hpp>
 #include <array>
 #include <algorithm>
 #include <chrono>
@@ -52,6 +53,75 @@ int main(int argc,char** argv) {
             return 0;
         }catch(std::exception const& error) {
             std::cerr<<"[FAIL] Real CP77 runtime multilayer: "<<error.what()<<"\n";
+            return 1;
+        }
+    }
+    if(argc==4 && std::string(argv[1])=="--jackson-native-smoke") {
+        try {
+            northstarcpp::AssetStore assets;
+            assets.mount_project_assets(fs::u8path(argv[2]),fs::u8path(argv[3]));
+            auto const name="models/jackson_highres_qa/pat-jackson-downtown-market_jackson_x-2_z1_00.ydr";
+            auto model=northstarcpp::load_native_model_resource(assets,name,false);
+            std::size_t base=0;
+            for(auto const& pair:model.materials)
+                if(pair.second.textures[0].width>=256 &&
+                   !pair.second.textures[0].rgba8.empty())++base;
+            std::cout<<"JACKSON_NATIVE_RESOLVE models=1 parts="
+                     <<model.mesh.sections.size()<<" loadedMaterials="
+                     <<model.materials.size()<<" hdBase="<<base
+                     <<" unresolved="<<model.unresolved_materials.size()<<"\n";
+            if(!model.unresolved_materials.empty() || base==0)
+                throw std::runtime_error("Native geometry material resolve failed");
+            return 0;
+        }catch(std::exception const& e) {
+            std::cerr<<"JACKSON_NATIVE_RESOLVE_FAIL "<<e.what()<<"\n";
+            return 1;
+        }
+    }
+    // Jackson: exercise the exact VFS + binary YMAT/YTD -> MaterialDefinition
+    // loader used by the renderer; static file/packer checks are insufficient.
+    if(argc==4 && std::string(argv[1])=="--jackson-hd-smoke") {
+        try {
+            northstarcpp::AssetStore source;
+            source.mount_project_assets(fs::u8path(argv[2]),fs::u8path(argv[3]));
+            northstarcpp::MaterialLoadSession session(source);
+            std::array<std::string,6> banks{{
+                "pat-jackson-downtown-market",
+                "pat-jackson-downtown-bar",
+                "pat-jackson-downtown-playground",
+                "pat-jackson-downtown-low",
+                "pat-jackson-downtown-gardens-low",
+                "part-level-pat-jackson-downtown-playground"}};
+            std::size_t decoded=0,missing=0,processed=0;
+            for(auto const& bank:banks) {
+                auto const base="materials/jackson_highres/"+bank+".ymat";
+                auto entries=northstarcpp::shared_assets::load_materials(source,base);
+                for(auto const& material:entries) {
+                    bool expected=false;
+                    for(auto const& tex:material.textures)
+                        if(tex.slot=="base_color")expected=true;
+                    if(!expected){++missing;continue;}
+                    auto const ref=base+"@"+material.name;
+                    auto const result=session.load(ref);
+                    if(result.textures[0].rgba8.empty() ||
+                       result.textures[0].width<256 ||
+                       result.textures[0].height<256)
+                        throw std::runtime_error("Missing actual HD GPU pixels: "+ref);
+                    ++decoded;
+                    std::cout<<"JACKSON_MATERIAL_RUNTIME_PASS "<<ref
+                             <<" "<<result.textures[0].width<<"x"
+                             <<result.textures[0].height<<"\n";
+                    if(decoded>=4)break;
+                }
+                ++processed;
+                if(decoded>=4)break;
+            }
+            if(decoded<4)throw std::runtime_error("Insufficient HD materials decoded");
+            std::cout<<"JACKSON_HIRES_VFS_PASS decoded="<<decoded
+                     <<" missing="<<missing<<" banks="<<processed<<"\n";
+            return 0;
+        }catch(std::exception const& error) {
+            std::cerr<<"JACKSON_HIRES_VFS_FAIL "<<error.what()<<"\n";
             return 1;
         }
     }

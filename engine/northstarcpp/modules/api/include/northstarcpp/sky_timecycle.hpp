@@ -1,4 +1,4 @@
-// NorthStarCpp — deterministic, provider-neutral environment timecycle.
+// NorthStarCpp вЂ” deterministic, provider-neutral environment timecycle.
 // Reference-inspired design; original implementation, no third-party code copied.
 #pragma once
 #include <algorithm>

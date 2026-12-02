@@ -7,6 +7,9 @@
                 throw new Error("Navigation requires a living Pawn");
             if (typeof id !== "string" || !/^[1-9][0-9]{0,19}$/.test(id))
                 throw new TypeError("Navigation requires a stable positive Pawn ID");
+            // Keep 64-bit scene IDs as strings: Number would lose precision.
+            if (id.length === 20 && id > "18446744073709551615")
+                throw new RangeError("Navigation Pawn ID exceeds the unsigned 64-bit range");
             return id;
         }
         static available() {
@@ -20,7 +23,7 @@
             return Boolean(engine.ai.navigation.moveTo(
                 id, destination.x, destination.y, destination.z));
         }
-        // Followers keep their array-order slots until the roster is replaced.
+        // Followers keep their array-order slots while the roster is unchanged.
         // An empty roster disbands the group. moveTo/stop detach a single follower.
         static setGroup(leader, followers, {formation="column", spacing=1.6}={}) {
             const id=Navigation.#entityId(leader);
@@ -36,6 +39,35 @@
             if(typeof service?.setGroup!=="function")
                 throw new EngineCapabilityError("ai.navigation.setGroup");
             return Boolean(service.setGroup(id,formation,spacing,...ids));
+        }
+        // Queries return native snapshots; membership and routes stay engine-owned.
+        static getGroup(entity) {
+            const id=Navigation.#entityId(entity);
+            const service=engine.ai?.navigation;
+            if(typeof service?.getGroup!=="function")
+                throw new EngineCapabilityError("ai.navigation.getGroup");
+            return service.getGroup(id);
+        }
+        static removeFromGroup(entity) {
+            const id=Navigation.#entityId(entity);
+            const service=engine.ai?.navigation;
+            if(typeof service?.removeFromGroup!=="function")
+                throw new EngineCapabilityError("ai.navigation.removeFromGroup");
+            return Boolean(service.removeFromGroup(id));
+        }
+        static disbandGroup(entity) {
+            const id=Navigation.#entityId(entity);
+            const service=engine.ai?.navigation;
+            if(typeof service?.disbandGroup!=="function")
+                throw new EngineCapabilityError("ai.navigation.disbandGroup");
+            return Boolean(service.disbandGroup(id));
+        }
+        static status(entity) {
+            const id=Navigation.#entityId(entity);
+            const service=engine.ai?.navigation;
+            if(typeof service?.status!=="function")
+                throw new EngineCapabilityError("ai.navigation.status");
+            return service.status(id);
         }
         static stop(entity) {
             const id = Navigation.#entityId(entity);

@@ -29,6 +29,7 @@
 namespace northstarcpp {
 
 class SceneWorld;
+namespace endorphin { struct RigProfile; }
 struct PhysicsCastHit {
     float fraction=1.f;
     Vector3 normal{0.f,0.f,0.f};
@@ -47,6 +48,12 @@ struct PhysicsGroundProbe {
     Vector3 point{}, normal{0.f,1.f,0.f};
     std::uint32_t object_index=UINT32_MAX;
     float fraction=1.f;
+};
+// Produced only on a new physical IK foot plant, not a timer.
+struct FootPlantEvent {
+    std::size_t actor=std::size_t(-1);
+    Vector3 position{},normal{0,1,0},forward{0,0,1};
+    bool left=false;
 };
 struct PlayerAnimationFrame {
     std::uint64_t pawn_id=0;
@@ -166,6 +173,32 @@ public:
         std::size_t max_events=256);
     // Optional Jolt constrained bodies; actor IDs are stable scene IDs.
     bool supports_ragdoll() const noexcept;
+    bool supports_active_ragdoll() const noexcept;
+    bool supports_ragdoll_geometry() const noexcept;
+    bool set_ragdoll_step_servo(uint64_t actor,bool enabled) const;
+    // Run a synchronous observer/controller inside native fixed substeps.
+    // Callback must not recursively step, destroy or rebase the world.
+    bool supports_fixed_callback() const noexcept;
+    std::optional<std::vector<NorthStarRagdollJointAudit>> ragdoll_joint_audit(uint64_t actor) const;
+    bool start_ragdoll_fixed_control(uint64_t actor,endorphin::RigProfile const& profile,
+        std::vector<NorthStarRagdollMotorTarget> const& reference,bool experimental) const;
+    bool ragdoll_fixed_control_active(uint64_t actor) const noexcept;
+    void stop_ragdoll_fixed_control(uint64_t actor) const;
+    bool set_fixed_callback(NorthStarPhysicsFixedCallback callback,void* context) const;
+    std::optional<NorthStarRagdollStepSite> ragdoll_step_site(
+        uint64_t actor,uint32_t terminal,Vector3 ground) const;
+    std::optional<std::vector<NorthStarRagdollContact>>
+        ragdoll_contacts(std::uint64_t actor) const;
+    bool create_ragdoll_geometry(std::uint64_t actor,
+        std::vector<NorthStarRagdollPart> const& parts,
+        std::vector<NorthStarRagdollGeometry> const& geometry) const;
+    std::optional<std::vector<NorthStarRagdollMassState>>
+        observe_ragdoll_mass(std::uint64_t actor) const;
+    bool configure_ragdoll_muscles(std::uint64_t actor,
+        std::vector<NorthStarRagdollMuscle> const& muscles) const;
+    bool drive_ragdoll_muscles(std::uint64_t actor,
+        std::vector<NorthStarRagdollMotorTarget> const& targets) const;
+    bool disable_ragdoll_muscles(std::uint64_t actor) const;
     bool supports_ragdoll_motor() const noexcept;
     bool request_ragdoll(std::uint64_t actor);
     bool ragdoll_requested(std::uint64_t actor) const noexcept;
@@ -178,6 +211,8 @@ public:
         Vector3 feet_world) const;
     bool ragdoll_motor_suspended(std::uint64_t actor) const noexcept;
     bool set_ragdoll_recovery(std::uint64_t actor,bool enabled) const;
+    std::optional<NorthStarRagdollRecoveryProbe> probe_ragdoll_recovery(
+        uint64_t actor,std::vector<NorthStarRagdollPartPose> const& parts) const;
     bool submit_ragdoll_recovery_pose(std::uint64_t actor,
         std::vector<NorthStarRagdollPartPose> const& parts) const;
     std::optional<Vector3> plan_ragdoll_getup(
@@ -186,9 +221,16 @@ public:
     bool create_ragdoll(std::uint64_t actor,
         std::vector<NorthStarRagdollPart> const& parts) const;
     bool destroy_ragdoll(std::uint64_t actor) const;
+    bool set_ragdoll_camera_part(std::uint64_t actor,std::uint32_t part) const;
+    std::optional<Vector3> ragdoll_camera_position(std::uint64_t actor) const;
+    std::size_t ragdoll_part_count(std::uint64_t actor) const noexcept;
     std::optional<std::vector<NorthStarRagdollPartPose>> ragdoll_pose(
         std::uint64_t actor,std::size_t parts) const;
+    // One total impulse (N*s), distributed by body mass.
     bool ragdoll_impulse(std::uint64_t actor,Vector3 impulse);
+    // Optional localized impulse on a single segment at a world hit point.
+    bool ragdoll_impulse_at(std::uint64_t actor,std::uint32_t part,
+        Vector3 impulse,Vector3 point);
     // Generic optional rigid-body surface material: shell and ball gameplay
     // are configured by asset/profile, not inferred from mass or size.
     bool set_body_material(std::size_t index,float friction,float restitution);
@@ -205,7 +247,8 @@ public:
     bool supports_streamed_terrain() const noexcept;
     void upsert_terrain_chunk(std::int32_t chunk_x,std::int32_t chunk_z,
                               std::vector<Vector3> const& vertices,
-                              std::vector<std::uint32_t> const& triangle_indices);
+                              std::vector<std::uint32_t> const& triangle_indices,
+                              std::vector<std::uint32_t> const& material_ids={});
     void remove_terrain_chunk(std::int32_t chunk_x,std::int32_t chunk_z);
     void commit_streamed_terrain();
     std::uint32_t terrain_resident_count() const noexcept;
@@ -224,6 +267,8 @@ public:
     // Bounded, one-physics-step-latency ground probe API. Only the physics
     // simulation thread executes provider queries. A zero ticket is invalid;
     // a ready result with hit=false represents a ray miss.
+    void enqueue_foot_plant(FootPlantEvent const&) const;
+    std::vector<FootPlantEvent> drain_foot_plants();
     std::uint64_t enqueue_ground_probe(Vector3 start,Vector3 end,
         std::uint32_t query_channel=2u,
         std::size_t ignore_index=static_cast<std::size_t>(-1)) const;

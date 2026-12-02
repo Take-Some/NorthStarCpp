@@ -11,6 +11,7 @@
 #include <northstarcpp/collision_wireframe.hpp>
 #include <northstarcpp/player_character_components.hpp>
 #include <northstarcpp/geometry_service.hpp>
+#include <northstarcpp/geometry_scene.hpp>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDragLeaveEvent>
@@ -181,7 +182,13 @@ QtEditorViewport::QtEditorViewport(QWidget* parent):QWidget(parent) {
     gpu_timer_=new QTimer(this);
     gpu_timer_->setInterval(16);
     connect(gpu_timer_,&QTimer::timeout,this,[this] {
-        // An immutable prefab may take several seconds to stream 66 native
+    // Native Viewport::draw advances its own skeletal preview clock. Only
+    // opt-in Realtime requests idle frames; normal editing remains driven
+    // by changes. Do not invalidate an outstanding asynchronous pick.
+    if(realtime_ && !asset_preview_mode_ && !pending_gpu_pick_ &&
+       isVisible() && !window()->isMinimized())
+        gpu_dirty_=true;
+    // An immutable prefab may take several seconds to stream 66 native
     // YDRs. Refresh while assets arrive, without forcing redraws after
     // residency stabilizes. The startup probe is bounded (<=600 ticks).
 #ifdef _WIN32
@@ -199,7 +206,7 @@ QtEditorViewport::QtEditorViewport(QWidget* parent):QWidget(parent) {
             auto status=gpu_->renderer->poll_shader_reload();
             for(auto const& message:status.completed)
                 emit shaderReloadResult(QString::fromStdString(message));
-            if(status.pending)gpu_dirty_=true;
+            if(status.pending || !status.completed.empty())gpu_dirty_=true;
         }
 #endif
 #ifdef _WIN32
@@ -217,6 +224,7 @@ QtEditorViewport::QtEditorViewport(QWidget* parent):QWidget(parent) {
                                 *visual_preview_scene_ : *scene_;
                             selected_=visual_prefab::authoring_index(
                                 *scene_,composed,response->actor);
+                            gpu_dirty_=true;
                             emit selectionChanged(selected_);
                         }
                         update();
@@ -455,8 +463,9 @@ void QtEditorViewport::drawGpu() {
         }
         northstarcpp::ViewportGizmo gizmo;
         gizmo.mode=unsigned(gizmo_);
-        gizmo.show_grid=show_grid_;
-        gizmo.show_collisions=show_collisions_;
+        gizmo.show_grid=show_grid_ && !game_view_;
+        gizmo.show_collisions=show_collisions_ && !game_view_;
+        gizmo.show_actor_markers=!game_view_;
         gizmo.grid_width=std::max(1,width());
         gizmo.grid_height=std::max(1,height());
         gizmo.active_axis=drag_axis_>=0?drag_axis_:hovered_axis_;
@@ -476,16 +485,23 @@ void QtEditorViewport::drawGpu() {
         gpu_->renderer->set_preview_static_cache(true);
         Scene composed;
         Scene const* surface=&renderScene;
-        if(landscape_placement_ || (terrain_brush_cursor_ && terrain_stamp_)) {
+        if(!game_view_ &&
+           (landscape_placement_ || (terrain_brush_cursor_ && terrain_stamp_))) {
             composed=renderScene;
             appendLandscapePreview(composed);
             appendTerrainBrushOutline(composed);
             surface=&composed;
         }
-        gpu_->renderer->draw(*surface,show_selection_outline_?selected_:-1,
+        // Keep the authoring descriptor in Game View: a null descriptor
+        // changes native camera/picking classification to runtime mode.
+        // A hidden selection suppresses its gizmo; the two other authoring
+        // overlays are explicitly disabled above.
+        gpu_->renderer->draw(*surface,
+                             (show_selection_outline_ && !game_view_)?selected_:-1,
                              false,nullptr,nullptr,false,
                              &pose,nullptr,false,false,
-                             (asset_preview_mode_||!show_gizmos_)?nullptr:&gizmo,nullptr,
+                             (asset_preview_mode_ || (!show_gizmos_ && !game_view_))?
+                                 nullptr:&gizmo,nullptr,
                              terrain_preview_chunks_.empty()?nullptr:&terrain_preview_chunks_,
                              terrain_preview_material_);
         host_frame_profile_.sample(double(cpuDrawTimer.nsecsElapsed())/1.0e6);
@@ -554,11 +570,17 @@ void QtEditorViewport::setScene(Scene const* scene) {
     pending_gpu_pick_.reset();
     scene_=scene;
     proxy_character_ids_.clear();
+    proxy_geometry_ids_.clear();
     if(scene_) {
         proxy_character_ids_.reserve(scene_->components.size()/8u+1u);
-        for(auto const& component:scene_->components)
-            if(component.type==player_character::pawn_type && component.entity_id)
+        proxy_geometry_ids_.reserve(scene_->components.size()/8u+1u);
+        for(auto const& component:scene_->components) {
+            if(!component.entity_id)continue;
+            if(component.type==player_character::pawn_type)
                 proxy_character_ids_.insert(component.entity_id);
+            else if(component.type==geometry_primitive_component)
+                proxy_geometry_ids_.insert(component.entity_id);
+        }
         // Reuse storage; never allocate one DrawItem per actor every frame.
         proxy_visible_.reserve(std::min<std::size_t>(
             scene_->objects.size(),8192u));
@@ -641,7 +663,7 @@ void QtEditorViewport::setSelected(int index,
     selected_=index;hovered_axis_=-1;gpu_dirty_=true;update();
 }
 GizmoScreenGeometry QtEditorViewport::gizmoGeometry() const {
-    if(!show_gizmos_ || !scene_ || selected_<0 ||
+    if(game_view_ || !show_gizmos_ || !scene_ || selected_<0 ||
        std::size_t(selected_)>=scene_->objects.size())
         return {};
     return makeGizmoGeometry(camera_,scene_->objects[std::size_t(selected_)],
@@ -757,6 +779,31 @@ void QtEditorViewport::setNearClip(float meters) {
     camera_.pose.near_plane=std::clamp(meters,.001f,100.f);
     if(view_type_==0)perspective_pose_=camera_.pose;
     gpu_dirty_=true;update();
+}
+void QtEditorViewport::setGameView(bool enabled) {
+    if(game_view_==enabled)return;
+    game_view_=enabled;
+    // A mode switch must end an active undo transaction and must not
+    // continue transforming through an invisible gizmo or terrain brush.
+    bool const finishGizmo=enabled && drag_axis_>=0;
+    if(enabled) {
+        drag_axis_=-1;hovered_axis_=-1;
+        drag_handle_={};drag_world_length_=0.f;
+        terrain_brush_cursor_.reset();
+        if(terrain_stroke_dragging_ && terrain_end_)terrain_end_();
+        terrain_stroke_dragging_=false;
+        terrain_last_stamp_={-10000,-10000};
+        if(!rotating_ && !panning_)unsetCursor();
+    }
+    if(finishGizmo)emit gizmoDragFinished();
+    gpu_dirty_=true;update();
+    emit gameViewChanged(game_view_);
+}
+void QtEditorViewport::setRealtime(bool enabled) {
+    if(realtime_==enabled)return;
+    realtime_=enabled;
+    gpu_dirty_=true;update();
+    emit realtimeChanged(realtime_);
 }
 void QtEditorViewport::setShowGizmos(bool enabled) {
     if(show_gizmos_==enabled)return;
@@ -925,7 +972,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
     // Camera-relative infinite ground grid: adaptive 1/2/5 spacing with
     // major divisions and highlighted world axes. Only a bounded visible
     // neighbourhood is generated each frame, not fixed +/-100 metres.
-    if(show_grid_) {
+    if(show_grid_ && !game_view_) {
         auto const layout=editor_grid::build(camera_.pose,width(),height());
         auto const forward=camera_.forward();
         auto const eye=camera_.pose.position;
@@ -1063,6 +1110,10 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
             auto const& object=scene_->objects[item.index];
             const bool chosenActor=selected_==int(item.index);
             const bool character=proxy_character_ids_.count(object.node.id)>0;
+            // Only an unbound pawn's helper is editor-only. A pawn with
+            // authored mesh/primitive geometry keeps its normal proxy.
+            if(game_view_ && character && object.node.asset.empty() &&
+               !proxy_geometry_ids_.count(object.node.id))continue;
             // Screen-space far LOD: only objects whose full proxy would be
             // subpixel or low-priority become a 1-call position marker.
             // Never simplify the selected actor or character capsule.
@@ -1111,7 +1162,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 screen[k]=projected(world[k]);
             }
             if(hasBehind)continue; // Never project geometry behind near plane.
-            if(character) {
+            if(character && !game_view_) {
                 // A Character is an entity with components, not a colored cube.
                 // In proxy views draw a selection-safe capsule and heading.
                 auto const feet=projected(p);
@@ -1119,7 +1170,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 float const h=std::max(18.f,float(std::abs(feet.y()-head.y())));
                 float const w=std::max(9.f,h*.24f);
                 QRectF shape(head.x()-w*.5f,head.y(),w,h);
-                bool const selected=show_selection_outline_ &&
+                bool const selected=show_selection_outline_ && !game_view_ &&
                     static_cast<int>(item.index)==selected_;
                 painter.setBrush(QColor(53,144,180,selected?105:65));
                 painter.setPen(QPen(selected?QColor("#ffce68"):
@@ -1136,7 +1187,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 }
                 continue;
             }
-            bool const chosen=show_selection_outline_ &&
+            bool const chosen=show_selection_outline_ && !game_view_ &&
                 selected_==static_cast<int>(item.index);
             QColor const color=QColor::fromRgb(object.color);
             if(draw_mode_!=DrawMode::Wireframe) {
@@ -1211,7 +1262,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                 .arg(double(paintProfile.nsecsElapsed()-broadphaseNs)/1.e6,
                      0,'f',2);
         }
-        if(show_collisions_) {
+        if(show_collisions_ && !game_view_) {
             std::size_t shown=0;
             auto wire=[&](std::size_t i) {
                 if(i>=scene_->objects.size()||shown>=80)return;
@@ -1233,7 +1284,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
         }
         // Shared screen-space geometry ensures handles, hit targets and
         // GPU world-space overlay use the same camera-relative scale.
-        if(show_gizmos_) {
+        if(show_gizmos_ && !game_view_) {
             painter.setRenderHint(QPainter::Antialiasing,true);
             paintGizmo(painter,gizmoGeometry(),gizmo_,drag_axis_,hovered_axis_);
         }
@@ -1263,7 +1314,7 @@ void QtEditorViewport::paintEvent(QPaintEvent*) {
                          Qt::TextWordWrap|Qt::AlignVCenter,message);
     }
     painter.setPen(QColor("#8ea6c2"));
-    painter.drawText(QRect(14,height()-31,width()-28,22),
+    if(!game_view_)painter.drawText(QRect(14,height()-31,width()-28,22),
         Qt::AlignLeft|Qt::AlignVCenter,
         QString("Objects: %1 | %2 | Fly: %3 m/s | Shift x3, Ctrl x0.25 | F Focus")
             .arg(scene_?scene_->objects.size():0)
@@ -1294,7 +1345,7 @@ void QtEditorViewport::mousePressEvent(QMouseEvent* event) {
     // Landscape editing owns LMB even when the camera is in orbit mode.
     if(orbit_mode_ && (event->button()==Qt::RightButton ||
                        (event->button()==Qt::LeftButton &&
-                        !terrain_stamp_ && !landscape_placement_))) {
+                        (game_view_ || (!terrain_stamp_ && !landscape_placement_))))) {
         rotating_=true;
         setFocus(Qt::MouseFocusReason);
         setCursor(Qt::ClosedHandCursor);
@@ -1321,7 +1372,7 @@ void QtEditorViewport::mousePressEvent(QMouseEvent* event) {
         setCursor(Qt::SizeAllCursor);
         event->accept();return;
     }
-    if(event->button()==Qt::LeftButton && landscape_placement_) {
+    if(!game_view_ && event->button()==Qt::LeftButton && landscape_placement_) {
         auto hit=terrainSurfaceAt(event->position().toPoint());
         if(hit)landscape_placement_->on_place(*hit);
         else {
@@ -1330,7 +1381,7 @@ void QtEditorViewport::mousePressEvent(QMouseEvent* event) {
         }
         event->accept();return;
     }
-    if(event->button()==Qt::LeftButton && terrain_stamp_) {
+    if(!game_view_ && event->button()==Qt::LeftButton && terrain_stamp_) {
         if(terrain_pen_pressure_)terrain_pen_pressure_(1.);
         terrain_stroke_dragging_=true;
         if(terrain_begin_)terrain_begin_();
@@ -1443,14 +1494,14 @@ void QtEditorViewport::mouseMoveEvent(QMouseEvent* event) {
     auto current=event->position().toPoint();
     auto difference=current-previous_;
     previous_=current;
-    if(landscape_placement_ && !rotating_ && !panning_ && drag_axis_<0) {
+    if(!game_view_ && landscape_placement_ && !rotating_ && !panning_ && drag_axis_<0) {
         if(event->buttons().testFlag(Qt::LeftButton)) {
             auto hit=terrainSurfaceAt(current);
             if(hit)landscape_placement_->on_place(*hit);
         }
         event->accept();return;
     }
-    if(terrain_stamp_ && !rotating_ && !panning_ && drag_axis_<0) {
+    if(!game_view_ && terrain_stamp_ && !rotating_ && !panning_ && drag_axis_<0) {
         if(event->buttons().testFlag(Qt::LeftButton)) {
             if((current-terrain_last_stamp_).manhattanLength()>=5) {
                 terrain_last_stamp_=current;
@@ -1458,6 +1509,7 @@ void QtEditorViewport::mouseMoveEvent(QMouseEvent* event) {
             }
         } else if(event->buttons()==Qt::NoButton) {
             terrain_brush_cursor_=terrainSurfaceAt(current);
+            gpu_dirty_=true;
             update();
         }
         event->accept();return;
@@ -1503,7 +1555,7 @@ void QtEditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     // Landscape editing owns LMB even when the camera is in orbit mode.
     if(orbit_mode_ && (event->button()==Qt::RightButton ||
                        (event->button()==Qt::LeftButton &&
-                        !terrain_stamp_ && !landscape_placement_))) {
+                        (game_view_ || (!terrain_stamp_ && !landscape_placement_))))) {
         rotating_=false;unsetCursor();event->accept();return;
     }
     if(event->button()==Qt::RightButton) {
@@ -1516,7 +1568,7 @@ void QtEditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     }
     if(event->button()==Qt::MiddleButton) {panning_=false;unsetCursor();}
     if(event->button()==Qt::LeftButton) {
-        if(terrain_stamp_) {
+        if(!game_view_ && terrain_stamp_) {
             if(terrain_stroke_dragging_ && terrain_end_)terrain_end_();
             terrain_stroke_dragging_=false;
             terrain_last_stamp_={-10000,-10000};
@@ -1536,7 +1588,7 @@ void QtEditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     }
 }
 void QtEditorViewport::tabletEvent(QTabletEvent* event) {
-    if(!terrain_stamp_ || landscape_placement_) {
+    if(game_view_ || !terrain_stamp_ || landscape_placement_) {
         QWidget::tabletEvent(event);
         return;
     }
@@ -1644,6 +1696,8 @@ void QtEditorViewport::focusOutEvent(QFocusEvent* event) {
     camera_.reset_flight();
     if(fly_timer_)fly_timer_->stop();
     unsetCursor();
+    gpu_dirty_=true;
+    update();
     QWidget::focusOutEvent(event);
 }
 void QtEditorViewport::dragEnterEvent(QDragEnterEvent* event) {

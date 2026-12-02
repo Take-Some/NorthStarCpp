@@ -3,11 +3,56 @@
 #include <northstarcpp/player_camera_runtime.hpp>
 #include <northstarcpp/player_animation_controller.hpp>
 #include <northstarcpp/physics.hpp>
+#include <northstarcpp/npc_visual_facing.hpp>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+namespace {
+void verify_npc_visual_facing() {
+    using namespace northstarcpp;
+    Scene source;source.version=3;
+    SceneObject pawn; pawn.node.id=101;pawn.mass=72.f;
+    pawn.position={3.f,0.f,7.f};pawn.node.rotation.y=90.f;
+    SceneObject mesh;mesh.node.id=201;mesh.node.parent=101;mesh.mass=0.f;
+    mesh.position=pawn.position;mesh.node.rotation={12.f,90.f,-7.f};
+    mesh.node.scale={.8f,1.1f,.95f};mesh.node.asset="models/npc.ydd";
+    source.objects={pawn,mesh};
+    auto visual=source;
+    gameplay::apply_npc_visual_yaw(source,visual,101,201,0.f);
+    const auto& prepared=visual.objects[1];
+    if(std::abs(prepared.node.rotation.y)>.0001f ||
+       prepared.node.rotation.x!=12.f || prepared.node.rotation.z!=-7.f ||
+       prepared.node.scale.x!=.8f || prepared.node.scale.y!=1.1f ||
+       prepared.node.scale.z!=.95f || prepared.node.asset!=mesh.node.asset ||
+       prepared.position.x!=pawn.position.x || prepared.position.z!=pawn.position.z ||
+       visual.objects[0].node.rotation.y!=90.f ||
+       source.objects[1].node.rotation.y!=90.f)
+        throw std::runtime_error("NPC static mesh facing lost authored basis or changed physics source");
+    // Child90/Pawn90 means no model correction, not an extra90-degree turn.
+    gameplay::apply_npc_visual_yaw(source,visual,101,201,1.57079632679f);
+    if(std::abs(visual.objects[1].node.rotation.y-90.f)>.0001f)
+        throw std::runtime_error("NPC child facing accumulated or doubled its spawn yaw");
+    source.objects[1].node.rotation.y=120.f;
+    visual=source;
+    gameplay::apply_npc_visual_yaw(source,visual,101,201,0.f);
+    if(std::abs(visual.objects[1].node.rotation.y-30.f)>.0001f)
+        throw std::runtime_error("NPC facing discarded its authored model yaw correction");
+    // Primitive Pawns retain their renderer override without rotating Jolt.
+    visual=source;
+    gameplay::apply_npc_visual_yaw(source,visual,101,0,-1.57079632679f);
+    float heading=0.f;
+    if(visual.components.size()!=1 || visual.components[0].entity_id!=101 ||
+       visual.components[0].type!="engine.model.visual_yaw")
+        throw std::runtime_error("NPC primitive facing override was lost");
+    std::memcpy(&heading,visual.components[0].payload.data(),sizeof(heading));
+    if(std::abs(heading+1.57079632679f)>.0001f ||
+       visual.objects[0].node.rotation.y!=90.f)
+        throw std::runtime_error("NPC visual yaw changed the physical Pawn rotation");
+}
+}
 int main() {
     using namespace northstarcpp;
+    verify_npc_visual_facing();
     Scene authored;authored.version=3;authored.name="Player Runtime Attachments";
     auto ids=player_blueprint::create(authored,"Player",{9.f,0.f,9.f},"models/player.ydd");
     player_blueprint::Animation graph;
@@ -191,6 +236,8 @@ int main() {
     Scene ai_scene; ai_scene.version=3; ai_scene.name="Jolt Multi-Agent QA";
     auto local=player_blueprint::create(ai_scene,"Human",{0.f,0.f,-4.f},"models/player.ydd");
     auto npc=player_blueprint::create(ai_scene,"Autonomous",{2.f,0.f,0.f},"models/player.ydd",false);
+    auto waiting=player_blueprint::create(ai_scene,"WaitingForRoute",{-2.f,0.f,3.f},
+                                         "models/player.ydd",false);
     SceneObject obstacle;
     obstacle.node.id=999001;
     obstacle.name="AI Collision Wall";
@@ -198,31 +245,107 @@ int main() {
     obstacle.size=1.4f;
     obstacle.mass=0.f;
     ai_scene.objects.push_back(obstacle);
+    // Sharing a Pawn collision channel must not turn an ordinary rigid body
+    // into a CharacterMotor or remove its legitimate angular response.
+    SceneObject rotating_prop;
+    rotating_prop.node.id=999002;
+    rotating_prop.name="Free Pawn-Channel Capsule";
+    rotating_prop.position={-8.f,0.f,-5.f};
+    rotating_prop.size=1.8f;
+    rotating_prop.mass=72.f;
+    ai_scene.objects.push_back(rotating_prop);
+    auto prop_collider=collision_authoring::defaults(1.8f);
+    prop_collider.shape=collision_authoring::Shape::Capsule;
+    prop_collider.dimensions={.65f,1.8f,.65f};
+    prop_collider.object_type=collision_authoring::ObjectType::Pawn;
+    collision_authoring::assign(ai_scene,rotating_prop.node.id,prop_collider);
+    // A falling rigid body contacts the waiting Pawn above its centre. The
+    // public impulse API deliberately excludes gameplay Pawns, so generate
+    // this angular disturbance through a real collision instead.
+    SceneObject striker;
+    striker.node.id=999003;
+    striker.name="Waiting Pawn Contact Striker";
+    striker.position={-2.45f,1.9f,3.f};
+    striker.size=.6f;
+    striker.mass=30.f;
+    ai_scene.objects.push_back(striker);
     PhysicsScene agent_world(ai_scene);
     if(!agent_world.supports_ai_motor())
         throw std::runtime_error("Jolt provider lacks multi-agent AI motor");
     const auto npc_index=gameplay::entity_index(ai_scene,npc.pawn).value();
+    const auto waiting_index=gameplay::entity_index(ai_scene,waiting.pawn).value();
+    const auto prop_index=gameplay::entity_index(ai_scene,rotating_prop.node.id).value();
     const auto initial=agent_world.scene().objects[npc_index].position;
+    const auto waiting_initial=agent_world.scene().objects[waiting_index].position;
+    auto verify_upright=[&](std::size_t index) {
+        auto const& position=agent_world.scene().objects[index].position;
+        auto const rotation=agent_world.orientation(index);
+        if(!std::isfinite(position.y) || position.y<-.08f || position.y>.08f ||
+           rotation.elements[1][1]<.999f ||
+           std::abs(rotation.elements[1][0])>.001f ||
+           std::abs(rotation.elements[1][2])>.001f)
+            throw std::runtime_error("CharacterMotor tipped or lost its feet anchor: "+
+                agent_world.scene().objects[index].name+" y="+
+                std::to_string(position.y)+" upY="+
+                std::to_string(rotation.elements[1][1]));
+    };
     if(agent_world.controlled_entity()!=local.pawn)
         throw std::runtime_error("AI scene took possession from human");
     bool invalid=false;
     try {agent_world.set_ai_move_intent(local.pawn,1.f,0.f,3.f);}
     catch(std::invalid_argument const&) {invalid=true;}
     if(!invalid)throw std::runtime_error("AI motor accepted currently controlled player");
-    for(int tick=0;tick<120;++tick) {
+    // Floor friction generates angular impulses during contact resolution.
+    // The waiting Pawn has no AI intent for the first half second, so this
+    // also checks host initialization rather than only active-motor setup.
+    agent_world.apply_impulse(prop_index,{100.f,0.f,0.f});
+    bool ordinary_body_rotated=false;
+    for(int tick=0;tick<240;++tick) {
         agent_world.set_ai_move_intent(npc.pawn,1.f,0.f,2.f);
-        agent_world.step(1.f/60.f);
+        if(tick>=60)agent_world.set_ai_move_intent(waiting.pawn,1.f,0.f,2.f);
+        agent_world.step(1.f/120.f);
+        verify_upright(npc_index);
+        verify_upright(waiting_index);
+        ordinary_body_rotated=ordinary_body_rotated ||
+            agent_world.orientation(prop_index).elements[1][1]<.98f;
     }
     const auto moved=agent_world.scene().objects[npc_index].position;
     if(moved.x<=initial.x+.35f || moved.x>=3.4f ||
        agent_world.controlled_entity()!=local.pawn)
         throw std::runtime_error("Jolt AI failed to move or penetrated wall");
+    if(agent_world.scene().objects[waiting_index].position.x<waiting_initial.x+.5f)
+        throw std::runtime_error("Waiting Pawn did not start its independent motor");
+    if(!ordinary_body_rotated)
+        throw std::runtime_error("CharacterMotor constraint leaked onto a generic rigid body");
     agent_world.clear_ai_move_intent(npc.pawn);
+    agent_world.clear_ai_move_intent(waiting.pawn);
     auto const stopped=agent_world.scene().objects[npc_index].position;
-    for(int tick=0;tick<20;++tick)agent_world.step(1.f/60.f);
+    auto const waiting_stopped=agent_world.scene().objects[waiting_index].position;
+    for(int tick=0;tick<40;++tick) {
+        agent_world.step(1.f/120.f);
+        verify_upright(npc_index);
+        verify_upright(waiting_index);
+    }
     if(std::abs(agent_world.scene().objects[npc_index].position.x-stopped.x)>.25f)
         throw std::runtime_error("AI stop left unbounded horizontal velocity");
+    if(std::abs(agent_world.scene().objects[waiting_index].position.x-waiting_stopped.x)>.25f)
+        throw std::runtime_error("Waiting Pawn retained velocity after AI stop");
+    // Repeated ownership transfer keeps prepared bodies at their current
+    // physical location; it must not snap them back to an authored spawn.
+    for(int transfer=0;transfer<2;++transfer) {
+        auto const before=agent_world.scene().objects[waiting_index].position;
+        agent_world.possess(waiting.pawn);
+        agent_world.unpossess();
+        agent_world.possess(local.pawn);
+        auto const after=agent_world.scene().objects[waiting_index].position;
+        if(std::abs(after.x-before.x)>.0001f ||
+           std::abs(after.y-before.y)>.0001f ||
+           std::abs(after.z-before.z)>.0001f)
+            throw std::runtime_error("Pawn ownership transfer changed its position");
+        verify_upright(waiting_index);
+    }
     std::cout<<"Jolt AI multi-agent collision: PASS (x="<<moved.x<<")\\n";
+    std::cout<<"Jolt CharacterMotor upright waiting/moving/stopped Pawns: PASS\\n";
     std::cout<<"Jolt Player Blueprint: Possess/Unpossess + "
              <<"Camera/SkeletalMesh following + Animator PASS\n";
     return 0;

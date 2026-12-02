@@ -36,7 +36,7 @@ int main() {
         bool lightning=false;
         for(int i=0;i<40;++i) {
             weather.advance(.25);
-            lightning|=weather.current().lightning>.025;
+            lightning|=weather.storm_sequence()>0;
         }
         check(lightning,"Storm lightning flash envelope never activates");
         weather.clear(2.);
@@ -61,6 +61,20 @@ int main() {
 
         SkySettings settings{};settings.enabled=true;
         settings.cloud_speed=.012;settings.cloud_coverage=.32;
+        SkyEnvironment fade{settings};
+        fade.set_weather_preset("rain",2.);
+        double previous_coverage=settings.cloud_coverage;
+        for(int i=0;i<20;++i) {
+            fade.advance(.1);
+            const auto coverage=fade.snapshot().settings.cloud_coverage;
+            check(coverage>previous_coverage,"Rain fade initially cleared the sky");
+            previous_coverage=coverage;
+        }
+        check(near(previous_coverage,.92),"Rain fade missed the requested cloud coverage");
+        fade.clear_weather_preset(2.);
+        fade.advance(1.);
+        check(near(fade.snapshot().settings.cloud_coverage,(.92+settings.cloud_coverage)*.5),
+              "Weather fade-out did not blend coverage back to the scene");
         SkyEnvironment sky{settings};
         sky.set_weather_preset("rain",0.);
         auto initial=sky.snapshot();
@@ -85,6 +99,20 @@ int main() {
         check(near(snowy.rain_intensity,0.) && snowy.snow_intensity>.7,
               "Snow transition did not reach target");
 
+        sky.set_observer({0.,0.,0.});const auto low=sky.snapshot();
+        sky.set_observer({0.,1000.,0.});const auto high=sky.snapshot();
+        check(near(low.air_temperature_celsius-high.air_temperature_celsius,6.5,1e-6),
+              "Height-dependent air temperature must use the lapse rate");
+        check(high.relative_humidity>=0. && high.relative_humidity<=1.,
+              "Humidity out of range");
+        sky.set_observer({0.,0.,0.});
+        SkyWeatherDirector charge30,charge120,ordinaryRain;
+        charge30.set("storm");charge120.set("storm");ordinaryRain.set("rain");
+        for(int i=0;i<1800;++i){charge30.advance(1./30.);ordinaryRain.advance(1./30.);}
+        for(int i=0;i<7200;++i)charge120.advance(1./120.);
+        check(charge30.storm_sequence()==charge120.storm_sequence()&&charge30.storm_sequence()>3,
+              "Storm sequence depends on simulation frame rate");
+        check(ordinaryRain.storm_sequence()<=1,"Ordinary rain became a continuous thunderstorm");
         const auto before_speed=snowy.flow_phase;
         sky.set_weather_preset("storm",0.);
         check(near(sky.snapshot().flow_phase,before_speed),
@@ -149,8 +177,8 @@ int main() {
               "Wind displacement differs excessively across frame rates");
 
         // ABI v2 GPU wind tail must remain float4 and aligned with Vulkan.
-        check(NORTHSTARCPP_RENDER_SKY_ABI==2u &&
-              sizeof(NorthStarGpuSkyUniforms)==112u,
+        check(NORTHSTARCPP_RENDER_SKY_ABI==4u &&
+              sizeof(NorthStarGpuSkyUniforms)==12432u,
               "GPU sky wind ABI mismatch");
         render::particles::GpuFrame particle_frame{};
         particle_frame.time_wind[1]=35.f;

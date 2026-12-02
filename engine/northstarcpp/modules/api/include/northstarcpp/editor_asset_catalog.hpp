@@ -81,4 +81,28 @@ private:
     std::size_t cache_hits_=0,cache_misses_=0;
     bool truncated_=false;
 };
+
+// Both AssetCatalog and read-only engine API snapshots index virtual paths.
+// Resolve authored references through that same index, without walking records.
+template<class Catalog>
+AssetRecord const* find_asset_reference(Catalog const& catalog, std::string const& reference) {
+    if (auto const* exact = catalog.find(reference))
+        return exact;
+    constexpr char prefix[] = "engine-api://";
+    if (reference.compare(0, sizeof(prefix) - 1, prefix) == 0) {
+        auto const* entry = catalog.find(reference.substr(sizeof(prefix) - 1));
+        return entry && entry->embedded_engine_api ? entry : nullptr;
+    }
+    // '@' is also legal in filenames and entry names. Only accept the
+    // separator whose catalog record identifies the same owning container.
+    auto path = reference;
+    for (auto at = path.find('@'); at != std::string::npos; at = path.find('@', at + 1)) {
+        path[at] = '/';
+        auto const* entry = catalog.find(path);
+        if (entry && entry->is_virtual_entry() && entry->container_path.size() == at)
+            return entry;
+        path[at] = '@';
+    }
+    return nullptr;
+}
 } // namespace northstarcpp::editor

@@ -41,8 +41,7 @@
 
     class Audio {
         static supportsVoices() {
-            return typeof engine.audio?.voices?.supportsVoices==="function" &&
-                engine.audio.voices.supportsVoices()===true;
+            return Capabilities.has("audio.voices");
         }
         static setListener(position,forward={x:0,y:0,z:1},up={x:0,y:1,z:0}) {
             Contracts.vector(position,"Audio listener position");

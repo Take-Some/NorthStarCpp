@@ -2,7 +2,7 @@
 // Original NorthStarCpp keyboard-shortcut editor, not UE code.
 // Controls the *existing* QActions. Unsupported/unnamed actions are not
 // modified; overrides are persisted under NorthStarQtEditor QSettings.
-#include <QAction>
+#include "qt_editor_command_search.hpp"
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHash>
@@ -25,37 +25,29 @@ namespace northstarcpp::editor::shortcuts {
 struct Entry {
     QString id;
     QString label;
-    QAction* action{};
+    QPointer<QAction> action;
     QKeySequence original;
     QKeySequence value;
+    QString menuPath;
 };
-inline QString title(QAction const* action) {
-    QString text=action->text();
-    text.remove('&');
-    return text.section('\t',0,0).trimmed();
-}
 inline QVector<Entry> collect(QMainWindow* window) {
     QVector<Entry> entries;
     QHash<QString,int> occurrences;
-    for(auto* action:window->findChildren<QAction*>()) {
-        if(!action || action->isSeparator() || action->menu() ||
-           action->objectName().isEmpty() || title(action).isEmpty())
-            continue;
-        occurrences[action->objectName()]++;
-    }
-    for(auto* action:window->findChildren<QAction*>()) {
-        if(!action || action->isSeparator() || action->menu() ||
-           action->objectName().isEmpty() || title(action).isEmpty() ||
-           occurrences.value(action->objectName())!=1)
+    auto const commands=command_search::catalog(window);
+    for(auto const& command:commands)
+        ++occurrences[command.action->objectName()];
+    for(auto const& command:commands) {
+        auto* action=command.action.data();
+        if(action->objectName().isEmpty() || occurrences.value(action->objectName())!=1)
             continue;
         if(!action->property("northstarDefaultShortcut").isValid())
             action->setProperty("northstarDefaultShortcut",
                 action->shortcut().toString(QKeySequence::PortableText));
         QString const source=action->property(
             "northstarDefaultShortcut").toString();
-        entries.append({action->objectName(),title(action),action,
+        entries.append({action->objectName(),command_search::label(action->text()),action,
             QKeySequence::fromString(source,QKeySequence::PortableText),
-            action->shortcut()});
+            action->shortcut(),command.menuPath});
     }
     return entries;
 }
@@ -77,7 +69,7 @@ inline bool isConflict(QMainWindow* window,QVector<Entry> const& entries,
         if(!other.isEmpty() &&
            (candidate.matches(other)!=QKeySequence::NoMatch ||
             other.matches(candidate)!=QKeySequence::NoMatch)) {
-            if(description)*description=title(action);
+            if(description)*description=command_search::label(action->text());
             return true;
         }
     }
@@ -123,16 +115,19 @@ inline void openEditor(QMainWindow* window) {
     root->addWidget(guidance);
     auto* search=new QLineEdit(&dialog);
     search->setObjectName("shortcutSearch");
-    search->setPlaceholderText("Filter commands...");
+    search->setPlaceholderText("Search by command, menu, shortcut or action ID");
+    search->setAccessibleName("Search keyboard shortcuts");
     search->setClearButtonEnabled(true);
     root->addWidget(search);
     auto* tree=new QTreeWidget(&dialog);
     tree->setObjectName("shortcutActionTree");
-    tree->setColumnCount(3);
-    tree->setHeaderLabels({"Command","Shortcut","Action ID"});
+    tree->setColumnCount(4);
+    tree->setHeaderLabels({"Command","Shortcut","Menu","Action ID"});
     tree->setRootIsDecorated(false);
     tree->setAlternatingRowColors(true);
     root->addWidget(tree,1);
+    auto* empty=new QLabel("No matching commands",&dialog);
+    root->addWidget(empty);
     auto* keyRow=new QHBoxLayout;
     keyRow->addWidget(new QLabel("New shortcut:",&dialog));
     auto* sequence=new QKeySequenceEdit(&dialog);
@@ -159,26 +154,35 @@ inline void openEditor(QMainWindow* window) {
         auto* item=new QTreeWidgetItem(tree);
         item->setText(0,entry.label);
         item->setText(1,entry.value.toString(QKeySequence::NativeText));
-        item->setText(2,entry.id);
+        item->setText(2,entry.menuPath);
+        item->setText(3,entry.id);
         item->setData(0,Qt::UserRole,i);
     }
     tree->resizeColumnToContents(0);
     tree->resizeColumnToContents(1);
+    tree->resizeColumnToContents(2);
     auto selectedIndex=[tree]() -> int {
         auto* item=tree->currentItem();
-        return item?item->data(0,Qt::UserRole).toInt():-1;
+        return item && !item->isHidden()?item->data(0,Qt::UserRole).toInt():-1;
     };
-    QObject::connect(search,&QLineEdit::textChanged,&dialog,
-        [tree](QString const& text) {
-            QString const match=text.trimmed();
-            for(int i=0;i<tree->topLevelItemCount();++i) {
-                auto* item=tree->topLevelItem(i);
-                item->setHidden(!match.isEmpty() &&
-                    !item->text(0).contains(match,Qt::CaseInsensitive) &&
-                    !item->text(1).contains(match,Qt::CaseInsensitive) &&
-                    !item->text(2).contains(match,Qt::CaseInsensitive));
-            }
-        });
+    auto filter=[search,tree,empty,sequence,set,clear,reset] {
+        auto const words=command_search::terms(search->text());
+        auto* selected=tree->currentItem();
+        QTreeWidgetItem* first=nullptr;
+        for(int i=0;i<tree->topLevelItemCount();++i) {
+            auto* item=tree->topLevelItem(i);
+            bool match=command_search::matches(words,item->text(0),item->text(2),
+                                               item->text(1),item->text(3));
+            item->setHidden(!match);
+            if(match && !first)first=item;
+        }
+        if(!selected || selected->isHidden())
+            tree->setCurrentItem(first);
+        empty->setVisible(!first);
+        sequence->setEnabled(first!=nullptr);
+        for(auto* button:{set,clear,reset})button->setEnabled(first!=nullptr);
+    };
+    QObject::connect(search,&QLineEdit::textChanged,&dialog,filter);
     QObject::connect(tree,&QTreeWidget::currentItemChanged,&dialog,
         [sequence,&entries](QTreeWidgetItem* item,QTreeWidgetItem*) {
             QSignalBlocker blocked(sequence);
@@ -186,13 +190,14 @@ inline void openEditor(QMainWindow* window) {
             sequence->setKeySequence(i>=0 && i<entries.size()?
                 entries[i].value:QKeySequence{});
         });
-    auto redraw=[tree,&entries] {
+    auto redraw=[tree,&entries,filter] {
         for(int i=0;i<tree->topLevelItemCount();++i) {
             auto* item=tree->topLevelItem(i);
             int idx=item->data(0,Qt::UserRole).toInt();
             item->setText(1,entries[idx].value.toString(
                 QKeySequence::NativeText));
         }
+        filter();
     };
     QObject::connect(set,&QPushButton::clicked,&dialog,
         [window,&entries,sequence,selectedIndex,redraw,&dialog] {
@@ -247,6 +252,7 @@ inline void openEditor(QMainWindow* window) {
             }
             QSettings settings("KaylasSystems","NorthStarQtEditor");
             for(auto const& entry:entries) {
+                if(!entry.action)continue;
                 QString const key="Shortcuts/"+entry.id;
                 if(entry.value==entry.original)settings.remove(key);
                 else settings.setValue(key,
@@ -256,8 +262,8 @@ inline void openEditor(QMainWindow* window) {
             settings.sync();
             dialog.accept();
         });
-    if(tree->topLevelItemCount())
-        tree->setCurrentItem(tree->topLevelItem(0));
+    filter();
+    search->setFocus();
     dialog.exec();
 }
 } // namespace northstarcpp::editor::shortcuts

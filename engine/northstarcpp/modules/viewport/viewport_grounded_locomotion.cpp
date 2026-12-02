@@ -80,6 +80,7 @@ void GroundedLocomotionController::reset() noexcept {
         foot.heel_ticket=foot.toe_ticket=0;
         foot.contacts={};
         foot.has_last=foot.planted=foot.has_contact=false;
+        foot.previous_plant_known=false;
         foot.locked_platform=UINT32_MAX;
         foot.toe_pitch=0.f;
         foot.phase_explicit=foot.phase_planted=false;
@@ -263,6 +264,7 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
             foot.planted=false;
             foot.locked_platform=UINT32_MAX;
             foot.contacts={};
+            foot.previous_plant_known=false;
             foot.phase_explicit=false;
             foot.awaiting_lift=false;
             foot.toe_pitch=0.f;
@@ -353,6 +355,26 @@ void GroundedLocomotionController::update(PhysicsScene const* physics,
                 foot.locked_toe_world=toe+
                     float3{0,output.correction,0};
                 foot.locked_platform=UINT32_MAX;
+                // Report a real newly locked sole, after physical probes.
+                // Ignore initial standing pose and repeated contact jitter.
+                auto const point=h&&t?(float3(foot.contacts.heel->point)+
+                    float3(foot.contacts.toe->point))*.5f:
+                    h?float3(foot.contacts.heel->point):float3(foot.contacts.toe->point);
+                const auto direction=unit(toe-heel);
+                const auto displacement=point-foot.previous_plant;
+                if(physics&&foot.previous_plant_known&&
+                   std::hypot(displacement.x,displacement.z)>.12f &&
+                   std::abs(output.correction)<.20f &&foot.contact_age<.15f) {
+                    const bool left=foot.def.chain.find("left")!=std::string::npos ||
+                        foot.def.chain.find("Left")!=std::string::npos ||
+                        foot.def.chain.find("_l")!=std::string::npos;
+                    physics->enqueue_foot_plant({ignored_body,
+                        {point.x,point.y,point.z},
+                        {output.normal_world.x,output.normal_world.y,output.normal_world.z},
+                        {direction.x,direction.y,direction.z},left});
+                }
+                foot.previous_plant=point;
+                foot.previous_plant_known=true;
                 auto const platform=h?foot.contacts.heel->object_index:
                     foot.contacts.toe->object_index;
                 if(physics&&platform!=UINT32_MAX) {

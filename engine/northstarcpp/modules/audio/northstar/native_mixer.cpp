@@ -75,6 +75,7 @@ std::uint64_t Mixer::play(PreparedPcm&& pcm,
     v.gain=opt.gain;v.looping=opt.looping!=0;
     v.spatial=opt.spatial!=0;v.long_range=opt.spatial==2u;v.pos=opt.position;
     v.pcm=std::move(pcm.samples); // O(1) under the real-time mixer lock.
+    clocks_[v.id%clocks_.size()]={v.id,mixed_frames_,v.rate,v.frames,v.looping};
     voices_.push_back(std::move(v));
     return voices_.back().id;
 }
@@ -83,10 +84,27 @@ bool Mixer::stop(std::uint64_t id) {
     auto const it = std::find_if(voices_.begin(),voices_.end(),
         [id](Voice const& v){return v.id==id;});
     if (it == voices_.end()) return false;
+    auto& stamp=clocks_[id%clocks_.size()];
+    if(stamp.id==id)stamp={}; // Explicitly cancelled, not naturally finished.
     voices_.erase(it);
     return true;
 }
-void Mixer::stop_all() noexcept { voices_.clear(); }
+void Mixer::stop_all() noexcept { voices_.clear(); clocks_.fill({}); }
+bool Mixer::voice_clock(std::uint64_t id,std::uint64_t played,
+                       NorthStarAudioVoiceClock& result) const noexcept {
+    if(!id)return false;
+    auto const& stamp=clocks_[id%clocks_.size()];
+    if(stamp.id!=id || !stamp.rate)return false;
+    played=std::min(played,mixed_frames_);
+    const auto elapsed=played>stamp.start?played-stamp.start:0u;
+    const auto frames=elapsed/sample_rate*stamp.rate+
+        (elapsed%sample_rate)*stamp.rate/sample_rate;
+    result={sizeof(result),stamp.rate,
+        stamp.looping?frames:std::min<std::uint64_t>(frames,stamp.frames),
+        played>=stamp.start?1u:0u,
+        !stamp.looping&&frames>=stamp.frames?1u:0u};
+    return true;
+}
 bool Mixer::gain(std::uint64_t id, float amount) {
     if (!std::isfinite(amount) || amount < 0 || amount > 8) return false;
     if (auto* v = find(id)) { v->gain = amount; return true; }
@@ -116,9 +134,12 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
     if (!output || frames > block_frames)
         throw std::invalid_argument("NorthStar Audio: block larger than 256 frames");
     std::array<float, block_frames * 2> accum{};
-    auto const right = normalized(cross(listener_.forward,listener_.up));
+    auto const forward=normalized(listener_.forward);
+    auto const right=normalized(cross(forward,listener_.up));
+    auto const up=normalized(cross(right,forward));
     for (auto& voice : voices_) {
         float gl = voice.gain, gr = voice.gain, pan = 0.f;
+        const bool measured=hrtf_enabled_&&voice.spatial;
         if (voice.spatial) {
             auto const relative = sub(voice.pos, listener_.position);
             float const dist = std::sqrt(dot(relative,relative));
@@ -133,6 +154,13 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
                 std::clamp(dot(relative,right) / dist,-1.f,1.f) : 0.f;
             gl = voice.gain * atten * std::sqrt(1.f-.85f*pan);
             gr = voice.gain * atten * std::sqrt(1.f+.85f*pan);
+            if(measured){
+                constexpr float degrees=57.295779513f;
+                const float az=std::atan2(dot(relative,right),dot(relative,forward))*degrees;
+                const float el=dist>.0001f?std::asin(std::clamp(dot(relative,up)/dist,-1.f,1.f))*degrees:0.f;
+                voice.binaural.begin(az,el);
+                gl=gr=voice.gain*atten;
+            }
         }
         // Simple interaural-time difference (about 0.6ms at full lateral
         // azimuth), plus single-pole far-ear head shadow. No allocations.
@@ -141,7 +169,14 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
         auto const step = double(voice.rate) / double(sample_rate);
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
             if (voice.cursor >= voice.frames) {
-                if (!voice.looping) break;
+                if (!voice.looping) {
+                    if(!measured||voice.binaural.tail>=hrtf::taps-1)break;
+                    auto ears=voice.binaural.process(0.f,float(frame+1)/float(frames));
+                    accum[std::size_t(frame)*2]+=ears[0]*gl;
+                    accum[std::size_t(frame)*2+1]+=ears[1]*gr;
+                    ++voice.binaural.tail;
+                    continue;
+                }
                 voice.cursor = std::fmod(voice.cursor,double(voice.frames));
             }
             auto const i0 = std::uint32_t(voice.cursor);
@@ -158,7 +193,10 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
                 if (voice.spatial) l=r=(a+second)*0.5f;
                 else r=second;
             }
-            if(voice.spatial) {
+            if(measured) {
+                const auto ears=voice.binaural.process((l+r)*.5f,float(frame+1)/float(frames));
+                l=ears[0];r=ears[1];
+            }else if(voice.spatial) {
                 auto constexpr ring=64u;
                 const float mono=(l+r)*.5f;
                 voice.ear_delay[voice.ear_cursor]=mono;
@@ -182,7 +220,8 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
         }
     }
     voices_.erase(std::remove_if(voices_.begin(),voices_.end(),
-        [](Voice const& v){return !v.looping && v.cursor >= v.frames;}),voices_.end());
+        [this](Voice const& v){return !v.looping && v.cursor >= v.frames &&
+            (!hrtf_enabled_||!v.spatial||v.binaural.tail>=hrtf::taps-1);}),voices_.end());
     // One shared underwater bus DSP: filtered high frequencies and narrowed
     // stereo field. Smooth the wet amount per sample to prevent clicks.
     for(std::uint32_t i=0;i<frames;++i) {
@@ -218,5 +257,6 @@ void Mixer::mix(std::int16_t* output, std::uint32_t frames) {
     }
     for(std::size_t i=0;i<std::size_t(frames)*2;++i)
         output[i]=saturate(accum[i]*output_gain_);
+    mixed_frames_+=frames;
 }
 } // namespace northstarcpp::native_audio

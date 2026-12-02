@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Character version="1" prefab="prefabs/characters/kayla.nprefab" resourceOwner="humanoid">
+  <Resources model="characters/humanoid/variants/kayla_photo/models/kayla.ydd" skeleton="characters/humanoid/skeletons/female_base.ymt" material="characters/humanoid/variants/kayla_photo/materials/kayla.ymat" textures="characters/humanoid/variants/kayla_photo/textures/kayla_appearance.ytd" animationLibrary="characters/humanoid/variants/female_urban_01/animations/animations.xml" />
+  <States idle="idle" walking="walk" running="run" />
+</Character>

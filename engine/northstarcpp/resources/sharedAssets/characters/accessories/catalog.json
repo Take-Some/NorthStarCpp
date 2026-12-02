@@ -53,6 +53,29 @@
         "necklace_valentino",
         "goggles_nomad"
       ]
+    },
+    "street_cap_scarf": {
+      "model": "characters/accessories/street_cap_scarf/models/street_cap_scarf.ydd",
+      "components": [
+        "cap_player",
+        "scarf_rogue"
+      ]
+    },
+    "nomad_full_gear": {
+      "model": "characters/accessories/nomad_full_gear/models/nomad_full_gear.ydd",
+      "components": [
+        "cap_player",
+        "scarf_rogue",
+        "goggles_nomad"
+      ]
+    },
+    "urban_gold_gear": {
+      "model": "characters/accessories/urban_gold_gear/models/urban_gold_gear.ydd",
+      "components": [
+        "necklace_valentino",
+        "cap_player",
+        "goggles_nomad"
+      ]
     }
   },
   "source_install_untouched": true

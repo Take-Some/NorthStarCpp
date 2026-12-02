@@ -244,9 +244,24 @@ QtContentBrowser::QtContentBrowser(
     search_->setMinimumWidth(170);
     toolbar->addWidget(search_,1);
     types_=new QComboBox(this);
-    for(auto const& item:{"All Assets","Meshes","Materials","Textures","Audio",
-                          "Scenes","Scripts","Animations","Shaders","Other","Prefabs","Characters","Material Functions","Collisions","UI Documents","Particles","Vehicles"})
-        types_->addItem(item);
+    types_->addItem("All Assets");
+    types_->addItem("Meshes",int(AssetKind::mesh));
+    types_->addItem("Materials",int(AssetKind::material));
+    types_->addItem("Textures",int(AssetKind::texture));
+    types_->addItem("Audio",int(AssetKind::audio));
+    types_->addItem("Scenes",int(AssetKind::scene));
+    types_->addItem("Scripts",int(AssetKind::script));
+    types_->addItem("Animations",int(AssetKind::animation));
+    types_->addItem("Shaders",int(AssetKind::shader));
+    types_->addItem("Other",int(AssetKind::other));
+    types_->addItem("Prefabs",int(AssetKind::prefab));
+    types_->addItem("Characters",int(AssetKind::character));
+    types_->addItem("Material Functions",int(AssetKind::material_function));
+    types_->addItem("Collisions",int(AssetKind::collision));
+    types_->addItem("UI Documents",int(AssetKind::ui_document));
+    types_->addItem("Particles",int(AssetKind::particle));
+    types_->addItem("Vehicles",int(AssetKind::vehicle));
+    types_->addItem("Skeletons",int(AssetKind::skeleton));
     types_->setMinimumWidth(130);
     toolbar->addWidget(types_);
     collections_=new QComboBox(this);
@@ -523,16 +538,24 @@ QScrollBar::add-page,QScrollBar::sub-page {background:none;}
     addMenu->addAction("New Team Collection...",this,&QtContentBrowser::createTeamCollection);
     add_->setMenu(addMenu);
     add_->setPopupMode(QToolButton::InstantPopup);
-    connect(search_,&QLineEdit::textChanged,this,&QtContentBrowser::populateItems);
+    connect(search_,&QLineEdit::textChanged,this,[this] {
+        pending_view_selection_.clear();
+        populateItems();
+    });
     connect(types_,QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this,[this](int){populateItems();});
+            this,[this](int){
+        pending_view_selection_.clear();
+        populateItems();
+    });
     connect(collections_,QOverload<int>::of(&QComboBox::currentIndexChanged),
             this,[this](int index){
+        pending_view_selection_.clear();
         active_collection_=collections_->itemData(index).toString();
         populateItems();
     });
     connect(sort_,QOverload<int>::of(&QComboBox::currentIndexChanged),
             this,[this](int order) {
+                pending_view_selection_.clear();
                 QSettings settings(QStringLiteral("Kayla's Systems"),
                                    QStringLiteral("NorthStarCpp"));
                 settings.setValue("ContentBrowser/Sort",order);
@@ -584,7 +607,8 @@ QScrollBar::add-page,QScrollBar::sub-page {background:none;}
         else if(!ref.isEmpty())openAssetPreview(ref);
     });
     connect(grid_->selectionModel(),&QItemSelectionModel::currentChanged,
-            this,[this](QModelIndex const&,QModelIndex const&) {
+            this,[this](QModelIndex const& current,QModelIndex const&) {
+        if(current.isValid())pending_view_selection_.clear();
         updateDetails();
         emit assetSelected(selectedAsset());
     });
@@ -618,6 +642,53 @@ void QtContentBrowser::setEditorDockMode(bool enabled) {
                                             QComboBox::AdjustToContentsOnFirstShow);
     }
 }
+QtContentBrowser::ViewState QtContentBrowser::captureViewState() const {
+    ViewState state;
+    state.sharedAssets=engine_selected_;
+    state.folder=folder_;
+    state.searchText=search_->text();
+    state.typeFilter=types_->currentText();
+    state.collection=active_collection_;
+    state.selection=pending_view_selection_.isEmpty()?
+        selectedPath():pending_view_selection_;
+    state.sortOrder=sort_->currentIndex();
+    return state;
+}
+void QtContentBrowser::restoreViewState(ViewState const& state) {
+    selectAssetSource(state.sharedAssets);
+    pending_reveal_.clear();
+    back_history_.clear();
+    forward_history_.clear();
+    {
+        QSignalBlocker blockSearch(search_),blockType(types_),blockSort(sort_);
+        search_->setText(state.searchText);
+        int const type=types_->findText(state.typeFilter,Qt::MatchFixedString);
+        types_->setCurrentIndex(type>=0?type:0);
+        sort_->setCurrentIndex(std::clamp(state.sortOrder,0,sort_->count()-1));
+    }
+    folder_=state.folder;
+    active_collection_=state.collection;
+    refreshCollections();
+    pending_view_selection_=state.selection;
+    // populateTree keeps the requested folder while this source is pending,
+    // then resolves deleted folders to their nearest surviving parent.
+    populateTree();
+    populateItems();
+    completeViewStateRestore();
+}
+void QtContentBrowser::completeViewStateRestore() {
+    if(pending_view_selection_.isEmpty() ||
+       scanState(engine_selected_)==ScanState::pending)return;
+    auto const selected=pending_view_selection_;
+    pending_view_selection_.clear();
+    if(scanState(engine_selected_)!=ScanState::ready)return;
+    // Use the visible row from this exact mount. revealAsset() is intended
+    // for scene references and can reset filters or choose another mount.
+    if(auto* item=visible_items_.value(selected)) {
+        grid_->setCurrentIndex(item->index());
+        grid_->scrollTo(item->index(),QAbstractItemView::PositionAtCenter);
+    }
+}
 void QtContentBrowser::focusSearch() {
     search_->setFocus(Qt::ShortcutFocusReason);
     search_->selectAll();
@@ -627,6 +698,9 @@ void QtContentBrowser::setSharedContentRoot(QString const& path) {
         QDir::cleanPath(QFileInfo(path).absoluteFilePath());
     if(normalized==engine_root_)return;
     engine_root_=normalized;
+    if(engine_selected_)pending_view_selection_.clear();
+    engine_catalog_=AssetCatalog{};
+    shared_api_lease_={};
     if(engine_selected_) {
         active_collection_.clear();
         refreshCollections();
@@ -642,6 +716,7 @@ void QtContentBrowser::setSharedContentRoot(QString const& path) {
 }
 // The shared root can change independently of the active project.
 void QtContentBrowser::selectAssetSource(bool shared) {
+    pending_view_selection_.clear();
     if(shared==engine_selected_)return;
     engine_selected_=shared;
     active_collection_.clear();
@@ -689,6 +764,7 @@ void QtContentBrowser::setContentRoot(QString const& path) {
     refreshCollections();
     folder_.clear();
     pending_reveal_.clear();
+    pending_view_selection_.clear();
     back_history_.clear();forward_history_.clear();
     thumbs_.clear();icons_.clear();pending_.clear();
     project_catalog_=AssetCatalog{};
@@ -703,34 +779,41 @@ void QtContentBrowser::revealAsset(QString const& virtualReference,
                                    bool resolveSceneReference) {
     if((project_root_.isEmpty() && engine_root_.isEmpty()) ||
        virtualReference.trimmed().isEmpty())return;
+    pending_view_selection_.clear();
     pending_reveal_=virtualReference;
     pending_reveal_for_scene_=resolveSceneReference;
     completeReveal();
 }
 void QtContentBrowser::completeReveal() {
-    if(!catalog_ready_ || pending_reveal_.isEmpty())return;
+    if(pending_reveal_.isEmpty())return;
     auto const desired=pending_reveal_;
-    auto const locate=[](AssetCatalog const& catalog,QString const& path) {
-        auto const* record=catalog.find(path.toUtf8().toStdString());
-        if(!record)
-            for(auto const& entry:catalog.entries())
-                if(from8(entry.asset_reference())==path)return &entry;
-        return record;
-    };
-    auto const* projectFile=pending_reveal_for_scene_?
-        project_catalog_.find(desired.section('@',0,0).toUtf8().toStdString()):nullptr;
-    bool shared=engine_selected_;
-    auto const* record=locate(activeCatalog(),desired);
-    if(projectFile && (!projectFile->directory || projectFile->is_list_file())) {
-        shared=false;
-        record=locate(project_catalog_,desired);
-    } else if(!record) {
-        record=locate(shared?project_catalog_:engine_catalog_,desired);
-        if(record)shared=!shared;
+    auto const reference=desired.toUtf8().toStdString();
+    bool shared=pending_reveal_for_scene_?false:engine_selected_;
+    if(scanState(shared)==ScanState::pending)return;
+    auto const& first=shared?engine_catalog_:project_catalog_;
+    auto const* record=scanState(shared)==ScanState::ready?find_asset_reference(first,reference):nullptr;
+    // A project container shadows the whole shared container, even when a
+    // specific member is missing. Preserve scene/runtime mount precedence.
+    bool projectOwns=false;
+    if(!record && pending_reveal_for_scene_) {
+        for(auto at=reference.find('@');at!=std::string::npos;at=reference.find('@',at+1)) {
+            auto const* owner=first.find(reference.substr(0,at));
+            if(owner && (!owner->directory || owner->is_list_file())) {
+                projectOwns=true;
+                break;
+            }
+        }
+    }
+    if(!record && !projectOwns && scanState(shared)!=ScanState::failed) {
+        shared=!shared;
+        if(scanState(shared)==ScanState::pending)return;
+        if(scanState(shared)==ScanState::ready)
+            record=find_asset_reference(shared?engine_catalog_:project_catalog_,reference);
     }
     pending_reveal_.clear();
     if(!record) {
-        status_->setText("Asset not indexed in the active project: "+desired);
+        status_->setText(scanState(shared)==ScanState::failed?
+            "Asset index unavailable. Refresh to retry: "+desired:"Asset not indexed: "+desired);
         return;
     }
     auto const virtualPath=QString::fromUtf8(record->virtual_path.c_str());
@@ -747,33 +830,12 @@ void QtContentBrowser::completeReveal() {
         populateItems();
     else
         openFolder(destination);
-    for(int row=0;row<entries_->rowCount();++row) {
-        auto const index=entries_->index(row,0);
-        if(index.data(role_reference).toString()==desired ||
-           index.data(role_path).toString()==virtualPath) {
-            grid_->setCurrentIndex(index);
-            grid_->scrollTo(index,QAbstractItemView::PositionAtCenter);
-            break;
-        }
+    if(auto* item=visible_items_.value(virtualPath)) {
+        grid_->setCurrentIndex(item->index());
+        grid_->scrollTo(item->index(),QAbstractItemView::PositionAtCenter);
     }
 }
 void QtContentBrowser::refresh() {
-    // Snapshot navigation before the asynchronous reindex. Keeping the
-    // previous catalog and model visible is critical: empty placeholder
-    // catalogs used to reset folder_ to the project root on every save.
-    auto const folderBefore=folder_;
-    auto const sourceBefore=engine_selected_;
-    auto const currentBefore=selectedPath();
-    auto const selectedBefore=selectedPaths();
-    int const scrollBefore=grid_->verticalScrollBar()->value();
-    QSet<QString> expandedBefore;
-    for(QTreeWidgetItemIterator it(folders_);*it;++it) {
-        auto* item=*it;
-        if(item->isExpanded())
-            expandedBefore.insert(QString::number(
-                item->data(0,role_source).toInt())+":"+
-                item->data(0,role_path).toString());
-    }
     auto const version=++generation_;
     auto scanClock=std::make_shared<QElapsedTimer>();
     scanClock->start();
@@ -782,6 +844,7 @@ void QtContentBrowser::refresh() {
     git_decorations_.clear();
     ++thumbnail_generation_;
     catalog_ready_=false;
+    project_scan_=shared_scan_=ScanState::pending;
     // Do not clear the old catalog, grid or folder tree while indexing.
     // Filesystem-watch bursts can start a second scan before the first
     // completes; every scan then still has a valid navigation snapshot.
@@ -796,7 +859,11 @@ void QtContentBrowser::refresh() {
     if(!hasProject && !hasEngine) {
         project_catalog_=AssetCatalog{};
         engine_catalog_=AssetCatalog{};
-        publishAssetApis();
+        project_scan_=shared_scan_=ScanState::ready;
+        catalog_ready_=true;
+        pending_view_selection_.clear();
+        publishCatalog(false,std::make_shared<AssetCatalogSnapshot>(project_catalog_));
+        publishCatalog(true,std::make_shared<AssetCatalogSnapshot>(engine_catalog_));
         entries_->clear();
         visible_items_.clear();
         populateTree();
@@ -806,118 +873,118 @@ void QtContentBrowser::refresh() {
         updateDetails();
         return;
     }
-    status_->setText("Indexing Project and Engine Shared Assets...");
-    auto const project=hasProject?project_root_:QString{};
-    auto const engine=hasEngine?engine_root_:QString{};
-    struct Sources {
-        AssetCatalog first,second;
-        std::shared_ptr<IAssetCatalogReader> project_api,shared_api;
+    status_->setText("Indexing assets...");
+    struct ScanResult {
+        AssetCatalog catalog;
+        std::shared_ptr<IAssetCatalogReader> snapshot;
     };
-    auto* watcher=new QFutureWatcher<Sources>(this);
-    connect(watcher,&QFutureWatcher<Sources>::finished,this,
-            [this,watcher,version,folderBefore,sourceBefore,currentBefore,
-             selectedBefore,scrollBefore,expandedBefore,scanClock] {
-        try {
-            auto result=watcher->result();
-            if(version==generation_) {
-                project_catalog_=std::move(result.first);
-                engine_catalog_=std::move(result.second);
-                publishAssetApis(std::move(result.project_api),
-                                 std::move(result.shared_api));
-                catalog_ready_=true;
+    auto remaining=std::make_shared<int>(2);
+    auto failure=std::make_shared<QString>();
+    auto start=[this,version,scanClock,remaining,failure](bool shared,QString root) {
+        auto* watcher=new QFutureWatcher<ScanResult>(this);
+        connect(watcher,&QFutureWatcher<ScanResult>::finished,this,
+                [this,watcher,version,scanClock,remaining,failure,shared] {
+            watcher->deleteLater();
+            bool const last=--*remaining==0;
+            if(version!=generation_) {
+                if(last)emit indexReport(version,0,0,scanClock->elapsed(),"STALE");
+                return;
+            }
+            auto& state=shared?shared_scan_:project_scan_;
+            try {
+                auto result=watcher->future().takeResult();
+                (shared?engine_catalog_:project_catalog_)=std::move(result.catalog);
+                publishCatalog(shared,std::move(result.snapshot));
+                state=ScanState::ready;
+            }catch(std::exception const& e) {
+                state=ScanState::failed;
+                *failure=QString("%1 asset index failed: %2")
+                    .arg(shared?"Shared":"Project",QString::fromUtf8(e.what()));
+            }
+            if(last)catalog_ready_=failure->isEmpty();
+            refreshCatalogView(shared==engine_selected_ && state==ScanState::ready);
+            if(last && catalog_ready_)updateCatalogStatus();
+            if(!last)
+                status_->setText(shared?"Indexing project assets...":"Indexing shared assets...");
+            if(!failure->isEmpty())status_->setText(*failure);
+            completeReveal();
+            completeViewStateRestore();
+            if(last) {
                 configureFileWatching();
                 scheduleDependencyIndex();
                 refreshGitDecorations();
-                refreshCollections();
-                populateTree();
-                // Restore expansion state, including sibling folders.
-                if(!expandedBefore.isEmpty()) {
-                    for(QTreeWidgetItemIterator it(folders_);*it;++it) {
-                        auto* item=*it;
-                        auto const key=QString::number(
-                            item->data(0,role_source).toInt())+":"+
-                            item->data(0,role_path).toString();
-                        item->setExpanded(expandedBefore.contains(key));
-                    }
-                    // The currently open path must remain visible in the tree.
-                    for(auto* node=folders_->currentItem();node;node=node->parent())
-                        node->setExpanded(true);
-                }
-                populateItems();
-                if(folder_==folderBefore && engine_selected_==sourceBefore &&
-                   pending_reveal_.isEmpty()) {
-                    auto* selection=grid_->selectionModel();
-                    QModelIndex preferred;
-                    QList<QModelIndex> matches;
-                    QSet<QString> requested(selectedBefore.begin(),selectedBefore.end());
-                    for(int row=0;row<entries_->rowCount();++row) {
-                        auto const index=entries_->index(row,0);
-                        auto const path=index.data(role_path).toString();
-                        if(path==currentBefore)preferred=index;
-                        if(requested.contains(path))matches.push_back(index);
-                    }
-                    if(!preferred.isValid() && !matches.isEmpty())
-                        preferred=matches.first();
-                    if(preferred.isValid())
-                        selection->setCurrentIndex(preferred,QItemSelectionModel::NoUpdate);
-                    for(auto const& index:matches)
-                        selection->select(index,QItemSelectionModel::Select|
-                                             QItemSelectionModel::Rows);
-                    // Qt adjusts scrollbar bounds on a queued layout pass;
-                    // restore its position after that pass, not before it.
-                    QTimer::singleShot(0,this,[this,version,folderBefore,
-                                                sourceBefore,scrollBefore] {
-                        if(version==generation_ && folder_==folderBefore &&
-                           engine_selected_==sourceBefore) {
-                            grid_->verticalScrollBar()->setValue(scrollBefore);
-                            scheduleThumbnails();
-                        }
-                    });
-                    updateDetails();
-                }
-                completeReveal();
-                emit indexReport(version,
-                    static_cast<int>(project_catalog_.entries().size()),
-                    static_cast<int>(engine_catalog_.entries().size()),
-                    scanClock->elapsed(),"PASS");
-            }else {
-                emit indexReport(version,0,0,scanClock->elapsed(),"STALE");
+                emit indexReport(version,int(project_catalog_.entries().size()),
+                                 int(engine_catalog_.entries().size()),scanClock->elapsed(),
+                                 catalog_ready_?"PASS":"FAIL");
             }
-        }catch(std::exception const& e) {
-            if(version==generation_)
-                status_->setText(QString::fromUtf8(e.what()));
-            if(version==generation_)
-                emit indexReport(version,0,0,scanClock->elapsed(),"FAIL");
-        }
-        watcher->deleteLater();
-    });
-    watcher->setFuture(QtConcurrent::run(&pool_,[project,engine] {
-        Sources result;
-        if(!project.isEmpty())
-            result.first.scan(native(project),100000);
-        if(!engine.isEmpty())
-            result.second.scan(native(engine),100000,true);
-        // Materialize public snapshots on the indexing worker, not the UI
-        // thread: copying large NEF8 indexes must not stall dock interaction.
-        result.project_api=std::make_shared<AssetCatalogSnapshot>(result.first);
-        result.shared_api=std::make_shared<AssetCatalogSnapshot>(result.second);
-        return result;
-    }));
+        });
+        // Project requests must be able to run while shared indexing or
+        // thumbnail decoding occupies the browser's background pool.
+        auto* pool=shared?&pool_:QThreadPool::globalInstance();
+        watcher->setFuture(QtConcurrent::run(pool,[root,shared] {
+            ScanResult result;
+            if(!root.isEmpty())result.catalog.scan(native(root),100000,shared);
+            result.snapshot=std::make_shared<AssetCatalogSnapshot>(result.catalog);
+            return result;
+        }));
+    };
+    start(false,hasProject?project_root_:QString{});
+    start(true,hasEngine?engine_root_:QString{});
 }
-void QtContentBrowser::publishAssetApis(
-    std::shared_ptr<IAssetCatalogReader> project,
-    std::shared_ptr<IAssetCatalogReader> shared) {
+void QtContentBrowser::publishCatalog(bool shared,std::shared_ptr<IAssetCatalogReader> snapshot) {
     if(!publish_api_)return;
-    // Publish immutable snapshots, never raw pointers into a reindexed catalog.
-    // On normal refresh the snapshots are built by QtConcurrent's worker.
-    if(!project)project=std::make_shared<AssetCatalogSnapshot>(project_catalog_);
-    if(!shared)shared=std::make_shared<AssetCatalogSnapshot>(engine_catalog_);
-    project_api_lease_=api_registry_->publishOwned<IAssetCatalogReader>(
-        {"engine.editor.assets.project","northstar.editor",1,0,api::ApiContext::editor},
-        std::move(project));
-    shared_api_lease_=api_registry_->publishOwned<IAssetCatalogReader>(
-        {"engine.editor.assets.shared","northstar.editor",1,0,api::ApiContext::editor},
-        std::move(shared));
+    auto& lease=shared?shared_api_lease_:project_api_lease_;
+    lease=api_registry_->publishOwned<IAssetCatalogReader>(
+        {shared?"engine.editor.assets.shared":"engine.editor.assets.project",
+         "northstar.editor",1,0,api::ApiContext::editor},std::move(snapshot));
+}
+void QtContentBrowser::refreshCatalogView(bool rebuildGrid) {
+    // Capture navigation when the result arrives. A user may have moved to
+    // another folder or selected a different asset while the worker ran.
+    auto const folderBefore=folder_;
+    auto const sourceBefore=engine_selected_;
+    auto const currentBefore=selectedPath();
+    auto const selectedBefore=selectedPaths();
+    int const scrollBefore=grid_->verticalScrollBar()->value();
+    QSet<QString> expandedBefore;
+    for(QTreeWidgetItemIterator it(folders_);*it;++it) {
+        auto* item=*it;
+        if(item->isExpanded())
+            expandedBefore.insert(QString::number(
+                item->data(0,role_source).toInt())+":"+
+                item->data(0,role_path).toString());
+    }
+    populateTree();
+    if(!expandedBefore.isEmpty()) {
+        for(QTreeWidgetItemIterator it(folders_);*it;++it) {
+            auto* item=*it;
+            auto const key=QString::number(item->data(0,role_source).toInt())+
+                           ":"+item->data(0,role_path).toString();
+            item->setExpanded(expandedBefore.contains(key));
+        }
+        for(auto* node=folders_->currentItem();node;node=node->parent())node->setExpanded(true);
+    }
+    if(!rebuildGrid)return;
+    refreshCollections();
+    populateItems();
+    if(folder_!=folderBefore || !pending_reveal_.isEmpty())return;
+    auto* selection=grid_->selectionModel();
+    for(auto const& path:selectedBefore) {
+        if(auto* item=visible_items_.value(path))
+            selection->select(item->index(),QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    }
+    if(auto* current=visible_items_.value(currentBefore))
+        selection->setCurrentIndex(current->index(),QItemSelectionModel::NoUpdate);
+    else if(!selection->selectedIndexes().isEmpty())
+        selection->setCurrentIndex(selection->selectedIndexes().first(),QItemSelectionModel::NoUpdate);
+    auto const version=generation_;
+    QTimer::singleShot(0,this,[this,version,folderBefore,sourceBefore,scrollBefore] {
+        if(version==generation_ && folder_==folderBefore && engine_selected_==sourceBefore) {
+            grid_->verticalScrollBar()->setValue(scrollBefore);
+            scheduleThumbnails();
+        }
+    });
+    updateDetails();
 }
 int QtContentBrowser::recordCount() const {
     auto service=assetCatalogApi(engine_selected_);
@@ -988,7 +1055,7 @@ void QtContentBrowser::populateTree() {
         }
         folders_->expandItem(root);
         if(shared==engine_selected_) {
-            if(catalog_ready_) {
+            if(scanState(shared)==ScanState::ready) {
                 // Deleting a folder returns to its nearest surviving parent,
                 // never automatically to the global root.
                 while(!folder_.isEmpty() && !lookup.contains(folder_))
@@ -1027,6 +1094,7 @@ void QtContentBrowser::populateTree() {
     updateBreadcrumb();
 }
 void QtContentBrowser::openFolder(QString const& folder,bool history) {
+    pending_view_selection_.clear();
     bool const moved=folder!=folder_;
     if(moved && !folder.isEmpty()) {
         auto const* record=activeCatalog().find(folder.toUtf8().toStdString());
@@ -1138,6 +1206,7 @@ void QtContentBrowser::openAssetPreview(QString const& virtualPath) {
     openAssetPreviewModal(this,native(root_),record->asset_reference(),record->kind);
 }
 void QtContentBrowser::changeFolder(QString const& folder) {
+    pending_view_selection_.clear();
     folder_=folder;
     for(auto* root:{folders_->topLevelItem(0),folders_->topLevelItem(1)}) {
         if(!root || root->data(0,role_source).toInt()!=(engine_selected_?1:0))
@@ -1394,7 +1463,7 @@ void QtContentBrowser::populateItems() {
         collectionList=asset_collections::load(root_).value(active_collection_);
     QSet<QString> collectionSet;
     for(QString const& path:collectionList)collectionSet.insert(path);
-    auto choice=types_->currentIndex();
+    auto const kindFilter=types_->currentData();
     std::vector<AssetRecord const*> matches;
     auto reader=assetCatalogApi(engine_selected_);
     auto const& records=reader?reader->records():activeCatalog().entries();
@@ -1408,29 +1477,8 @@ void QtContentBrowser::populateItems() {
             if(!matchesQuery)continue;
         } else if(active_collection_.isEmpty() &&
                   parentVirtual(path)!=folder_)continue;
-        if(choice>0 && !rec.directory) {
-            AssetKind desired=AssetKind::other;
-            switch(choice) {
-            case 1:desired=AssetKind::mesh;break;
-            case 2:desired=AssetKind::material;break;
-            case 3:desired=AssetKind::texture;break;
-            case 4:desired=AssetKind::audio;break;
-            case 5:desired=AssetKind::scene;break;
-            case 6:desired=AssetKind::script;break;
-            case 7:desired=AssetKind::animation;break;
-            case 8:desired=AssetKind::shader;break;
-            case 9:desired=AssetKind::other;break;
-            case 15:desired=AssetKind::particle;break;
-            case 16:desired=AssetKind::vehicle;break;
-        case 14:desired=AssetKind::ui_document;break;
-            case 10:desired=AssetKind::prefab;break;
-            case 11:desired=AssetKind::character;break;
-            case 12:desired=AssetKind::material_function;break;
-            case 13:desired=AssetKind::collision;break;
-            default:break;
-            }
-            if(rec.kind!=desired)continue;
-        }
+        if(kindFilter.isValid() && !rec.directory && int(rec.kind)!=kindFilter.toInt())
+            continue;
         matches.push_back(&rec);
     }
     // Sort only visible entries; catalog indices and asset references remain stable.
@@ -1481,13 +1529,15 @@ void QtContentBrowser::populateItems() {
         entries_->appendRow(item);
         visible_items_.insert(path,item);
     }
-    QString status=QString::number(entries_->rowCount())+" items  |  "+
-                   QString::number(records.size())+" indexed";
-    if(activeCatalog().truncated())status+="  |  index limit reached";
-    status_->setText(status);
+    updateCatalogStatus();
     updateBreadcrumb();
     updateDetails();
     scheduleThumbnails();
+}
+void QtContentBrowser::updateCatalogStatus() {
+    QString status=QString("%1 items  |  %2 indexed").arg(entries_->rowCount()).arg(recordCount());
+    if(activeCatalog().truncated())status+="  |  index limit reached";
+    status_->setText(status);
 }
 void QtContentBrowser::scheduleThumbnails() {
     if(entries_->rowCount()==0 || grid_->viewMode()==QListView::ListMode)return;
@@ -1698,8 +1748,8 @@ void QtContentBrowser::updateDetails() {
                 throw std::runtime_error("Invalid character model/rig reference");
             info+="\nCharacter: "+id+"\nModel: "+model+
                   "\nSkeleton: "+skeleton;
-            auto modelFile=activeCatalog().find(model.toUtf8().toStdString());
-            auto rigFile=activeCatalog().find(skeleton.toUtf8().toStdString());
+            auto modelFile=find_asset_reference(activeCatalog(),model.toUtf8().toStdString());
+            auto rigFile=find_asset_reference(activeCatalog(),skeleton.toUtf8().toStdString());
             info+=(modelFile && rigFile)?"\nResources: indexed":
                 "\nResources: model or skeleton missing";
             info+="\nAnimations: "+QString::number(

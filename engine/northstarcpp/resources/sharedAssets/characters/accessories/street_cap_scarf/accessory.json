@@ -1,0 +1,42 @@
+{
+  "schema": "northstar.character.accessory-set.v1",
+  "name": "street_cap_scarf",
+  "slot": "Accessories",
+  "runtimeModel": "characters/accessories/street_cap_scarf/models/street_cap_scarf.ydd",
+  "sourceMeshes": [
+    "h1_002_pwa_hat__headcap",
+    "i1_075_wa_neck__scarf_rogue"
+  ],
+  "materialLibrary": "characters/accessories/street_cap_scarf/materials/appearance.ymat",
+  "textureDictionary": "characters/accessories/street_cap_scarf/textures/appearance.ytd",
+  "nativeJointCount": 71,
+  "components": [
+    "cap_player",
+    "scarf_rogue"
+  ],
+  "vertices": 3557,
+  "triangles": 5276,
+  "sections": 2,
+  "source_materials": {
+    "cap_player": {
+      "setup": "ml_h1_002_ma_hat__headcap",
+      "original_template": "base\\surfaces\\materials\\fabric\\wool\\wool_knit_clean_01_30.mltemplate",
+      "normal": "base\\characters\\garment\\corp_trauma\\unique_trauma\\head\\h1_002_hat__headcap\\textures\\h1_002_ma_hat__headcap_n01.xbm"
+    },
+    "scarf_rogue": {
+      "setup": "ml_i1_075_wa_neck__scarf_rogue",
+      "original_template": "base\\surfaces\\materials\\fabric\\denim\\denim_clean_01_30.mltemplate",
+      "normal": "base\\characters\\main_npc\\rogue\\textures\\i1_004_wa_neck__rogue_scarf_n01.xbm"
+    }
+  },
+  "first_RED4_material_layer": true,
+  "full_mlmask_parity": false,
+  "gpuVisualVerified": false,
+  "files": {
+    "characters/accessories/street_cap_scarf/models/street_cap_scarf.ydd": "f7e8b083f91eaf0cffe85cd93e7969136bb231cb200cff9202da9cb5a2f4931f",
+    "characters/accessories/street_cap_scarf/materials/appearance.ymat.xml": "7ea4db0207bababb2c6b4db95a9404205f666074001c880723438fd8d923650b",
+    "characters/accessories/street_cap_scarf/materials/appearance.ymat": "8df5593da94108758c6147b0d1ba2a9eb9f430bd8c19d1cad23158688eb18a8d",
+    "characters/accessories/street_cap_scarf/textures/appearance.ytd": "463c73baba10c9163c4231fede7a35a1e9dee62ca979d2a9ce8093685f49d934",
+    "characters/accessories/street_cap_scarf/models/street_cap_scarf.skeleton.ymt": "cf2fa19dc37499dd94dbcc139e3924effd4b9db0e000f9e105aefb0e4bea9b91"
+  }
+}

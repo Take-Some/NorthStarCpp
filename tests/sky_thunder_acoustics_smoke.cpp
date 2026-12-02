@@ -31,16 +31,21 @@ int main(){
           last=strike.id; ++generated;
           const double distance=std::hypot(strike.position.x-100.,
                                            strike.position.z-200.);
-          check(distance>449.&&distance<3151.,"Strike location not spatial");
+          check(distance>109.&&distance<321.,"Strike location not spatial");
+          check(!strike.resolved,"Weather must not invent a ground hit");
+          check(strike.origin.y>strike.position.y,
+                "Storm bolt needs a cloud-space origin");
           check(strike.time_seconds>0.,"Strike timestamp missing");
       }
   }
-  check(generated==2,"Two multi-stroke storm cycles should produce two acoustic strikes");
+  check(generated>=2 && generated<=7,"Charge-driven storm must generate bounded irregular events");
+  check(sky.resolve_lightning_strike(last,{sky.lightning_strike().position.x,27.5,sky.lightning_strike().position.z}),"Collision hit should resolve pending strike");
   const auto before=sky.snapshot().lightning_strike.id;
   sky.register_lightning_strike({321.,24.,-440.});
   const auto manual=sky.snapshot().lightning_strike;
   check(manual.id==before+1&&manual.position.x==321.&&manual.position.y==24. &&
-        manual.position.z==-440.,"Authoritative world hit was not preserved");
+        manual.position.z==-440.&&manual.resolved,
+        "Authoritative world hit was not preserved");
   sky.reset();
   check(sky.snapshot().lightning_strike.id==0,"Reset must forget stale strike");
   std::cout<<"PASS SkyThunder: sound travel, wind, auto strike IDs, explicit hit positions\n";

@@ -1,5 +1,6 @@
 // Device subsystem: independent D3D12 implementation.
 #include "renderer_private.hpp"
+#include <d3d12sdklayers.h>
 #include "../shared/fog/height_fog.hpp"
 namespace northstarcpp::render::d3d12::detail {
 RendererState::RendererState(HWND window,bool software):hwnd(window){
@@ -68,6 +69,11 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
             if(gbuffer_debug_mode>=9 && gbuffer_debug_mode<=11 && !gbuffer_v2)
                 throw std::invalid_argument(
                     "GBuffer auxiliary debug requires NORTHSTARCPP_GBUFFER_VERSION=2");
+        }
+        if(std::getenv("NORTHSTARCPP_D3D12_DEBUG")){
+            ComPtr<ID3D12Debug> debug;
+            if(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))){debug->EnableDebugLayer();std::fprintf(stderr,"D3D12 debug enabled\n");}
+            else std::fprintf(stderr,"D3D12 debug unavailable\n");
         }
         check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),"Create DXGI");
         if(software) {
@@ -883,8 +889,13 @@ RendererState::RendererState(HWND window,bool software):hwnd(window){
                 "Map D3D12 render constants");
         };
         make_constant(sky_camera,&sky_camera_data);
-        make_constant(sky_tint,&sky_tint_data);
-        std::memset(sky_tint_data,0,256);
+        auto sky_constants=memory(12800); // SkyTint v4, 256-byte aligned
+        check(device->CreateCommittedResource(&upload,D3D12_HEAP_FLAG_NONE,&sky_constants,
+            D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&sky_tint)),
+            "Create D3D12 sky constants");
+        check(sky_tint->Map(0,nullptr,reinterpret_cast<void**>(&sky_tint_data)),
+            "Map D3D12 sky constants");
+        std::memset(sky_tint_data,0,12800);
         make_constant(hud_camera,&hud_camera_data);
         make_constant(grid_constant_buffer,&grid_constant_data);
         make_constant(grid_previous_buffer,&grid_previous_data);

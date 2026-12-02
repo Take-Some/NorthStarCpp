@@ -16,6 +16,7 @@
         static #lastFlash=0;
         static #lastThunderAt=-100;
         static #lastStrikeId=0;
+        static #seenStrikes=new Set();
         static #lastPropagation=null;
         static #lastListener=null;
         static #pending=[];
@@ -54,6 +55,7 @@
             this.#lastFlash=0;
             this.#lastThunderAt=-100;
             this.#lastStrikeId=0;
+            this.#seenStrikes.clear();
             this.#lastPropagation=null;
             this.#lastListener=null;
             this.#unavailable=false;
@@ -166,8 +168,8 @@
             let wind=null;
             try {
                 const vector=Sky.windAt(listener);
-                if([vector.xMps,vector.yMps,vector.zMps].every(Number.isFinite))
-                    wind={x:vector.xMps,y:vector.yMps,z:vector.zMps};
+                if([vector.xMps,vector.zMps].every(Number.isFinite))
+                    wind={x:vector.xMps,y:Number.isFinite(vector.yMps)?vector.yMps:0,z:vector.zMps};
             }catch(_error){}
             try {
                 const temperatureCelsius=Number.isFinite(state.airTemperatureCelsius)?
@@ -188,8 +190,7 @@
                     gain:.24*(1-this.#clamp(Number(state.interiorInfluence)||0)*.85)
                 });
                 // Keep distinct flashes even if 2 strikes occur close together.
-                if(this.#pending.length>24)
-                    this.#pending.splice(0,this.#pending.length-24);
+                // Do not discard earlier thunder because another cell fired.
                 this.#lastPropagation={
                     strikeId:strike.id,distanceMeters:measured.distanceMeters,
                     soundSpeedMps:measured.speedMetersPerSecond,
@@ -277,11 +278,16 @@
             this.#ambience(this.#wind,windLevel,elapsed);
             this.#ambience(this.#rain,rainLevel,elapsed);
             const listener=this.#listenerPosition(s);
-            const strike=s.lightningStrike;
-            if(strike && Number.isSafeInteger(strike.id) &&
-               strike.id!==this.#lastStrikeId) {
-                this.#lastStrikeId=strike.id;
-                if(strike.id>0)this.#registerThunder(strike,listener,s);
+            const strikes=Array.isArray(s.lightningStrikes)?s.lightningStrikes:[s.lightningStrike];
+            const present=new Set(strikes.filter(Boolean).map(v=>v.id));
+            for(const id of this.#seenStrikes)
+                if(!present.has(id))this.#seenStrikes.delete(id);
+            if(this.#isPoint(listener))for(const strike of strikes) {
+                if(!strike||strike.resolved!==true||!Number.isSafeInteger(strike.id)||
+                   strike.id<=0||this.#seenStrikes.has(strike.id))continue;
+                this.#seenStrikes.add(strike.id);
+                this.#lastStrikeId=Math.max(this.#lastStrikeId,strike.id);
+                this.#registerThunder(strike,listener,s);
             }
             this.#lastFlash=flash;
             for(let i=this.#pending.length-1;i>=0;--i) {

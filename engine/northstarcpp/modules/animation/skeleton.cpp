@@ -229,7 +229,7 @@ Skeleton load_skeleton_from_bytes(std::vector<std::uint8_t> const& nef8)
     std::vector<math::float4x4> globals;
     std::unordered_set<std::string> names;
     for (auto const& node : root) {
-        if (node.first == "<xmlattr>") continue;
+        if (node.first == "<xmlattr>" || node.first == "DeformationDrivers") continue;
         if (node.first == "Anchors") {
             result.eye_height = node.second.get<float>("<xmlattr>.eye_height", result.eye_height);
             continue;
@@ -399,6 +399,32 @@ Skeleton load_skeleton_from_bytes(std::vector<std::uint8_t> const& nef8)
                         result.secondary_palette_constraints.push_back({
                             static_cast<std::uint32_t>(i),head->second,head->second,0.f});
                 }
+        }
+    }
+    // Explicit, source-cooked secondary driver table. Drivers refer only
+    // to the immutable primary animation prefix; no cyclic dependencies.
+    if(auto authored=root.get_child_optional("DeformationDrivers")) {
+        auto const primary=authored->get<std::size_t>("<xmlattr>.primary_count");
+        require(primary>0 && primary<=result.joints.size(),"Invalid deformation primary prefix");
+        std::unordered_set<std::uint32_t> driven;
+        for(auto const& item:*authored) {
+            if(item.first=="<xmlattr>")continue;
+            require(item.first=="Driver","Invalid deformation driver node");
+            auto const& attr=item.second.get_child("<xmlattr>");
+            auto const bone=attr.get<std::uint32_t>("bone");
+            auto const a=attr.get<std::uint32_t>("source_a");
+            auto const b=attr.get<std::uint32_t>("source_b");
+            auto const weight=attr.get<float>("weight");
+            require(bone>=primary && bone<result.joints.size() &&
+                a<primary && b<primary && std::isfinite(weight) &&
+                weight>=0.f && weight<=1.f && driven.insert(bone).second,
+                "Invalid or duplicate deformation driver");
+            auto const existing=std::find_if(result.secondary_palette_constraints.begin(),
+                result.secondary_palette_constraints.end(),
+                [&](auto const& rule){return rule.bone==bone;});
+            require(existing==result.secondary_palette_constraints.end(),
+                "Conflicting deformation driver");
+            result.secondary_palette_constraints.push_back({bone,a,b,weight});
         }
     }
     result.joint_name_order.resize(result.joints.size());
@@ -604,7 +630,7 @@ void SkeletonPose::preserve_unkeyed_and_blend(
 
 void SkeletonPose::set_local_transforms(Skeleton const& rig,
     std::vector<JointTransform> const& locals,
-    std::vector<std::uint8_t> const& keyed) {
+    std::vector<std::uint8_t> const& keyed,bool preserve_keyed) {
     using namespace shared_assets::detail;
     require(locals.size()==local_.size() && keyed.size()==local_.size() &&
             rig.joints.size()==local_.size(),
@@ -615,7 +641,10 @@ void SkeletonPose::set_local_transforms(Skeleton const& rig,
         std::copy(locals.begin(),locals.end(),local_.begin());
     for(auto const& pair:rig.mirrored_helpers)
         if(pair.first<local_.size() && pair.second<local_.size() &&
-           keyed[pair.second])local_[pair.first]=local_[pair.second];
+           keyed[pair.second]&&(!preserve_keyed||!keyed[pair.first])){
+            if(preserve_keyed)local_[pair.first].rotation=local_[pair.second].rotation;
+            else local_[pair.first]=local_[pair.second];
+        }
     evaluate(rig);
     for(auto const& rule:rig.secondary_palette_constraints) {
         if(rule.bone>=palette_.size() || rule.source_a>=palette_.size() ||

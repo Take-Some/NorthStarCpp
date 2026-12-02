@@ -1,13 +1,16 @@
 // Real Win32 Vulkan GPU provider smoke, ABI 5, GPU readback and resizing.
+#include <array>
 #include <northstarcpp/module.h>
 #include <northstarcpp/render_plugin.h>
 #include <northstarcpp/render_ui_api.h>
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_materials_api.h>
+#include <northstarcpp/render_frame_memory_api.h>
 #include <northstarcpp/render_capture_api.h>
 #include <northstarcpp/render_rigid_residency_api.h>
 #include <northstarcpp/render_timing_api.h>
 #include <northstarcpp/render_postfx_api.h>
+#include "render_timing_poll_fixture.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -17,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -48,6 +52,7 @@ int main(int argc,char** argv) {
         dll=nullptr;
     };
     try {
+        if(!stress)REQUIRE(_putenv_s("NORTHSTARCPP_MATERIAL_TIMING","1")==0);
         dll=LoadLibraryW(std::filesystem::u8path(argv[1]).wstring().c_str());
         REQUIRE(dll!=nullptr);
         auto query=reinterpret_cast<NorthStarModuleQuery>(
@@ -80,6 +85,13 @@ int main(int argc,char** argv) {
         REQUIRE(timing&&timing->read);
         REQUIRE(query(NORTHSTARCPP_MODULE_ABI,NORTHSTARCPP_CAPABILITY_RENDER,
             NORTHSTARCPP_RENDER_TIMING_MODULE_ABI)!=nullptr);
+        auto material_timing_module=query(NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_MATERIAL_TIMING_MODULE_ABI);
+        REQUIRE(material_timing_module &&
+                material_timing_module->api_size==sizeof(NorthStarRenderMaterialTimingApi));
+        auto material_timing=static_cast<NorthStarRenderMaterialTimingApi const*>(
+            material_timing_module->api);
+        REQUIRE(material_timing && material_timing->read);
         WNDCLASSW wc{};
         wc.lpfnWndProc=DefWindowProcW;
         wc.hInstance=GetModuleHandleW(nullptr);
@@ -101,6 +113,13 @@ int main(int argc,char** argv) {
             cleanup();
             return unsupported?77:1;
         }
+        NorthStarRenderTimingStats no_frame{};
+        NorthStarMaterialTimingReport no_material_frame{};
+        no_material_frame.struct_size=sizeof(no_material_frame);
+        timing->read(backend,&no_frame);
+        material_timing->read(backend,&no_material_frame);
+        REQUIRE(!no_frame.valid);
+        REQUIRE(!no_material_frame.valid && no_material_frame.struct_size==sizeof(no_material_frame));
         NorthStarRenderTriangleVertex v[]={
             {-1.5f,-1.1f,5.f,0xff4444u},
             { 1.5f,-1.1f,5.f,0x44ff44u},
@@ -114,12 +133,14 @@ int main(int argc,char** argv) {
         frame.camera_near_clip=.1f;
         frame.camera_far_clip=250.f;
         frame.verify_pixels=1;
+        if(!stress)render_frame_timing_poll_fixture(*render,*timing,backend,frame);
         REQUIRE(render->draw(backend,&frame));
         NorthStarRenderCube cube{};
         cube.z=7.f;cube.size=1.7f;cube.rgb=0xffee55u;
         cube.rotation[0]=cube.rotation[4]=cube.rotation[8]=1.f;
         frame.cubes=&cube;frame.count=1;
         REQUIRE(render->draw(backend,&frame));
+        if(!stress)render_timing_poll_fixture(*render,*materials,*material_timing,backend,frame);
         // Occlusion test submits near/far overlapping geometry in BOTH
         // orders. Without a real depth attachment, the second test would
         // be red (far triangle drawn last), which must be rejected.
@@ -179,6 +200,78 @@ int main(int argc,char** argv) {
         auto const& rigid=*static_cast<const NorthStarRenderRigidInstancesApi*>(rigid_module->api);
         auto const& residency=*static_cast<const NorthStarRenderRigidResidencyApi*>(residency_module->api);
         auto const& capture=*static_cast<const NorthStarRenderCaptureApi*>(capture_module->api);
+
+        // Leave the left batch resident while changing the right batch, then
+        // force a range relocation and change the projection with no new input.
+        NorthStarMaterialVertex stream_meshes[2][3]{
+            {{-1.30f,-.55f,3.f,0.f,0.f,-1.f,0.f,1.f},
+             { -.40f,-.55f,3.f,0.f,0.f,-1.f,1.f,1.f},
+             { -.85f, .55f,3.f,0.f,0.f,-1.f,.5f,0.f}},
+            {{ .40f,-.55f,3.f,0.f,0.f,-1.f,0.f,1.f},
+             {1.30f,-.55f,3.f,0.f,0.f,-1.f,1.f,1.f},
+             { .85f, .55f,3.f,0.f,0.f,-1.f,.5f,0.f}}};
+        auto stream_left=near_material;
+        auto stream_right=near_material;
+        stream_left.vertices=stream_meshes[0];
+        stream_right.vertices=stream_meshes[1];
+        stream_right.textures[0]={};
+        stream_right.base_color[0]=1.f;
+        stream_right.base_color[1]=0.f;
+        NorthStarMaterialBatch stream_batches[]{stream_left,stream_right};
+        const auto* memory_module=query(NORTHSTARCPP_MODULE_ABI,
+            NORTHSTARCPP_CAPABILITY_RENDER,NORTHSTARCPP_RENDER_FRAME_MEMORY_MODULE_ABI);
+        REQUIRE(memory_module && memory_module->api);
+        const auto& memory=*static_cast<const NorthStarRenderFrameMemoryApi*>(memory_module->api);
+        NorthStarFrameMemoryCounters stream_counters{};
+        frame.verify_pixels=1;
+        auto sample_stream=[&](float left_x,float right_x) {
+            REQUIRE(capture.request(backend));
+            stream_counters={};
+            auto* previous=memory.exchange(&stream_counters);
+            const auto rendered=render->draw(backend,&frame);
+            memory.exchange(previous);
+            REQUIRE(rendered);
+            std::uint32_t width=0,height=0;
+            REQUIRE(capture.read(backend,nullptr,0,&width,&height));
+            std::vector<std::uint8_t> pixels(std::size_t(width)*height*4u);
+            REQUIRE(capture.read(backend,pixels.data(),
+                static_cast<std::uint32_t>(pixels.size()),&width,&height));
+            const float focal=float(height)/(2.f*std::tan(70.f*3.1415926535f/360.f));
+            auto sample=[&](float x) {
+                const auto px=std::uint32_t(float(width)*.5f+(x/3.f)*focal);
+                const auto offset=(std::size_t(height/2)*width+px)*4u;
+                return std::array<std::uint8_t,3>{pixels[offset],pixels[offset+1],
+                    pixels[offset+2]};
+            };
+            return std::array{sample(left_x),sample(right_x)};
+        };
+        REQUIRE(materials->set_batches(backend,stream_batches,2));
+        auto colors=sample_stream(-.85f,.85f);
+        const auto initial_upload=stream_counters.geometry_copy_bytes;
+        REQUIRE(initial_upload>0);
+        REQUIRE(colors[0][1]>colors[0][0]+40);
+        REQUIRE(colors[1][0]>colors[1][2]+40);
+        stream_batches[1].base_color[0]=0.f;
+        stream_batches[1].base_color[2]=1.f;
+        REQUIRE(materials->set_batches(backend,stream_batches,2));
+        colors=sample_stream(-.85f,.85f);
+        REQUIRE(colors[0][1]>colors[0][0]+40);
+        REQUIRE(colors[1][2]>colors[1][0]+40);
+        REQUIRE(stream_counters.geometry_copy_bytes*2==initial_upload);
+        colors=sample_stream(-.85f,.85f);
+        REQUIRE(stream_counters.geometry_copy_bytes==0);
+        REQUIRE(materials->set_batches(backend,stream_batches+1,1));
+        colors=sample_stream(-.85f,.85f);
+        REQUIRE(colors[0][1]<100);
+        REQUIRE(colors[1][2]>colors[1][0]+40);
+        frame.camera_x=1.7f;
+        colors=sample_stream(-.85f,.85f);
+        REQUIRE(colors[0][2]>colors[0][0]+40);
+        REQUIRE(colors[1][2]+20<colors[0][2]);
+        REQUIRE(stream_counters.geometry_copy_bytes*2==initial_upload);
+        frame.camera_x=0.f;
+        REQUIRE(materials->set_batches(backend,nullptr,0));
+
         NorthStarMaterialVertex local[]{
             {-.42f,-.45f,0.f,0.f,0.f,-1.f,0.f,1.f},
             { .42f,-.45f,0.f,0.f,0.f,-1.f,1.f,1.f},
@@ -303,7 +396,9 @@ int main(int argc,char** argv) {
         REQUIRE(ui->set_rgba(backend,nullptr,0,0,0));
         frame.verify_pixels=1;
         if(stress) {
-            frame.verify_pixels=0;
+            // GPU profile samples must belong to every submitted frame;
+            // normal stress runs keep asynchronous presentation.
+            frame.verify_pixels=gpu_profile?1u:0u;
             std::vector<double> samples;
             samples.reserve(1000);
             for(unsigned i=0;i<1000;++i) {

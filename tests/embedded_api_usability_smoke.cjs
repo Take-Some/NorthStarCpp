@@ -13,14 +13,14 @@ const entities=[
 ];
 const engine={
     ui:{
-        apply:doc=>{sent.push(doc);return null;},
-        setTitle:()=>null
+        documents:{apply:doc=>{sent.push(doc);return null;}},
+        viewport:{setTitle:()=>null}
     },
-    scene:{
+    scene:{entities:{
         objects:(start=0,count=256)=>entities.slice(start,start+count),
         objectCount:()=>entities.length
-    },
-    player:{controlledIndex:()=>0,controlledEntity:()=>"1"}
+    }},
+    player:{controller:{controlledIndex:()=>0,controlledEntity:()=>"1"}}
 };
 const context=vm.createContext({engine});
 for(const relative of ["northstar/bootstrap.js","ui/UI.js"]){
