@@ -32,6 +32,7 @@
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_material_timing_api.h>
 #include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_foliage_api.h>
 #include <northstarcpp/render_material_layers_api.h>
 #include <northstarcpp/render_layer_prewarm_api.h>
 #include <northstarcpp/render_rigid_residency_api.h>
@@ -328,6 +329,10 @@ inline bool valid_api(NorthStarRenderRigidResidencyApi const& api) {
     return api.abi_version==NORTHSTARCPP_RENDER_RIGID_RESIDENCY_ABI &&
         api.struct_size>=sizeof(NorthStarRenderRigidResidencyApi) &&
         api.release_meshes!=nullptr;
+}
+inline bool valid_api(NorthStarRenderFoliageApi const& api) {
+    return api.abi_version==NORTHSTARCPP_RENDER_FOLIAGE_ABI &&
+           api.struct_size>=sizeof(NorthStarRenderFoliageApi) && api.set_frame;
 }
 inline bool valid_api(NorthStarRenderRigidInstancesApi const& api) {
     return api.abi_version==NORTHSTARCPP_RENDER_RIGID_INSTANCES_ABI &&

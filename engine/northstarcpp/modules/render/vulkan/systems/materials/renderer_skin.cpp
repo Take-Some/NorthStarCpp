@@ -36,6 +36,8 @@ void Renderer::set_skinned_material_batches(
     std::uint64_t total_textures=0;
     VkDeviceSize palette_floats=0;
     bool textures_same=count==skinned_sources_.size();
+    MaterialTextureComparisons texture_comparisons(next_material_texture_content_id_,
+        material_texture_comparison_stats(MaterialTextureSubmission::skin));
     bool geometry_same=count==skinned_sources_.size();
     for(std::uint32_t i=0;i<count;++i) {
         const auto& input=batches[i];
@@ -101,7 +103,7 @@ void Renderer::set_skinned_material_batches(
             if(!image.rgba8) {
                 if(image.width||image.height||image.data_bytes)
                     throw std::invalid_argument("Malformed GPU skin texture slot");
-                textures_same &= stage_material_texture(output,previous_material,slot,image);
+                textures_same &= stage_material_texture(output,previous_material,slot,image,&texture_comparisons);
                 continue;
             }
             if(!image.width||!image.height||image.width>4096||
@@ -111,7 +113,7 @@ void Renderer::set_skinned_material_batches(
             total_textures+=image.data_bytes;
             if(total_textures>256u*1024u*1024u)
                 throw std::invalid_argument("GPU skin material texture budget exceeded");
-            textures_same &= stage_material_texture(output,previous_material,slot,image);
+            textures_same &= stage_material_texture(output,previous_material,slot,image,&texture_comparisons);
         }
         total_vertices+=input.vertex_count;
         palette_floats+=source.palette.size();
@@ -122,6 +124,7 @@ void Renderer::set_skinned_material_batches(
         if(next[i].vertices.empty())next[i].vertices.swap(skinned_sources_[i].vertices);
     }
     skinned_sources_=std::move(next);
+    texture_comparisons.commit();
     skin_vertex_count_=total_vertices;
     skin_palette_floats_=palette_floats;
     if(!textures_same)material_textures_dirty_=true;

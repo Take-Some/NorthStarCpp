@@ -10,7 +10,7 @@ struct GpuLight {
     vec4 direction_cone;
 };
 layout(set=0,binding=4,std430) readonly buffer DynamicLighting {
-    vec4 source_count;
+    vec4 source_count; // count, selected sun index+1, authored/Sky ambient present, reserved
     GpuLight sources[];
 } lighting;
 layout(set=0,binding=5,std430) readonly buffer TiledLights {
@@ -167,8 +167,7 @@ vec3 apply_filmic_look(vec3 color,vec2 uv) {
  // Short, opt-in screen-space contact shadow for the directional sun.
  // Only geometry visible in g_depth can occlude; this is NOT a shadow map.
  // Projection matches reconstruct_world() exactly (Vulkan top-left UV).
- float sun_contact_visibility(vec3 world,vec3 normal) {
-     const vec3 sun=normalize(vec3(.45,.82,.35));
+ float sun_contact_visibility(vec3 world,vec3 normal,vec3 sun) {
      if(dot(normal,sun)<=.01)return 1.;
      float cy=cos(params.camera.w),sy=sin(params.camera.w);
      float cp=cos(params.projection.x),sp=sin(params.projection.x);
@@ -400,13 +399,16 @@ void main() {
     // Contact shadows only modulate direct sun, not ambient or emission.
     vec3 sun_direction=weather.sun.xyz;
     float daylight=weather.sun.w;
+    int count=clamp(int(lighting.source_count.x),0,lighting.sources.length());
+    int primary_sun=int(lighting.source_count.y+.5)-1;
+    if(primary_sun<0||primary_sun>=count)primary_sun=-1;
     float sun_visibility=1.;
 #ifdef NS_CSM
-    if(dot(N,sun_direction)>0.001)
+    if(daylight>0. && dot(N,sun_direction)>0.001)
         sun_visibility=csm_visibility(world,N,sun_direction);
 #endif
-    if(mod(floor(params.film_extra.z),2.)>.5 || diagnostic==12)
-        sun_visibility*=sun_contact_visibility(world,N);
+    if(daylight>0. && (mod(floor(params.film_extra.z),2.)>.5 || diagnostic==12))
+        sun_visibility*=sun_contact_visibility(world,N,sun_direction);
     if(dot(N,sun_direction)>0.001 && daylight>0.0)
         sun_visibility*=weather_cloud_visibility(world,sun_direction);
     if(diagnostic==13){out_color=vec4(vec3(sun_visibility),1.);return;}
@@ -416,10 +418,17 @@ void main() {
     }
     float sky_on=mod(floor(params.film_extra.z/4.),2.)>.5?1.:0.;
     float direct_on=mod(floor(params.film_extra.z/8.),2.)>.5?1.:0.;
-    vec3 lit=base.rgb*(.13*sky_on*ambient_occlusion*clamp(auxiliary.r,0.,1.))+surface.rgb;
+    float fallback_ambient=lighting.source_count.z>.5?0.:.13;
+    vec3 sun_radiance=vec3(2.1*daylight);
+    if(primary_sun>=0) {
+        GpuLight src=lighting.sources[primary_sun];
+        // The source already carries Sky time-of-day intensity and color.
+        sun_radiance=src.color_intensity.rgb*src.color_intensity.w;
+    }
+    sun_radiance*=direct_on;
+    vec3 lit=base.rgb*(fallback_ambient*sky_on*ambient_occlusion*clamp(auxiliary.r,0.,1.))+surface.rgb;
     lit+=brdf(base.rgb,N,V,sun_direction,roughness,metallic)*
-         (2.1*sun_visibility*daylight*direct_on);
-    int count=clamp(int(lighting.source_count.x),0,lighting.sources.length());
+         (sun_radiance*sun_visibility);
     if(count>0) {
         uint columns=max(1u,uint(params.mode.y+.5));
         uint rows=max(1u,uint(params.mode.w+.5));
@@ -433,6 +442,7 @@ void main() {
         for(int i=0;i<candidates;++i) {
             uint index=fallback?uint(i):tiled.indices[offset+1u+uint(i)];
             if(index>=uint(count))continue;
+            if(primary_sun>=0 && index==uint(primary_sun))continue;
             GpuLight src=lighting.sources[index];
             float kind=src.direction_cone.w;
             if(kind<=-2.5) {

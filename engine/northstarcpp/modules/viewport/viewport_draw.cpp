@@ -20,6 +20,9 @@
 #include <future>
 #include <thread>
 
+#include "viewport_terrain_splat.hpp"
+#include "viewport_hlod_fallback.hpp"
+
 namespace northstarcpp {
 #include "viewport_endorphin_bindings.inc"
 #include "viewport_endorphin_recovery.inc"
@@ -190,16 +193,22 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
             }
         }
     }
-    if(trace_armament && camera_pose) {
+    static const bool qa_camera=std::getenv("NORTHSTARCPP_QA_CAMERA")!=nullptr;
+    if((trace_armament || qa_camera) && camera_pose) {
         static unsigned camera_frames=0;
         if(camera_frames++<18u || camera_frames%40u==0u)
             northstarcpp::diagnostics::console::logf(
                 "[INFO] [engine.viewport] final_render_eye"
                 " pos=(%.3f,%.3f,%.3f) adjusted=%u"
-                " fov=%.1f near=%.3f\n",
+                " fov=%.1f near=%.3f yaw=%.6f pitch=%.6f"
+                " pawn=%llu view_target=%llu mode=%u\n",
                 camera_pose->position.x,camera_pose->position.y,
                 camera_pose->position.z,unsigned(bool(owner_safe_camera)),
-                camera_pose->fov_y_degrees,camera_pose->near_plane);
+                camera_pose->fov_y_degrees,camera_pose->near_plane,
+                camera_pose->yaw,camera_pose->pitch,
+                static_cast<unsigned long long>(physics?physics->controlled_entity():0),
+                static_cast<unsigned long long>(physics?physics->view_target():0),
+                camera_pose->director_mode?unsigned(*camera_pose->director_mode):unsigned(-1));
     }
     for(auto it=state->native_playback.begin();
         it!=state->native_playback.end();) {
@@ -284,6 +293,18 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     auto& rigid_draws=state->rigid_draw_scratch;
     rigid_draws.clear();
     state->rigid_material_sources.clear();
+    state->foliage_motion_scratch.clear();
+    state->foliage_frame={};
+    state->foliage_frame.delta_seconds=delta;
+    state->foliage_frame.simulation_seconds=static_cast<float>(state->world_wind.seconds);
+    if(localPawnIndex && !gizmo) {
+        auto const& pawn=scene.objects[*localPawnIndex];
+        state->foliage_frame.pawn_entity_id=pawn.node.id;
+        state->foliage_frame.foot[0]=pawn.position.x;
+        state->foliage_frame.foot[1]=pawn.position.y; // authoritative scene pawn origin
+        state->foliage_frame.foot[2]=pawn.position.z;
+        state->foliage_frame.contact_enabled=1u;
+    }
     auto material_vertices=[&](std::string const& ref)
         ->std::vector<NorthStarMaterialVertex>& {
         return state->frame_scratch.material_vertices(ref);
@@ -472,7 +493,12 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
     std::size_t qa_native_unique_checks=0,qa_native_pending_skips=0;
     double qa_native_path_ms=0.;
     std::size_t secondary_motion_budget=8;
+    viewport_detail::HlodOriginalFallback hlod_originals(scene.objects.size());
+    // Reuse the exact actor pipeline for both ordinary visibility and HLOD
+    // recovery: native instances, masked materials, wind, skin and picking.
+    auto draw_actors=[&](bool hlod_fallback_pass) {
     for (auto const i : skeletal_frame.order) {
+        if(hlod_fallback_pass && !hlod_originals.contains(i))continue;
         if(trace_armament &&
            skeletal_frame.attachments.count(scene.objects[i].node.id)) {
             static unsigned trace_count=0;
@@ -494,9 +520,10 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         auto const* view=frame_index.first_person(object.node.id);
         auto const binding=skeletal_frame.attachments.find(object.node.id);
         bool const bone_attached=binding!=skeletal_frame.attachments.end();
-        if (streaming && !view && !bone_attached && i<authored_count &&
-            !scene_world->object_visible(i) &&
-            (selected<0 || i!=static_cast<std::size_t>(selected)))
+        bool const ordinary_draw=!streaming || view || bone_attached ||
+            i>=authored_count || scene_world->object_visible(i) ||
+            (selected>=0 && i==static_cast<std::size_t>(selected));
+        if(!hlod_originals.draw_in_pass(i,ordinary_draw,hlod_fallback_pass))
             continue;
         current_pick_entity=object.node.id;
         if(collect_pick && current_pick_entity &&
@@ -649,6 +676,31 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         auto const equipped=appearance_paths.find(object.node.id);
         std::string appearance_path=equipped==appearance_paths.end()?
             std::string{}:equipped->second;
+        if(appearance_path.empty() && camera_pose) {
+            constexpr char prefix[]="models/wildfrontier/foliage/wild_grass_lod";
+            const auto marker=object.node.asset.find(prefix);
+            if(marker!=std::string::npos && marker+sizeof(prefix)-1<object.node.asset.size()) {
+                const auto digit=object.node.asset[marker+sizeof(prefix)-1];
+                if(digit>='0' && digit<='2') {
+                    const float distance=std::hypot(
+                        object.position.x-camera_pose->position.x,
+                        object.position.z-camera_pose->position.z);
+                    const auto source=static_cast<std::uint8_t>(digit-'0');
+                    auto [it,inserted]=state->grass_lod_state.emplace(object.node.id,source);
+                    auto target=it->second;
+                    if(target==0 && distance>13.f)target=distance>42.f?2u:1u;
+                    else if(target==1) {
+                        if(distance<8.f)target=0;
+                        else if(distance>42.f)target=2;
+                    } else if(target==2 && distance<32.f)target=distance<8.f?0u:1u;
+                    it->second=target;
+                    if(target!=source) {
+                        appearance_path=object.node.asset;
+                        appearance_path[marker+sizeof(prefix)-1]=char('0'+target);
+                    }
+                }
+            }
+        }
         std::string const& resource_path=appearance_path.empty()?
             object.node.asset:appearance_path;
         if(resource_path.empty() && gizmo &&
@@ -912,7 +964,7 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 return &material->second.foliage_wind;
             };
             float foliage_bend_margin=0.f;
-            if(state->world_wind.cloud_speed>0. && !bone_attached) {
+            if(!bone_attached) {
                 if(has_material) {
                     if(auto const* response=foliage_profile_for(*material_ref))
                         foliage_bend_margin=response->max_bend_m;
@@ -921,6 +973,11 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                         if(auto const* response=foliage_profile_for(section.material_reference))
                             foliage_bend_margin=std::max(foliage_bend_margin,response->max_bend_m);
                 }
+            }
+            if(!bone_attached && resource_path.find("wild_grass_lod")!=std::string::npos) {
+                const float scale=std::abs(object.size)*std::max({std::abs(object.node.scale.x),
+                    std::abs(object.node.scale.y),std::abs(object.node.scale.z)});
+                foliage_bend_margin+=.55f*(found->second.maximum.y-found->second.minimum.y)*scale;
             }
             // The original geometry is now decoded/cached. Reject unmoving
             // off-camera sections before animation pose lookup, mesh-specific
@@ -2206,19 +2263,19 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                 // geometry: doing so freezes the first sampled pose, making
                 // locomoting NPCs slide even though YCD advances correctly.
                 render::weather::FoliageWindDeformer foliage;
-                if(state->world_wind.cloud_speed>0. && !bone_attached &&
-                   rig_it==state->cached_native_skins.end()) {
+                if(!bone_attached && rig_it==state->cached_native_skins.end()) {
                     if(auto const* response=foliage_profile_for(material)) {
                         if(!foliage_wind)foliage_wind=state->world_wind.at(position.x,position.y,position.z);
                         foliage=render::weather::make_foliage_wind_deformer(
                             *response,*foliage_wind,state->world_wind.seconds,mesh,cube,position);
                     }
                 }
-                const bool moving_foliage=foliage.inverse_height>0.f;
-                if(!moving_foliage && selected_mesh==&found->second &&
+                const bool moving_foliage=foliage.inverse_height>0.f &&
+                    std::hypot(foliage.bend.x,foliage.bend.y,foliage.bend.z)>.00001f;
+                if(selected_mesh==&found->second &&
                    !gpu_skin_pose && !fps_skin_mask && !collect_pick && !gizmo &&
                    state->try_stage_rigid_section(resource_path,mesh,material,begin,count,
-                       object.node.id,cube,position,object.size))
+                       object.node.id,cube,position,object.size,foliage))
                     return;
                 if(!material.empty()) {
                     if(!state->material_api && !state->material_api_v2)
@@ -2404,6 +2461,8 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         if(collect_pick)pick_cube_entities.push_back(current_pick_entity);
         ++state->asset_stats.cube_proxies;
     }
+    };
+    draw_actors(false);
 
     const auto qa_r2=qa_render_breakdown?RenderClock::now():qa_r1;
     if (fps) focus = fps->eye(scene);
@@ -2414,12 +2473,25 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
         RenderClock::now():qa_r2;
     diagnostics::FrameProfileScope::record_hlod_current(
         hlod_preload.started,hlod_preload.deferred);
-    // Two-level runtime HLOD prefers cached merged static geometry; unresolved
-    // source assets retain the old conservative AABB. ECS/physics stay intact.
+    // HLOD substitutes geometry only when a complete supported mesh fits the
+    // current frame. Failed proxies restore their original actors below;
+    // their aggregate bounds must never become opaque world geometry.
+    std::size_t hlod_fallback_clusters=0,hlod_shading_fallbacks=0;
+    std::size_t hlod_unbakeable_fallbacks=0,hlod_budget_fallbacks=0;
     if (streaming) {
         for (auto const& proxy:scene_world->hlod_proxies()) {
-            // Build one true material-aware mesh per static cluster, cached
-            // across camera-only frames. Absent source/skinning = old AABB.
+            bool original_shading=false;
+            auto needs_original_material=[&](std::string const& material) {
+                if(material.empty())return false;
+                auto const found=state->cached_materials.find(material);
+                // A cold material must first resolve through the original
+                // actor path; guessing opaque would bypass alpha/wind rules.
+                if(found==state->cached_materials.end())return true;
+                bool const preserve=viewport_detail::hlod_needs_original_shading(
+                    found->second.blend_mode,found->second.foliage_wind.active());
+                original_shading|=preserve;
+                return preserve;
+            };
             auto const* baked=viewport_detail::resolve_hlod_mesh(
                 scene,proxy,state->cached_meshes,state->cached_hlod_meshes,
                 [&](std::uint64_t id) -> std::string {
@@ -2427,9 +2499,16 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     return value?*value:std::string{};
                 },
                 [&](std::string const& ref,std::uint64_t id) {
-                    return state->cached_native_skins.count(ref)>0 ||
-                           state->hlod_unbakeable_assets.count(ref)>0 ||
-                           skeletal_frame.attachments.count(id)>0;
+                    if(state->cached_native_skins.count(ref)>0 ||
+                       state->hlod_unbakeable_assets.count(ref)>0 ||
+                       skeletal_frame.attachments.count(id)>0)return true;
+                    if(auto const* material=frame_index.material(id))
+                        return needs_original_material(*material);
+                    auto const source=state->cached_meshes.find(ref);
+                    if(source==state->cached_meshes.end())return true;
+                    for(auto const& section:source->second.sections)
+                        if(needs_original_material(section.material_reference))return true;
+                    return false;
                 },reinterpret_cast<std::uintptr_t>(scene_world));
             if(baked && (state->triangle_api || state->material_api ||
                          state->material_api_v2)) {
@@ -2470,18 +2549,22 @@ void Viewport::draw(Scene const& scene, int selected, bool verify_pixels, Physic
                     continue;
                 }
             }
-            if (cubes.size()>=max_scene_objects) break;
-            NorthStarRenderCube lod{};
-            lod.x=proxy.center.x;
-            lod.y=proxy.center.y-0.5f; // provider adds size*0.5 to Y
-            lod.z=proxy.center.z;
-            lod.size=1.f;
-            lod.rgb=proxy.color;
-            lod.rotation[0]=std::max(0.04f,proxy.half_extent.x*2.f);
-            lod.rotation[4]=std::max(0.04f,proxy.half_extent.y*2.f);
-            lod.rotation[8]=std::max(0.04f,proxy.half_extent.z*2.f);
-            cubes.push_back(lod);
+            hlod_originals.restore(proxy.members);
+            ++hlod_fallback_clusters;
+            if(original_shading)++hlod_shading_fallbacks;
+            else if(!baked)++hlod_unbakeable_fallbacks;
+            else ++hlod_budget_fallbacks;
         }
+    }
+    if(hlod_originals.size())draw_actors(true);
+    if(hlod_fallback_clusters) {
+        static unsigned fallback_reports=0;
+        if(fallback_reports++<3u || fallback_reports%120u==0u)
+            northstarcpp::diagnostics::console::logf(
+                "[INFO] [engine.hlod] original_fallback clusters=%zu members=%zu"
+                " shading=%zu unbakeable=%zu frame_budget=%zu opaque_aabb=0\n",
+                hlod_fallback_clusters,hlod_originals.size(),hlod_shading_fallbacks,
+                hlod_unbakeable_fallbacks,hlod_budget_fallbacks);
     }
     const auto qa_hlod_complete=qa_render_breakdown?RenderClock::now():qa_r2;
     // In-editor streaming visualization. Render 3D cell AABB edges through

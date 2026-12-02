@@ -66,6 +66,11 @@ struct TerrainChunk {
     std::vector<std::array<float,4>> surface_weights; // authored 4-way splat mask
     std::array<TerrainRenderSection,4> render_sections{};
     std::uint32_t section_count=1;
+    // LOD-independent weight grid, including shared chunk edges.
+    std::uint32_t splat_quads=0;
+    float splat_u=0.f,splat_v=0.f,splat_uv_span=0.f;
+    std::uint64_t splat_hash=0;
+    std::vector<std::array<std::uint8_t,4>> splat_grid;
 };
 struct TerrainDelta {
     std::vector<ChunkKey> evicted;

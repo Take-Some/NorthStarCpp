@@ -5,10 +5,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define NORTHSTARCPP_RENDER_SKY_ABI 2u
-#define NORTHSTARCPP_RENDER_SKY_MODULE_ABI 0x534b5902u
-#define NORTHSTARCPP_RENDER_SKY_FRAME_ABI 1u
-#define NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI 0x534b4601u
+#define NORTHSTARCPP_RENDER_SKY_ABI 4u
+#define NORTHSTARCPP_RENDER_SKY_MODULE_ABI 0x534b5904u
+#define NORTHSTARCPP_RENDER_SKY_FRAME_ABI 3u
+#define NORTHSTARCPP_RENDER_SKY_FRAME_MODULE_ABI 0x534b4603u
+#define NORTHSTARCPP_GPU_ATMOSPHERE_FEATURES 256u
+#define NORTHSTARCPP_GPU_LIGHTNING_SOURCES 256u
 
 typedef struct NorthStarGpuSkyUniforms {
     float sun_direction[4];    // xyz unit vector, w authored aerial fog density
@@ -20,6 +22,14 @@ typedef struct NorthStarGpuSkyUniforms {
     // volumetric density. Older providers can consume the first 80 bytes.
     float camera_world[4];    // xyz metres (GPU provider supplies); w=convective cloud profile [0,1]
     float wind_world[4];      // ABI v2: accumulated wind X/Z in km, speed m/s, gust
+    float lightning_origin[4]; // legacy primary source
+    // ABI v4. 256 authored features, plus independently active light sources.
+    // Geometry: centre XZ km, reciprocal radii (cell) or normal/width (front).
+    // Weather: coverage, convection, rain, signed strength (front negative).
+    float spatial_meta[4]; // feature count, light count, background coverage, convection
+    float spatial_geometry[NORTHSTARCPP_GPU_ATMOSPHERE_FEATURES][4];
+    float spatial_weather[NORTHSTARCPP_GPU_ATMOSPHERE_FEATURES][4];
+    float lightning_sources[NORTHSTARCPP_GPU_LIGHTNING_SOURCES][4];
 } NorthStarGpuSkyUniforms;
 
 typedef struct NorthStarRenderSkyApi {

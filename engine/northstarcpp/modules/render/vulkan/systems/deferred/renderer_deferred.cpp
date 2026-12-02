@@ -767,7 +767,8 @@ void Renderer::record_deferred_forward(VkCommandBuffer cmd,std::uint32_t image) 
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                 material_pipeline_layout_,1,1,&csm_descriptor_set_,0,nullptr);
         for(auto const& batch:material_draws_) {
-            if(batch.blend_mode<2)continue;
+            if(batch.blend_mode<2 || batch.source_index>=material_sources_.size() ||
+               material_sources_[batch.source_index].shading_model==6u)continue;
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,batch.pipeline);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                 material_pipeline_layout_,0,1,&batch.textures,0,nullptr);
@@ -775,6 +776,9 @@ void Renderer::record_deferred_forward(VkCommandBuffer cmd,std::uint32_t image) 
         }
     }
     vkCmdEndRendering(cmd);
+    if(has_water_materials())record_water_pass(cmd,
+        hdr_enabled_?hdr_scene_image_:images_.at(image),
+        hdr_enabled_?hdr_scene_view_:image_views_.at(image));
 }
 
 

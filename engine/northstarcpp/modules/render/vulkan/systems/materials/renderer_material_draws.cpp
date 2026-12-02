@@ -1,183 +1,291 @@
 #include "renderer_private.hpp"
+#include "renderer_material_cpu_profile.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstring>
+#include <type_traits>
 #include <stdexcept>
 
 namespace northstarcpp::render::vulkan {
+namespace {
 
-void Renderer::prepare_material_draws(const FrameProjection& projection) {
-    material_frame_vertices_.clear();
+std::array<float,4> vertex_parameters(const MaterialSource& batch) {
+    unsigned slots=0;
+    for(std::size_t slot=0;slot<batch.textures.size();++slot)
+        if(!batch.textures[slot].empty())slots|=1u<<slot;
+    const auto cutoff=static_cast<std::uint32_t>(
+        std::lround(std::clamp(batch.alpha_cutoff,0.f,1.f)*255.f));
+    const auto flags=slots |
+        (batch.blend_mode==1?1u<<5u:0u) |
+        (cutoff<<6u) |
+        (batch.shading_model<<14u);
+    return {batch.metallic,batch.roughness,batch.unlit?1.f:0.f,float(flags)};
+}
+
+MaterialClipVertex project_vertex(const FrameProjection& projection,
+                                 const NorthStarMaterialVertex& vertex,
+                                 const std::array<float,4>& tint,
+                                 const std::array<float,4>& params,
+                                 bool sky) noexcept {
+    const auto clip=projection.project(vertex.x,vertex.y,vertex.z,sky);
+    return {{clip.x,clip.y,clip.z,clip.w},
+            {vertex.u,vertex.v},{vertex.nx,vertex.ny,vertex.nz},
+            {tint[0],tint[1],tint[2],tint[3]},
+            {params[0],params[1],params[2],params[3]},
+            {vertex.x,vertex.y,vertex.z}};
+}
+
+void append_gpu_sky(std::vector<MaterialClipVertex>& vertices,
+                    const FrameProjection& projection, const MaterialSource& batch) {
+    constexpr std::array<std::array<float,2>,6> corners{{
+        {{-1.f,-1.f}},{{-1.f,1.f}},{{1.f,-1.f}},
+        {{1.f,-1.f}},{{-1.f,1.f}},{{1.f,1.f}}
+    }};
+    for(const auto& xy:corners) {
+        MaterialClipVertex out{};
+        out.clip[0]=xy[0];out.clip[1]=xy[1];
+        out.clip[2]=.9999f;out.clip[3]=1.f;
+        // Vulkan's positive viewport height makes clip Y point down.
+        const float right=xy[0]*projection.aspect/projection.factor;
+        const float vertical=-xy[1]/projection.factor;
+        const float forward=projection.cp-vertical*projection.sp;
+        out.world[0]=right*projection.cy+forward*projection.sy;
+        out.world[1]=vertical*projection.cp+projection.sp;
+        out.world[2]=-right*projection.sy+forward*projection.cy;
+        out.uv[0]=xy[0]*.5f+.5f;
+        out.uv[1]=xy[1]*.5f+.5f;
+        // Supply the camera origin for stationary world-space cloud patterns.
+        std::copy(projection.eye.begin(),projection.eye.end(),out.normal);
+        std::copy(batch.tint.begin(),batch.tint.end(),out.tint);
+        out.params[2]=1.f;
+        vertices.push_back(out);
+    }
+}
+
+template<std::size_t N>
+void interpolate(float (&out)[N], const float (&a)[N], const float (&b)[N], float t) {
+    for(std::size_t i=0;i<N;++i)out[i]=a[i]+(b[i]-a[i])*t;
+}
+
+MaterialClipVertex interpolate_vertex(const MaterialClipVertex& a,
+                                      const MaterialClipVertex& b,float t) {
+    MaterialClipVertex out;
+    interpolate(out.clip,a.clip,b.clip,t);
+    interpolate(out.uv,a.uv,b.uv,t);
+    interpolate(out.normal,a.normal,b.normal,t);
+    interpolate(out.tint,a.tint,b.tint,t);
+    interpolate(out.params,a.params,b.params,t);
+    interpolate(out.world,a.world,b.world,t);
+    return out;
+}
+
+void append_sky_dome(std::vector<MaterialClipVertex>& vertices,
+                     const FrameProjection& projection, const MaterialSource& batch) {
+    // Clip camera-relative triangles before perspective division while
+    // retaining the authored UVs and keeping the sky at background depth.
+    const auto params=vertex_parameters(batch);
+    const float clip_near=projection.near_clip*1.001f;
+    for(std::size_t i=0;i+2<batch.vertices.size();i+=3) {
+        std::array<MaterialClipVertex,3> triangle;
+        for(std::size_t j=0;j<triangle.size();++j)
+            triangle[j]=project_vertex(projection,batch.vertices[i+j],batch.tint,params,true);
+
+        std::array<MaterialClipVertex,4> clipped;
+        unsigned count=0;
+        const auto* a=&triangle.back();
+        for(const auto& b:triangle) {
+            const bool a_inside=a->clip[3]>clip_near;
+            const bool b_inside=b.clip[3]>clip_near;
+            if(a_inside!=b_inside) {
+                const float t=(clip_near-a->clip[3])/(b.clip[3]-a->clip[3]);
+                clipped[count++]=interpolate_vertex(*a,b,std::clamp(t,0.f,1.f));
+            }
+            if(b_inside)clipped[count++]=b;
+            a=&b;
+        }
+        for(unsigned j=1;j+1<count;++j) {
+            vertices.push_back(clipped[0]);
+            vertices.push_back(clipped[j]);
+            vertices.push_back(clipped[j+1]);
+        }
+    }
+}
+
+} // namespace
+
+void Renderer::mark_material_vertices_dirty(std::size_t first,std::size_t end) {
+    if(first==end)return;
+    if(!material_upload_ranges_.empty() && material_upload_ranges_.back().end==first)
+        material_upload_ranges_.back().end=end;
+    else
+        material_upload_ranges_.push_back({first,end});
+}
+
+void Renderer::prepare_material_draws(const FrameProjection& projection,bool reuse_vertices) {
+    const bool previous_alpha_valid=translucent_cache_valid_;
+    translucent_cache_valid_=false; // An interrupted preparation cannot reuse partial output.
     material_draws_.clear();
+    material_upload_ranges_.clear();
     translucent_vertices_scratch_.clear();
-    if(material_sources_.empty())return;
-    const float near_clip=projection.near_clip;
+    translucent_source_keys_scratch_.clear();
+    if(!reuse_vertices)material_frame_vertices_.clear();
+    projected_material_ranges_.resize(material_sources_.size());
+
+    const auto max_vertices=max_material_vertex_bytes_/sizeof(MaterialClipVertex);
+    // Resolve every alpha input before overwriting any of the preceding frame's
+    // sorted tail. Opaque pose changes do not participate in this cache key.
     for(std::size_t index=0;index<material_sources_.size();++index) {
-        auto const& batch=material_sources_[index];
-        const bool sky=(index==material_sky_index_);
+        const auto& batch=material_sources_[index];
+        const bool sky=index==material_sky_index_;
+        const bool gpu_sky=sky && gpu_sky_uniforms_.flags[0]>.5f;
         MaterialDraw draw{};
         draw.source_index=static_cast<std::uint32_t>(index);
         draw.is_sky=sky;
         draw.textures=material_sets_.at(index);
         draw.blend_mode=batch.blend_mode;
-        auto& vertices=draw.blend_mode>=2u ?
-            translucent_vertices_scratch_ : material_frame_vertices_;
-        draw.first=static_cast<std::uint32_t>(vertices.size());
-        // Render-provider-owned PSO override is looked up by explicit material ID.
-        if(index<material_references_.size()) {
-            auto it=hot_materials_.find(material_references_[index]);
-            if(it!=hot_materials_.end() && it->second.installed_forward &&
-               it->second.blend_mode==batch.blend_mode) {
-                draw.pipeline=it->second.installed_forward;
-                if(deferred_enabled_ && batch.blend_mode<2)
-                    draw.gbuffer_pipeline=it->second.installed_gbuffer;
+        const bool water_temporal=batch.shading_model==6u && batch.blend_mode>=2u &&
+            water_history_views_[0]!=VK_NULL_HANDLE;
+
+        // The dedicated water MRT signature must use its matching variant.
+        if(!water_temporal && index<material_references_.size()) {
+            const auto hot=hot_materials_.find(material_references_[index]);
+            if(hot!=hot_materials_.end() && hot->second.installed_forward &&
+               hot->second.blend_mode==batch.blend_mode) {
+                draw.pipeline=hot->second.installed_forward;
+                draw.gbuffer_pipeline=hot->second.installed_gbuffer;
             }
         }
-        if(!draw.pipeline)draw.pipeline=material_graph_pipeline(
-            (sky && gpu_sky_uniforms_.flags[0]>.5f)?
-                std::string("#define NS_GPU_SKY 1\n"):
-                batch.variant_prefix,batch.blend_mode);
-        if(deferred_enabled_ && batch.blend_mode<2)
-            if(!draw.gbuffer_pipeline)draw.gbuffer_pipeline=material_graph_pipeline(
-                (sky && gpu_sky_uniforms_.flags[0]>.5f)?
-                    std::string("#define NS_GPU_SKY 1\n"):
-                    batch.variant_prefix,batch.blend_mode,true);
-        // GPU sky is a fullscreen background surface, not a physical mesh.
-        // Dropping triangles whose vertices cross the near plane caused holes
-        // that appeared/disappeared as the camera rotated. Six screen-space
-        // vertices provide complete coverage at far depth, independently of
-        // authored skydome size, winding or proximity to the camera.
-        if(sky && gpu_sky_uniforms_.flags[0]>.5f) {
-            constexpr std::array<std::array<float,2>,6> corners{{
-                {{-1.f,-1.f}},{{-1.f,1.f}},{{1.f,-1.f}},
-                {{1.f,-1.f}},{{-1.f,1.f}},{{1.f,1.f}}
-            }};
-            for(auto const& xy:corners) {
-                MaterialClipVertex out{};
-                out.clip[0]=xy[0];out.clip[1]=xy[1];
-                out.clip[2]=.9999f;out.clip[3]=1.f;
-                // Screen x/y -> camera-space ray -> world ray. Vulkan's
-                // viewport has positive height and clip Y points down here.
-                const float right=xy[0]*projection.aspect/projection.factor;
-                const float vertical=-xy[1]/projection.factor;
-                const float forward=projection.cp-vertical*projection.sp;
-                const float up=vertical*projection.cp+projection.sp;
-                out.world[0]=right*projection.cy+forward*projection.sy;
-                out.world[1]=up;
-                out.world[2]=-right*projection.sy+forward*projection.cy;
-                out.uv[0]=xy[0]*.5f+.5f;
-                out.uv[1]=xy[1]*.5f+.5f;
-                // Sky-only interpolation channel: camera world origin.
-                // The fragment shader uses it to keep 3D cloud patterns
-                // stationary when the player traverses the scene.
-                std::copy(projection.eye.begin(),projection.eye.end(),out.normal);
-                std::memcpy(out.tint,batch.tint.data(),sizeof(out.tint));
-                out.params[2]=1.f;
-                vertices.push_back(out);
-            }
-            draw.count=6;
-            material_draws_.push_back(draw);
-            continue;
+        static const std::string gpu_sky_variant="#define NS_GPU_SKY 1\n";
+        auto variant=gpu_sky ? gpu_sky_variant : batch.variant_prefix;
+        if(water_temporal)variant="#define NS_WATER_TEMPORAL 1\n"+variant;
+        if(!draw.pipeline)
+            draw.pipeline=material_graph_pipeline(variant,batch.blend_mode);
+        if(deferred_enabled_ && batch.blend_mode<2 && !draw.gbuffer_pipeline)
+            draw.gbuffer_pipeline=material_graph_pipeline(variant,batch.blend_mode,true);
+        material_draws_.push_back(draw);
+        if(batch.blend_mode==2u) {
+            translucent_source_keys_scratch_.push_back({draw.source_index,
+                batch.vertex_revision,batch.vertices.size(),draw.pipeline,draw.gbuffer_pipeline,
+                draw.textures,batch.tint,vertex_parameters(batch),draw.is_sky});
         }
-        unsigned slots=0;
-        for(unsigned slot=0;slot<NORTHSTARCPP_RENDER_MATERIAL_TEXTURE_SLOTS;++slot)
-            if(!batch.textures[slot].empty())slots|=1u<<slot;
-        if(!sky) {
-            // Immutable-count, contiguous transform; avoid per-triangle inserts.
-            auto const first=vertices.size(),count=batch.vertices.size();
-            auto const max=max_material_vertex_bytes_/sizeof(MaterialClipVertex);
-            if(first>max || count>max-first)throw std::runtime_error("Vulkan material vertex overflow");
-            vertices.resize(first+count);
-            for(std::size_t k=0;k<count;++k) {
-                auto const& v=batch.vertices[k];
-                auto& out=vertices[first+k];
-                auto const c=projection.project(v.x,v.y,v.z,false);
-                out.clip[0]=c.x;out.clip[1]=c.y;out.clip[2]=c.z;out.clip[3]=c.w;
-                out.uv[0]=v.u;out.uv[1]=v.v;
-                out.normal[0]=v.nx;out.normal[1]=v.ny;out.normal[2]=v.nz;
-                std::memcpy(out.tint,batch.tint.data(),sizeof(out.tint));
-                out.params[0]=batch.metallic;out.params[1]=batch.roughness;
-                out.params[2]=batch.unlit?1.f:0.f;
-                out.params[3]=static_cast<float>(slots);
-                out.world[0]=v.x;out.world[1]=v.y;out.world[2]=v.z;
-            }
-            draw.count=static_cast<std::uint32_t>(count);
-            if(draw.count)material_draws_.push_back(draw);
-            continue;
-        }
-        for(std::size_t i=0;i+2<batch.vertices.size();i+=3) {
-            MaterialClipVertex tri[3]{};
-            // Non-sky triangles require primitive, not per-vertex, clipping.
-            for(unsigned j=0;j<3;++j) {
-                auto const& v=batch.vertices[i+j];
-                auto const clip=projection.project(v.x,v.y,v.z,sky);
-                auto& out=tri[j];
-                out.clip[0]=clip.x;
-                out.clip[1]=clip.y;
-                out.clip[2]=clip.z;
-                out.clip[3]=clip.w;
-                out.uv[0]=v.u;out.uv[1]=v.v;
-                out.normal[0]=v.nx;out.normal[1]=v.ny;out.normal[2]=v.nz;
-                std::memcpy(out.tint,batch.tint.data(),sizeof(out.tint));
-                out.params[0]=batch.metallic;out.params[1]=batch.roughness;
-                out.params[2]=batch.unlit?1.f:0.f;
-                out.params[3]=static_cast<float>(slots);
-                out.world[0]=v.x;out.world[1]=v.y;out.world[2]=v.z;
-            }
-            if(sky) {
-                // Source YDD UVs and geometry must remain intact. Clip the
-                // view-space polygon against Vulkan's positive near plane,
-                // interpolating its attributes before perspective division.
-                // The far depth is constant, so sky never occludes geometry.
-                auto interpolate=[](MaterialClipVertex const& a,
-                                    MaterialClipVertex const& b,float t) {
-                    MaterialClipVertex out{};
-                    for(int k=0;k<4;++k) {
-                        out.clip[k]=a.clip[k]+(b.clip[k]-a.clip[k])*t;
-                        out.tint[k]=a.tint[k]+(b.tint[k]-a.tint[k])*t;
-                        out.params[k]=a.params[k]+(b.params[k]-a.params[k])*t;
-                    }
-                    for(int k=0;k<2;++k)
-                        out.uv[k]=a.uv[k]+(b.uv[k]-a.uv[k])*t;
-                    for(int k=0;k<3;++k) {
-                        out.normal[k]=a.normal[k]+
-                            (b.normal[k]-a.normal[k])*t;
-                        out.world[k]=a.world[k]+(b.world[k]-a.world[k])*t;
-                    }
-                    return out;
-                };
-                std::array<MaterialClipVertex,5> clipped{};
-                unsigned count=0;
-                constexpr unsigned triangle_vertices=3;
-                for(unsigned j=0;j<triangle_vertices;++j) {
-                    auto const& a=tri[(j+triangle_vertices-1)%triangle_vertices];
-                    auto const& b=tri[j];
-                    bool a_inside=a.clip[3]>near_clip*1.001f;
-                    bool b_inside=b.clip[3]>near_clip*1.001f;
-                    if(a_inside!=b_inside) {
-                        float t=(near_clip*1.001f-a.clip[3])/
-                            (b.clip[3]-a.clip[3]);
-                        clipped[count++]=interpolate(a,b,std::clamp(t,0.f,1.f));
-                    }
-                    if(b_inside)clipped[count++]=b;
-                }
-                for(unsigned j=1;j+1<count;++j) {
-                    vertices.push_back(clipped[0]);
-                    vertices.push_back(clipped[j]);
-                    vertices.push_back(clipped[j+1]);
-                }
-            } else
-                vertices.insert(vertices.end(),
-                                                 tri,tri+3);
-        }
-        draw.count=static_cast<std::uint32_t>(vertices.size())-
-                   draw.first;
-        if(draw.count)material_draws_.push_back(draw);
     }
-    if (!translucent_vertices_scratch_.empty())
-        append_translucent_material_draws();
+    const bool retain_alpha=previous_alpha_valid && reuse_vertices &&
+        translucent_cache_pipeline_revision_==material_pipeline_revision_ &&
+        translucent_source_keys_scratch_==translucent_cache_sources_ &&
+        translucent_cache_first_<=material_frame_vertices_.size() &&
+        translucent_cache_count_<=material_frame_vertices_.size()-translucent_cache_first_;
+    bool alpha_displaced=false;
+    auto prepare_direct_write=[&](std::size_t first,std::size_t end) {
+        if(retain_alpha && !alpha_displaced && first<translucent_cache_first_+translucent_cache_count_ &&
+           end>translucent_cache_first_) {
+            // Prefix growth can overlap the old tail. Save it before the first
+            // overlapping write; unchanged prefix sizes require no extra copy.
+            const auto begin=material_frame_vertices_.begin()+translucent_cache_first_;
+            translucent_vertices_scratch_.assign(begin,begin+translucent_cache_count_);
+            alpha_displaced=true;
+        }
+        if(material_frame_vertices_.size()<end)material_frame_vertices_.resize(end);
+    };
+
+    std::size_t direct_end=0,draw_count=0;
+    for(std::size_t index=0;index<material_sources_.size();++index) {
+        const auto& batch=material_sources_[index];
+        auto& cached=projected_material_ranges_[index];
+        auto draw=material_draws_[index];
+        const bool sorted_alpha=batch.blend_mode==2u;
+        if(retain_alpha && sorted_alpha) {cached={};continue;}
+        auto& vertices=sorted_alpha ? translucent_vertices_scratch_ : material_frame_vertices_;
+        const std::size_t first=sorted_alpha ? vertices.size() : direct_end;
+        draw.first=static_cast<std::uint32_t>(first);
+        std::size_t end=first;
+        if(draw.is_sky) {
+            // Never truncate the retained alpha tail to append the sky.
+            material_sky_vertices_scratch_.clear();
+            if(gpu_sky_uniforms_.flags[0]>.5f)
+                append_gpu_sky(material_sky_vertices_scratch_,projection,batch);
+            else append_sky_dome(material_sky_vertices_scratch_,projection,batch);
+            if(first>max_vertices || material_sky_vertices_scratch_.size()>max_vertices-first)
+                throw std::runtime_error("Vulkan material sky vertex overflow");
+            end=first+material_sky_vertices_scratch_.size();
+            if(sorted_alpha) {if(vertices.size()<end)vertices.resize(end);}
+            else prepare_direct_write(first,end);
+            std::copy(material_sky_vertices_scratch_.begin(),material_sky_vertices_scratch_.end(),
+                      vertices.begin()+first);
+            cached={};
+        } else {
+            const auto count=batch.vertices.size();
+            if(first>max_vertices || count>max_vertices-first)
+                throw std::runtime_error("Vulkan material vertex overflow");
+            end=first+count;
+            const bool retained=reuse_vertices && !sorted_alpha &&
+                cached.revision==batch.vertex_revision &&
+                cached.first==first && cached.count==count;
+            if(!retained) {
+                if(sorted_alpha) {if(vertices.size()<end)vertices.resize(end);}
+                else prepare_direct_write(first,end);
+                const auto params=vertex_parameters(batch);
+                MaterialCpuTimer project_timer(sorted_alpha?MaterialCpuPhase::alpha_project:
+                    MaterialCpuPhase::opaque_project,0,count);
+                std::transform(batch.vertices.begin(),batch.vertices.end(),vertices.begin()+first,
+                    [&](const auto& vertex) {
+                        return project_vertex(projection,vertex,batch.tint,params,false);
+                    });
+            }
+            cached=sorted_alpha ? ProjectedMaterialRange{} :
+                ProjectedMaterialRange{batch.vertex_revision,first,count};
+            if(!sorted_alpha && !retained)mark_material_vertices_dirty(first,end);
+        }
+        if(!sorted_alpha) {
+            direct_end=end;
+            if(draw.is_sky)mark_material_vertices_dirty(first,end);
+        }
+        draw.count=static_cast<std::uint32_t>(end-first);
+        if(draw.count)material_draws_[draw_count++]=draw;
+    }
+    material_draws_.resize(draw_count);
+
+    if(retain_alpha) {
+        auto& profile=material_cpu_profile();
+        if(profile.enabled)profile.alpha_reused_vertices+=translucent_cache_count_;
+        if(direct_end>max_vertices || translucent_cache_count_>max_vertices-direct_end)
+            throw std::runtime_error("Vulkan retained alpha vertex overflow");
+        const auto required=direct_end+translucent_cache_count_;
+        if(material_frame_vertices_.size()<required)material_frame_vertices_.resize(required);
+        if(alpha_displaced) {
+            std::copy(translucent_vertices_scratch_.begin(),translucent_vertices_scratch_.end(),
+                      material_frame_vertices_.begin()+direct_end);
+        } else if(direct_end!=translucent_cache_first_) {
+            static_assert(std::is_trivially_copyable_v<MaterialClipVertex>);
+            std::memmove(material_frame_vertices_.data()+direct_end,
+                material_frame_vertices_.data()+translucent_cache_first_,
+                translucent_cache_count_*sizeof(MaterialClipVertex));
+        }
+        material_frame_vertices_.resize(required);
+        for(auto& draw:translucent_cached_draws_) {
+            draw.first=static_cast<std::uint32_t>(direct_end+(draw.first-translucent_cache_first_));
+            material_draws_.push_back(draw);
+        }
+        if(alpha_displaced || direct_end!=translucent_cache_first_)
+            mark_material_vertices_dirty(direct_end,required);
+        translucent_cache_first_=direct_end;
+        translucent_cache_valid_=true;
+        return;
+    }
+
+    material_frame_vertices_.resize(direct_end);
+    if(!translucent_vertices_scratch_.empty()) {
+        append_translucent_material_draws(); // Preserve the exact generic alpha ordering.
+        mark_material_vertices_dirty(direct_end,material_frame_vertices_.size());
+    }
+    translucent_cache_sources_.swap(translucent_source_keys_scratch_);
+    translucent_cached_draws_.clear();
+    for(const auto& draw:material_draws_)
+        if(draw.blend_mode==2u)translucent_cached_draws_.push_back(draw);
+    translucent_cache_first_=direct_end;
+    translucent_cache_count_=material_frame_vertices_.size()-direct_end;
+    translucent_cache_pipeline_revision_=material_pipeline_revision_;
+    translucent_cache_valid_=translucent_cache_count_>0;
 }
 
 void Renderer::append_translucent_material_draws()
@@ -208,7 +316,10 @@ void Renderer::append_translucent_material_draws()
             triangles.emplace_back(depth, draw_id, first);
         }
     }
-    sort_translucent_triangles(triangles, translucent_sort_scratch_);
+    {
+        MaterialCpuTimer sort_timer(MaterialCpuPhase::alpha_sort);
+        sort_translucent_triangles(triangles, translucent_sort_scratch_);
+    }
 
     // Preserve contiguous runs of matching PSO/descriptor bindings while
     // appending the sorted alpha tail to the already prepared opaque prefix.
@@ -217,6 +328,7 @@ void Renderer::append_translucent_material_draws()
     if (required > capacity)
         material_frame_vertices_.reserve(std::max(required,
             std::min<std::size_t>(max_vertices, capacity + capacity / 2)));
+    MaterialCpuTimer reorder_timer(MaterialCpuPhase::alpha_reorder);
     for (auto const& triangle : triangles) {
         auto const& source = material_draws_[triangle.draw_id];
         if (ordered_draws.empty() || ordered_draws.back().blend_mode != 2u ||

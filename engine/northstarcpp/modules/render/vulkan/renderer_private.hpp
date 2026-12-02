@@ -20,6 +20,8 @@
 #include <northstarcpp/render_triangles_api.h>
 #include <northstarcpp/render_materials_api.h>
 #include <northstarcpp/render_rigid_instances_api.h>
+#include <northstarcpp/render_foliage_api.h>
+#include "../shared/weather/foliage_contact_trail.hpp"
 #include <cstddef>
 #include "../shared/materials/translucent_triangle_order.hpp"
 #include <northstarcpp/render_skinning_api.h>
@@ -75,11 +77,16 @@ struct MaterialClipVertex {
 };
 struct MaterialSource {
     std::vector<NorthStarMaterialVertex> vertices;
+    std::uint64_t vertex_revision=0;
     std::array<float,4> tint{};
     std::array<std::vector<std::uint8_t>,5> textures;
+    // Private equality proof for immutable retained bytes, never host pointer identity.
+    std::array<std::uint64_t,5> texture_content_ids{};
     std::array<std::uint32_t,5> widths{},heights{};
     float roughness=1.f,metallic=0.f;
-    std::uint32_t unlit=0;
+    std::uint32_t unlit=0,shading_model=0;
+    bool rigid_foliage_wind=false;
+    bool rigid_interactive_grass=false;
     bool sky_cloud_fields=false; // Packed cloud/flow data is linear UNORM.
     std::uint32_t blend_mode=0;
     float alpha_cutoff=0.5f;
@@ -114,6 +121,8 @@ struct MaterialTextureGpu {
     VkImageView view=VK_NULL_HANDLE;
     std::uint32_t width=0,height=0;
     VkFormat format=VK_FORMAT_UNDEFINED;
+    std::uint32_t mip_policy=0; // 0: ordinary GPU mips, 1: masked alpha coverage
+    float mip_alpha_reference=0.f; // Requested policy, including a logged fallback
     std::vector<std::uint8_t> source_bytes; // guards against hash collisions
 };
 struct RigidBuffer {
@@ -125,6 +134,7 @@ struct RigidMeshGpu {
     RigidBuffer staging;
     VkDeviceSize vertex_bytes=0;
     std::uint32_t index_count=0;
+    float origin_radius=0.f; // Conservative immutable mesh sphere for contact rejection.
 };
 struct RigidDraw {
     std::uint64_t mesh_key=0;
@@ -141,9 +151,9 @@ struct RigidMaterialPush {
 };
 inline constexpr std::array<VkVertexInputBindingDescription,2> rigid_bindings{{
     {0,sizeof(NorthStarMaterialVertex),VK_VERTEX_INPUT_RATE_VERTEX},
-    {1,16*sizeof(float),VK_VERTEX_INPUT_RATE_INSTANCE},
+    {1,28*sizeof(float),VK_VERTEX_INPUT_RATE_INSTANCE},
 }};
-inline constexpr std::array<VkVertexInputAttributeDescription,7> rigid_attributes{{
+inline constexpr std::array<VkVertexInputAttributeDescription,10> rigid_attributes{{
     {0,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(NorthStarMaterialVertex,x)},
     {1,0,VK_FORMAT_R32G32_SFLOAT,offsetof(NorthStarMaterialVertex,u)},
     {2,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(NorthStarMaterialVertex,nx)},
@@ -151,6 +161,9 @@ inline constexpr std::array<VkVertexInputAttributeDescription,7> rigid_attribute
     {4,1,VK_FORMAT_R32G32B32A32_SFLOAT,4*sizeof(float)},
     {5,1,VK_FORMAT_R32G32B32A32_SFLOAT,8*sizeof(float)},
     {6,1,VK_FORMAT_R32G32B32A32_SFLOAT,12*sizeof(float)},
+    {7,1,VK_FORMAT_R32G32B32A32_SFLOAT,16*sizeof(float)},
+    {8,1,VK_FORMAT_R32G32B32A32_SFLOAT,20*sizeof(float)},
+    {9,1,VK_FORMAT_R32G32B32A32_SFLOAT,24*sizeof(float)},
 }};
 struct MaterialDraw {
     std::uint32_t first=0,count=0;
@@ -190,6 +203,7 @@ struct Renderer {
     void clear_rigid_meshes();
     void release_rigid_meshes(const std::uint64_t* keys,std::uint32_t count);
     void set_rigid_instances(const NorthStarRigidInstance* items,std::uint32_t count);
+    void set_foliage_frame(const NorthStarFoliageFrame&,const NorthStarRigidFoliageMotion*,std::uint32_t);
     void rigid_stats(NorthStarRigidInstanceStats& stats) const noexcept;
     void set_world_texture(const NorthStarSurfaceTexture& texture);
     void set_cube_surfaces(const std::uint32_t* ids,std::uint32_t count);
@@ -222,7 +236,7 @@ struct Renderer {
     void set_ui_materials(const NorthStarRenderUiMaterial* regions,std::uint32_t count);
     void set_ui_rgba(const std::uint8_t* pixels,std::uint32_t width,
                      std::uint32_t height,std::uint32_t stride);
-    bool timing(NorthStarRenderTimingStats& stats) const noexcept;
+    bool timing(NorthStarRenderTimingStats& stats);
     bool material_timing(NorthStarMaterialTimingReport& out);
     bool device_info(NorthStarRenderDeviceInfo& result) const noexcept;
     // Editor preview is an ABI capability. Keep provider-private members
@@ -278,7 +292,8 @@ private:
                                                      std::uint32_t blend_mode,
                                                      bool deferred=false,
                                                      VkShaderModule vertex_override=VK_NULL_HANDLE,
-                                                     bool rigid=false);
+                                                     bool rigid=false,
+                                                     bool water_temporal=false);
     VkPipeline material_graph_pipeline(const std::string& prefix,
                                        std::uint32_t blend_mode,
                                        bool deferred=false);
@@ -286,9 +301,13 @@ private:
     void collect_material_transfers(bool device_idle=false) noexcept;
     void upload_material_textures();
     MaterialTextureGpu upload_material_texture(const MaterialSource& batch,
-                                                std::uint32_t slot);
+                                                std::uint32_t slot,
+                                                bool allow_coverage=true);
+    void stage_material_batches(const NorthStarMaterialBatch* batches,
+                                std::uint32_t count, bool clear_graph);
     void collect_material_vertices(const FrameProjection& projection);
-    void prepare_material_draws(const FrameProjection& projection);
+    void prepare_material_draws(const FrameProjection& projection, bool reuse_vertices);
+    void mark_material_vertices_dirty(std::size_t first, std::size_t end);
     void append_translucent_material_draws();
     void upload_light_buffer();
     void create_skin_resources();
@@ -303,6 +322,12 @@ private:
     void create_readback();
     void destroy_readback() noexcept;
     void create_depth();
+    void create_water_resources();
+    void destroy_water_resources() noexcept;
+    void ensure_water_history_resources();
+    void destroy_water_history_resources() noexcept;
+    bool has_water_materials() const noexcept;
+    void record_water_pass(VkCommandBuffer cmd,VkImage color_image,VkImageView color_view);
     void create_deferred_resources();
     void record_ssao_pass(VkCommandBuffer command);
     void create_ssao_resource();
@@ -407,6 +432,24 @@ private:
     VkImage hdr_scene_image_=VK_NULL_HANDLE;
     VkDeviceMemory hdr_scene_memory_=VK_NULL_HANDLE;
     VkImageView hdr_scene_view_=VK_NULL_HANDLE;
+    VkImage water_scene_image_=VK_NULL_HANDLE;
+    VkDeviceMemory water_scene_memory_=VK_NULL_HANDLE;
+    VkImageView water_scene_view_=VK_NULL_HANDLE;
+    VkSampler water_scene_sampler_=VK_NULL_HANDLE;
+    VkSampler water_depth_sampler_=VK_NULL_HANDLE;
+    bool water_scene_initialized_=false;
+    // Reflection-only ping-pong history; allocated lazily for HDR lake scenes.
+    // Geometry is RGBA32F (world hit + lake height), radiance is RGBA16F.
+    std::array<VkImage,2> water_history_images_{},water_history_hit_images_{};
+    std::array<VkDeviceMemory,2> water_history_memories_{},water_history_hit_memories_{};
+    std::array<VkImageView,2> water_history_views_{},water_history_hit_views_{};
+    std::array<bool,2> water_history_initialized_{};
+    unsigned water_history_write_=0;
+    bool water_history_valid_=false,water_history_recorded_=false;
+    bool water_history_supported_=true,water_history_usable_=false;
+    std::uint64_t water_history_scene_revision_=0,water_history_frames_=0;
+    northstarcpp::render::TemporalCamera water_history_camera_{};
+    std::chrono::steady_clock::time_point water_history_last_frame_{};
     std::array<VkImage,bloom_levels_> bloom_images_{};
     std::array<VkDeviceMemory,bloom_levels_> bloom_memories_{};
     std::array<VkImageView,bloom_levels_> bloom_views_{};
@@ -541,11 +584,16 @@ private:
     std::uint32_t material_timing_count_=0;
     std::uint32_t material_timing_truncated_=0;
     bool material_timing_pending_=false;
+    // Metadata is copied with the completed query values before the next
+    // frame reuses the pool and scope array.
+    NorthStarMaterialTimingReport last_material_timing_{};
+    void collect_completed_material_timing();
     double timestamp_period_ns_=0.0;
     std::uint32_t timestamp_valid_bits_=0;
     NorthStarRenderTimingStats last_timing_{};
     VulkanFrameDiagnostics diagnostics_;
     bool timing_pending_=false;
+    bool water_timing_recorded_=false;
     void collect_completed_gpu_timing();
     northstarcpp::render::TemporalHistoryTracker temporal_tracker_;
     northstarcpp::render::TemporalFrameState temporal_frame_{};
@@ -597,6 +645,8 @@ private:
     NorthStarGpuCloudLayers gpu_cloud_layers_{};
     std::vector<NorthStarRenderLight> dynamic_lights_;
     bool lights_dirty_=true;
+    std::uint32_t lights_primary_sun_plus_one_=0;
+    bool lights_has_sky_source_=false;
     struct PendingMaterialTransfer {
         VkBuffer staging=VK_NULL_HANDLE;
         VkDeviceMemory staging_memory=VK_NULL_HANDLE;
@@ -610,13 +660,21 @@ private:
     std::vector<MaterialTextureGpu> retired_material_textures_;
     std::unordered_map<std::uint64_t,MaterialTextureGpu> material_texture_cache_;
     std::vector<MaterialSource> material_sources_;
+    std::uint64_t next_material_texture_content_id_=1; // 0: exhausted, safe full comparisons.
+    // Spare CPU geometry owns no active frame data. Validate into it, then
+    // swap atomically; animated material batches retain their allocation.
+    std::vector<MaterialSource> material_submission_scratch_;
     VkPipeline rigid_material_pipeline_=VK_NULL_HANDLE;
     VkPipeline rigid_gbuffer_pipeline_=VK_NULL_HANDLE;
     std::unordered_map<std::uint64_t,RigidMeshGpu> rigid_meshes_;
     std::vector<std::uint64_t> rigid_uploads_pending_,rigid_uploads_in_flight_;
     std::vector<MaterialSource> rigid_material_sources_;
     std::vector<RigidDraw> rigid_draws_;
-    std::vector<std::array<float,16>> rigid_transforms_;
+    // Private interleaved stream: original world matrix + three foliage attributes.
+    std::vector<std::array<float,28>> rigid_transforms_;
+    std::vector<NorthStarRigidFoliageMotion> foliage_motion_;
+    weather::FoliageContactTrail foliage_contact_;
+    bool foliage_frame_pending_=false;
     RigidBuffer rigid_transform_buffer_;
     VkDeviceSize rigid_transform_capacity_=0;
     std::uint64_t rigid_geometry_bytes_=0;
@@ -628,6 +686,14 @@ private:
     MaterialSource sky_pending_source_;
     bool sky_enabled_=false,sky_pending_=false;
     std::size_t material_sky_index_=static_cast<std::size_t>(-1);
+    // Opaque ranges can keep their projected vertices when another batch changes.
+    struct ProjectedMaterialRange {
+        std::uint64_t revision=0;
+        std::size_t first=0,count=0;
+    };
+    struct MaterialUploadRange { std::size_t first,end; };
+    std::vector<ProjectedMaterialRange> projected_material_ranges_;
+    std::vector<MaterialUploadRange> material_upload_ranges_;
     std::vector<MaterialClipVertex> material_frame_vertices_;
     std::vector<MaterialDraw> material_draws_;
     std::vector<TranslucentTriangle> translucent_triangles_scratch_;
@@ -635,6 +701,28 @@ private:
     // Project blended vertices separately; only their sorted tail is appended.
     std::vector<MaterialClipVertex> translucent_vertices_scratch_;
     std::vector<MaterialDraw> translucent_draws_scratch_;
+    struct TranslucentSourceKey {
+        std::uint32_t source_index=0;
+        std::uint64_t vertex_revision=0;
+        std::size_t vertex_count=0;
+        VkPipeline pipeline=VK_NULL_HANDLE,gbuffer_pipeline=VK_NULL_HANDLE;
+        VkDescriptorSet textures=VK_NULL_HANDLE;
+        std::array<float,4> tint{},params{};
+        bool is_sky=false;
+        bool operator==(const TranslucentSourceKey& other) const noexcept {
+            return source_index==other.source_index &&
+                vertex_revision==other.vertex_revision && vertex_count==other.vertex_count &&
+                pipeline==other.pipeline && gbuffer_pipeline==other.gbuffer_pipeline &&
+                textures==other.textures && tint==other.tint && params==other.params &&
+                is_sky==other.is_sky;
+        }
+    };
+    std::vector<TranslucentSourceKey> translucent_cache_sources_,translucent_source_keys_scratch_;
+    std::vector<MaterialDraw> translucent_cached_draws_;
+    std::vector<MaterialClipVertex> material_sky_vertices_scratch_;
+    std::size_t translucent_cache_first_=0,translucent_cache_count_=0;
+    std::uint64_t translucent_cache_pipeline_revision_=0;
+    bool translucent_cache_valid_=false;
     std::vector<VkDescriptorSet> material_sets_;
     std::vector<SkinSource> skinned_sources_;
     std::vector<SkinDraw> skin_draws_;
@@ -666,6 +754,8 @@ private:
     VkPipeline world_pipeline_=VK_NULL_HANDLE;
     VkPipeline world_pipeline_hdr_=VK_NULL_HANDLE;
     bool material_textures_dirty_=true;
+    std::uint64_t material_mip_policy_signature_=0;
+    bool material_mip_policy_signature_valid_=false;
     // Full-detail native vehicles are never downsampled to satisfy a GPU cap.
     // MaterialClipVertex is 80 bytes; 8M input vertices need up to 640 MiB.
     static constexpr VkDeviceSize max_material_vertex_bytes_=

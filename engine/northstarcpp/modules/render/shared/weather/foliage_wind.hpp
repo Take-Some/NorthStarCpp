@@ -11,8 +11,8 @@ inline float dot(Vector3 const& a,Vector3 const& b) noexcept {
 }
 
 struct FoliageWindDeformer {
-    Vector3 bend{};
-    Vector3 height_gradient{};
+    Vector3 bend{0.f,0.f,0.f};
+    Vector3 height_gradient{0.f,0.f,0.f};
     float anchor_y=0.f;
     float inverse_height=0.f;
 
@@ -38,7 +38,7 @@ inline FoliageWindDeformer make_foliage_wind_deformer(
     MeshAsset const& mesh,NorthStarRenderCube const& world,Vector3 position) noexcept {
     const float anchor=mesh.minimum.y+(mesh.maximum.y-mesh.minimum.y)*material.anchor;
     const float height=mesh.maximum.y-anchor;
-    if(height<=.0001f || wind.speed_mps<=.0001)return {};
+    if(height<=.0001f)return {};
 
     auto const* r=world.rotation;
     const Vector3 up{r[5]*r[6]-r[8]*r[3],r[8]*r[0]-r[2]*r[6],
@@ -48,6 +48,11 @@ inline FoliageWindDeformer make_foliage_wind_deformer(
     const Vector3 plane{up.x/length,up.y/length,up.z/length};
     const float world_height=height*world.size*dot(plane,{r[1],r[4],r[7]});
     if(std::abs(world_height)<=.0001f)return {};
+    FoliageWindDeformer result{{0.f,0.f,0.f},
+        {plane.x/world_height,plane.y/world_height,plane.z/world_height},anchor,1.f/height};
+    // Calm foliage still needs its root/height geometry for GPU player
+    // interaction. Wind magnitude must not disable that independent field.
+    if(wind.speed_mps<=.0001)return result;
 
     const float x=float(wind.x_mps);
     const float z=float(wind.z_mps);
@@ -69,9 +74,9 @@ inline FoliageWindDeformer make_foliage_wind_deformer(
         -.45f,.45f)*leaf_response*float(std::sin(phase*3.1));
     bend.y+=vertical_flutter;
     const float magnitude=std::hypot(bend.x,bend.y,bend.z);
-    if(magnitude<=.0001f)return {};
+    if(magnitude<=.0001f)return result;
     const float scale=std::min(mass_response,material.max_bend_m/magnitude);
-    return {{bend.x*scale,bend.y*scale,bend.z*scale},
-        {plane.x/world_height,plane.y/world_height,plane.z/world_height},anchor,1.f/height};
+    result.bend={bend.x*scale,bend.y*scale,bend.z*scale};
+    return result;
 }
 } // namespace northstarcpp::render::weather

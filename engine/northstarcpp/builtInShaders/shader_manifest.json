@@ -53,6 +53,18 @@
     {
       "api": "vulkan",
       "system": "materials",
+      "path": "vulkan/materials/foliage_deform.glsl",
+      "stage": "glsl"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
+      "path": "vulkan/materials/rigid_shadow_alpha.frag",
+      "stage": "frag"
+    },
+    {
+      "api": "vulkan",
+      "system": "materials",
       "legacy": "modules/render/vulkan/material.frag",
       "path": "vulkan/materials/material.frag",
       "stage": "frag"

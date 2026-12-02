@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -20,7 +22,7 @@ void check_rigid(VkResult result,const char* operation) {
 }
 
 struct RigidMaterialKey {
-    std::array<std::uint32_t,7> constants{};
+    std::array<std::uint32_t,8> constants{};
     std::array<std::tuple<std::uintptr_t,std::uint32_t,std::uint32_t,std::uint32_t>,5> textures{};
     bool operator<(const RigidMaterialKey& other) const {
         return std::tie(constants,textures)<std::tie(other.constants,other.textures);
@@ -39,6 +41,7 @@ RigidMaterialKey material_key(const NorthStarMaterialBatch& material) {
     key.constants[4]=float_bits(material.metallic);
     key.constants[5]=float_bits(material.roughness);
     key.constants[6]=material.unlit;
+    key.constants[7]=material.reserved;
     for(std::size_t i=0;i<key.textures.size();++i) {
         const auto& image=material.textures[i];
         key.textures[i]={reinterpret_cast<std::uintptr_t>(image.rgba8),
@@ -93,6 +96,12 @@ void Renderer::upload_rigid_mesh(const NorthStarRigidMesh& source) {
     RigidMeshGpu mesh;
     mesh.vertex_bytes=VkDeviceSize(source.vertex_count)*sizeof(NorthStarMaterialVertex);
     mesh.index_count=source.index_count;
+    for(std::uint32_t i=0;i<source.vertex_count;++i) {
+        const auto& v=source.vertices[i];
+        if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))
+            throw std::invalid_argument("Nonfinite Vulkan rigid mesh position");
+        mesh.origin_radius=std::max(mesh.origin_radius,std::hypot(v.x,v.y,v.z));
+    }
     const auto index_bytes=VkDeviceSize(source.index_count)*sizeof(std::uint32_t);
     const auto bytes=mesh.vertex_bytes+index_bytes;
     if(bytes>geometry_budget-rigid_geometry_bytes_)
@@ -194,6 +203,7 @@ void Renderer::destroy_rigid_meshes() noexcept {
     rigid_uploads_in_flight_.clear();
     rigid_draws_.clear();
     rigid_transforms_.clear();
+    foliage_motion_.clear();foliage_contact_.reset();foliage_frame_pending_=false;
     rigid_geometry_bytes_=rigid_drawn_indices_=0;
     destroy_rigid_buffer(rigid_transform_buffer_);
     rigid_transform_capacity_=0;
@@ -203,10 +213,51 @@ void Renderer::destroy_rigid_meshes() noexcept {
     }
 }
 
+void Renderer::set_foliage_frame(const NorthStarFoliageFrame& frame,
+    const NorthStarRigidFoliageMotion* items,std::uint32_t count) {
+    if(count>max_instances || (count&&!items) || frame.contact_enabled>1u ||
+       !std::isfinite(frame.simulation_seconds) || frame.simulation_seconds<0.f ||
+       !std::isfinite(frame.delta_seconds) || frame.delta_seconds<0.f ||
+       !std::all_of(std::begin(frame.foot),std::end(frame.foot),[](float x){return std::isfinite(x);}))
+        throw std::invalid_argument("Invalid Vulkan foliage frame");
+    for(std::uint32_t i=0;i<count;++i) {
+        const auto& motion=items[i];
+        const auto finite=[](float x){return std::isfinite(x);};
+        if(!motion.mesh_key || motion.reserved ||
+           !std::all_of(std::begin(motion.bend_anchor),std::end(motion.bend_anchor),finite) ||
+           !std::all_of(std::begin(motion.gradient_height),std::end(motion.gradient_height),finite) ||
+           !std::all_of(std::begin(motion.response),std::end(motion.response),finite) ||
+           motion.gradient_height[3]<0.f || motion.response[0]<0.f ||
+           motion.response[1]<0.f || motion.response[1]>1.f ||
+           motion.response[2]<0.f || motion.response[2]>1.f ||
+           motion.response[3]<0.f || motion.response[3]>1.f)
+            throw std::invalid_argument("Invalid Vulkan foliage motion");
+    }
+    if(count)foliage_motion_.assign(items,items+count);else foliage_motion_.clear();
+    foliage_contact_.update(frame);
+    foliage_frame_pending_=true;
+    static const bool trace=std::getenv("NORTHSTARCPP_QA_FOLIAGE")!=nullptr;
+    if(trace) {
+        static unsigned serial=0;
+        if((serial++%10u)==0u) {
+            unsigned wind=0,contact=0;float max_bend=0.f;
+            for(const auto& item:foliage_motion_) {
+                wind+=item.gradient_height[3]>0.f;contact+=item.response[1]>.5f;
+                max_bend=std::max(max_bend,std::hypot(item.bend_anchor[0],item.bend_anchor[1],item.bend_anchor[2]));
+            }
+            std::fprintf(stderr,"[QA] [foliage.motion] pawn=%llu foot=%.5f,%.5f,%.5f wind=%u interactive=%u max_bend=%.6f trail=%.0f seconds=%.6f\n",
+                static_cast<unsigned long long>(frame.pawn_entity_id),frame.foot[0],frame.foot[1],frame.foot[2],
+                wind,contact,max_bend,foliage_contact_.uniform().frame[3],frame.simulation_seconds);
+        }
+    }
+}
+
 void Renderer::set_rigid_instances(const NorthStarRigidInstance* items,std::uint32_t count) {
     if(count>max_instances || (count&&!items))
         throw std::invalid_argument("Invalid Vulkan rigid instance count");
-    if(!count && rigid_draws_.empty())return;
+    if(foliage_frame_pending_ && foliage_motion_.size()!=count)
+        throw std::invalid_argument("Vulkan foliage/rigid stream length mismatch");
+    if(!count && rigid_draws_.empty()) {foliage_frame_pending_=false;return;}
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(physical_,&properties);
     std::vector<MaterialSource> materials;
@@ -217,10 +268,18 @@ void Renderer::set_rigid_instances(const NorthStarRigidInstance* items,std::uint
     std::vector<std::uint32_t> instance_groups;
     instance_groups.reserve(count);
     bool textures_same=true;
+    MaterialTextureComparisons texture_comparisons(next_material_texture_content_id_,
+        material_texture_comparison_stats(MaterialTextureSubmission::rigid));
     std::uint64_t drawn_indices=0;
 
     for(std::uint32_t i=0;i<count;++i) {
         const auto& item=items[i];
+        if(foliage_frame_pending_) {
+            const auto& motion=foliage_motion_[i];
+            if(motion.mesh_key!=item.mesh_key || motion.entity_id!=item.entity_id ||
+               motion.first_index!=item.first_index)
+                throw std::invalid_argument("Vulkan foliage/rigid identity mismatch");
+        }
         const auto mesh=rigid_meshes_.find(item.mesh_key);
         if(mesh==rigid_meshes_.end() || !item.index_count || item.index_count%3 ||
            item.first_index%3 || item.first_index>mesh->second.index_count ||
@@ -240,6 +299,17 @@ void Renderer::set_rigid_instances(const NorthStarRigidInstance* items,std::uint
             next.metallic=input.metallic;
             next.roughness=input.roughness;
             next.unlit=input.unlit;
+            next.rigid_interactive_grass=false;
+            if((input.reserved&0xffff0000u)==NORTHSTARCPP_RIGID_MATERIAL_TAG) {
+                next.blend_mode=(input.reserved&NORTHSTARCPP_RIGID_MATERIAL_ALPHA_MASK)?1u:0u;
+                next.alpha_cutoff=float((input.reserved>>NORTHSTARCPP_RIGID_MATERIAL_ALPHA_SHIFT)&255u)/255.f;
+                next.rigid_foliage_wind=(input.reserved&NORTHSTARCPP_RIGID_MATERIAL_FOLIAGE_WIND)!=0;
+                next.rigid_interactive_grass=(input.reserved&NORTHSTARCPP_RIGID_MATERIAL_INTERACTIVE_GRASS)!=0;
+            } else {
+                next.blend_mode=0;
+                next.alpha_cutoff=.5f;
+                next.rigid_foliage_wind=false;
+            }
             if(!std::all_of(next.tint.begin(),next.tint.end(),
                             [](float value){return std::isfinite(value);}) ||
                !(next.metallic>=0.f && next.metallic<=1.f) ||
@@ -254,7 +324,7 @@ void Renderer::set_rigid_instances(const NorthStarRigidInstance* items,std::uint
                      std::uint64_t(image.width)*image.height*4!=image.data_bytes):
                     (image.width || image.height || image.data_bytes))
                     throw std::invalid_argument("Malformed Vulkan rigid material texture");
-                textures_same &= stage_material_texture(next,previous,slot,image);
+                textures_same &= stage_material_texture(next,previous,slot,image,&texture_comparisons);
             }
             materials.push_back(std::move(next));
         }
@@ -267,7 +337,7 @@ void Renderer::set_rigid_instances(const NorthStarRigidInstance* items,std::uint
         drawn_indices+=item.index_count;
     }
 
-    std::vector<std::array<float,16>> transforms(count);
+    std::vector<std::array<float,28>> transforms(count);
     std::vector<std::uint32_t> cursors;
     cursors.reserve(draws.size());
     std::uint32_t first=0;
@@ -276,16 +346,57 @@ void Renderer::set_rigid_instances(const NorthStarRigidInstance* items,std::uint
         cursors.push_back(first);
         first+=draw.instance_count;
     }
-    for(std::uint32_t i=0;i<count;++i)
-        std::copy_n(items[i].world,16,transforms[cursors[instance_groups[i]]++].begin());
+    for(std::uint32_t i=0;i<count;++i) {
+        auto& transform=transforms[cursors[instance_groups[i]]++];
+        std::copy_n(items[i].world,16,transform.begin());
+        if(foliage_frame_pending_) {
+            const auto& motion=foliage_motion_[i];
+            std::copy_n(motion.bend_anchor,4,transform.begin()+16);
+            std::copy_n(motion.gradient_height,4,transform.begin()+20);
+            std::copy_n(motion.response,4,transform.begin()+24);
+            if(transform[25]>.5f) {
+                // The Frobenius norm is conservative even for a sheared basis.
+                float squared=0.f;
+                for(unsigned row=0;row<3;++row)for(unsigned col=0;col<3;++col)
+                    squared+=items[i].world[row*4+col]*items[i].world[row*4+col];
+                const float inverse_height=std::hypot(motion.gradient_height[0],motion.gradient_height[1],motion.gradient_height[2]);
+                const float extent=rigid_meshes_.at(items[i].mesh_key).origin_radius*std::sqrt(squared)+
+                    (inverse_height>1.e-8f?1.f/inverse_height:0.f);
+                if(!foliage_contact_.intersects_xz(items[i].world[12],items[i].world[14],extent))
+                    transform[25]=0.f;
+            }
+        }
+    }
+    foliage_frame_pending_=false;
     if(materials.size()!=rigid_material_sources_.size() || !textures_same)
         material_textures_dirty_=true;
     for(std::size_t i=0;i<std::min(materials.size(),rigid_material_sources_.size());++i)
         adopt_retained_textures(materials[i],rigid_material_sources_[i]);
     rigid_material_sources_.swap(materials);
+    texture_comparisons.commit();
     rigid_transforms_.swap(transforms);
     rigid_draws_.swap(draws);
     rigid_drawn_indices_=drawn_indices;
+    if(const char* qa=std::getenv("NORTHSTARCPP_QA_RENDER_BREAKDOWN");
+       qa && qa[0]=='1') {
+        static std::uint32_t sample=0;
+        if((sample++%120u)==0u) {
+            std::uint32_t masked=0,foliage=0;
+            for(std::uint32_t i=0;i<count;++i) {
+                const auto tag=items[i].material.reserved;
+                if((tag&0xffff0000u)==NORTHSTARCPP_RIGID_MATERIAL_TAG) {
+                    masked+=(tag&NORTHSTARCPP_RIGID_MATERIAL_ALPHA_MASK)!=0;
+                    foliage+=(tag&NORTHSTARCPP_RIGID_MATERIAL_FOLIAGE_WIND)!=0;
+                }
+            }
+            std::fprintf(stderr,
+                "[INFO] [render.rigid] instances=%u groups=%zu instanced=%u "
+                "resident_meshes=%zu masked=%u foliage_wind=%u drawn_indices=%u\\n",
+                count,rigid_draws_.size(),
+                count>rigid_draws_.size()?count-static_cast<std::uint32_t>(rigid_draws_.size()):0u,
+                rigid_meshes_.size(),masked,foliage,rigid_drawn_indices_);
+        }
+    }
 }
 
 void Renderer::upload_rigid_transforms() {
@@ -345,7 +456,14 @@ void Renderer::draw_rigid_materials(VkCommandBuffer cmd,bool deferred,
             unsigned slots=0;
             for(unsigned slot=0;slot<material.textures.size();++slot)
                 if(!material.textures[slot].empty())slots|=1u<<slot;
-            push.params[3]=static_cast<float>(slots);
+            const auto cutoff=static_cast<std::uint32_t>(
+                std::lround(std::clamp(material.alpha_cutoff,0.f,1.f)*255.f));
+            const auto flags=slots |
+                (material.blend_mode==1?1u<<5u:0u) |
+                (cutoff<<6u) |
+                (material.rigid_foliage_wind?1u<<17u:0u) |
+                (material.rigid_interactive_grass?1u<<18u:0u);
+            push.params[3]=static_cast<float>(flags);
             const auto set=material_sets_.at(descriptor_start+current_material);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,
                 material_pipeline_layout_,0,1,&set,0,nullptr);

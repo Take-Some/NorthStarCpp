@@ -22,6 +22,7 @@ inline NorthStarMaterialBatch material_batch(MaterialDefinition const& material)
     batch.roughness = material.roughness;
     batch.metallic = material.metallic;
     batch.unlit = material.unlit ? 1u : 0u;
+    batch.reserved=material.shading_model?NORTHSTARCPP_CHARACTER_SHADING_TAG+material.shading_model:0u;
     for (unsigned slot = 0; slot < NORTHSTARCPP_RENDER_MATERIAL_TEXTURE_SLOTS; ++slot) {
         auto const& texture = material.textures[slot];
         if (!texture.rgba8.empty())

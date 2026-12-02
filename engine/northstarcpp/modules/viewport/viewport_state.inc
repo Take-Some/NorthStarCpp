@@ -53,6 +53,11 @@ struct Viewport::State {
             rigid_api->struct_size<sizeof(NorthStarRenderRigidInstancesApi) ||
             !rigid_api->upload_mesh || !rigid_api->clear_meshes ||
             !rigid_api->set_instances || !rigid_api->read_stats))rigid_api=nullptr;
+        foliage_api=rigid_api?module->query_extension<NorthStarRenderFoliageApi>(
+            NORTHSTARCPP_RENDER_FOLIAGE_MODULE_ABI):nullptr;
+        if(foliage_api && (foliage_api->abi_version!=NORTHSTARCPP_RENDER_FOLIAGE_ABI ||
+            foliage_api->struct_size<sizeof(NorthStarRenderFoliageApi) ||
+            !foliage_api->set_frame))foliage_api=nullptr;
         rigid_layers_api=rigid_api?
             module->query_extension<NorthStarRenderRigidLayersApi>(
                 NORTHSTARCPP_RENDER_RIGID_LAYERS_MODULE_ABI):nullptr;
@@ -770,6 +775,7 @@ struct Viewport::State {
         material_api_v2=module->query_extension<NorthStarRenderMaterialsApiV2>(
             NORTHSTARCPP_RENDER_MATERIALS_V2_MODULE_ABI);
         rigid_api=nullptr;
+        foliage_api=nullptr;
         rigid_layers_api=nullptr;
         rigid_residency_api=nullptr;
         uploaded_rigid_meshes.clear();
@@ -883,6 +889,9 @@ struct Viewport::State {
     NorthStarRenderMaterialsApi const* material_api = nullptr;
     NorthStarRenderMaterialsApiV2 const* material_api_v2=nullptr;
     NorthStarRenderRigidInstancesApi const* rigid_api=nullptr;
+    NorthStarRenderFoliageApi const* foliage_api=nullptr;
+    NorthStarFoliageFrame foliage_frame{};
+    std::vector<NorthStarRigidFoliageMotion> foliage_motion_scratch;
     NorthStarRenderRigidLayersApi const* rigid_layers_api=nullptr;
     NorthStarRenderLayerPrewarmApi const* layer_prewarm_api=nullptr;
     std::unordered_map<std::string,NativeModelResource> predictive_models;
@@ -893,12 +902,15 @@ struct Viewport::State {
     NorthStarRenderRigidResidencyApi const* rigid_residency_api=nullptr;
     bool try_stage_rigid_section(std::string const& resource_path,MeshAsset const& mesh,
         std::string const& material,std::size_t begin,std::size_t count,
-        std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size);
+        std::uint64_t entity_id,NorthStarRenderCube const& cube,Vector3 position,float size,
+        render::weather::FoliageWindDeformer const& foliage);
     std::unordered_set<std::string> uploaded_rigid_meshes;
     std::unordered_map<std::string,std::uint32_t> rigid_inactive_frames;
     std::unordered_set<std::string> rejected_rigid_meshes;
     // Cached per material reference; alpha inspection is done once per VFS mount.
     std::unordered_map<std::string,bool> rigid_opaque_materials;
+    // Per-entity hysteresis prevents foliage LOD oscillation at distance boundaries.
+    std::unordered_map<std::uint64_t,std::uint8_t> grass_lod_state;
     struct PreviewMaterialCacheEntry {
         std::array<float,13> transform{};
         MeshAsset const* source=nullptr;
@@ -948,6 +960,8 @@ struct Viewport::State {
     };
     PreparedSceneMaterials prepare_scene_materials(bool& pick_complete);
     std::unordered_map<std::string,MaterialDefinition> cached_materials;
+    std::array<std::string,4> terrain_splat_refs{};
+    std::uint64_t terrain_splat_signature=0;
     render::SceneLightDecodeCache light_decode_cache;
     // Failed resources are quarantined for this VFS mount, not retried in
     // every frame. Changing mounted asset sources clears the quarantine.

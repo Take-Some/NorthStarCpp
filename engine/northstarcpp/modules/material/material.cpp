@@ -588,6 +588,7 @@ MaterialDefinition load_material_recursive(AssetStore const& assets,
             native=std::move(list.front());
         }
         result.unlit=native.shader=="unlit";
+        result.shading_model=native.shader=="pbr.water"?6u:0u;
         result.fragment_shader_asset=native.fragment_shader_asset;
         result.vertex_shader_asset=native.vertex_shader_asset;
         result.gbuffer_shader_asset=native.gbuffer_shader_asset;

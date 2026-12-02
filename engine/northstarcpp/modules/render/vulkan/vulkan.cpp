@@ -122,6 +122,15 @@ const NorthStarRenderRigidInstancesApi rigid_api{
             static_cast<Renderer*>(ptr)->rigid_stats(*stats);
         });
     }};
+const NorthStarRenderFoliageApi foliage_api{
+    NORTHSTARCPP_RENDER_FOLIAGE_ABI,sizeof(NorthStarRenderFoliageApi),
+    [](void* ptr,const NorthStarFoliageFrame* frame,
+       const NorthStarRigidFoliageMotion* items,std::uint32_t count) {
+        return guarded([&] {
+            if(!ptr||!frame)throw std::invalid_argument("Missing Vulkan foliage frame");
+            static_cast<Renderer*>(ptr)->set_foliage_frame(*frame,items,count);
+        });
+    }};
 const NorthStarRenderRigidResidencyApi rigid_residency_api{
     NORTHSTARCPP_RENDER_RIGID_RESIDENCY_ABI,sizeof(NorthStarRenderRigidResidencyApi),
     [](void* ptr,const std::uint64_t* keys,std::uint32_t count) {
@@ -432,6 +441,11 @@ const NorthStarModule rigid_module{
     NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
     NORTHSTARCPP_RENDER_RIGID_INSTANCES_MODULE_ABI,
     sizeof(rigid_api),&rigid_api,last_error};
+const NorthStarModule foliage_module{
+    sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
+    NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
+    NORTHSTARCPP_RENDER_FOLIAGE_MODULE_ABI,
+    sizeof(foliage_api),&foliage_api,last_error};
 const NorthStarModule rigid_residency_module{
     sizeof(NorthStarModule),NORTHSTARCPP_MODULE_ABI,
     NORTHSTARCPP_CAPABILITY_RENDER,"vulkan",provider_version,
@@ -608,6 +622,8 @@ northstar_module_query(std::uint32_t host,const char* capability,std::uint32_t v
         return match(skinning_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_MATERIALS_V2_MODULE_ABI)
         return match(material_v2_module,host,capability,version);
+    if(version==NORTHSTARCPP_RENDER_FOLIAGE_MODULE_ABI)
+        return match(foliage_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_RIGID_INSTANCES_MODULE_ABI)
         return match(rigid_module,host,capability,version);
     if(version==NORTHSTARCPP_RENDER_RIGID_RESIDENCY_MODULE_ABI)
