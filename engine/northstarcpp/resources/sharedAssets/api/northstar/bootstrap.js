@@ -9245,7 +9245,6 @@ class PlayerCharacterVisual extends Script {
         static get moonDirection(){return Sky.state().moonDirection;}
         static get daylight(){return Sky.state().daylight;}
     }
-
     // Physically timed world-space thunder; no synthesized noise or arbitrary
     // flash-to-thunder offsets. Coordinates are metres, time is seconds.
     class SkyThunderAcoustics {

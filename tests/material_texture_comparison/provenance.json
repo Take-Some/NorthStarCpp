@@ -1,0 +1,83 @@
+{
+  "schema": "northstar.material_texture_comparison.reference.v1",
+  "description": "Existing v2 CPU regression packaged without new cases; candidate bodies always read from current repo sources.",
+  "files": [
+    {
+      "path": "fixture_support.hpp",
+      "source": "world_research/performance_native_sources/renderer_candidate/tests/fixture_support.hpp",
+      "source_sha256": "3ceb3ff87339f8ce46b4e66564c89f453a05e1905fe4194e4d3134849f10bd0b",
+      "delivery_sha256": "3ceb3ff87339f8ce46b4e66564c89f453a05e1905fe4194e4d3134849f10bd0b",
+      "change": "byte-identical"
+    },
+    {
+      "path": "fixture_renderer.inc",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/tests/fixture_renderer.inc",
+      "source_sha256": "f0ee0f69aa27e97ab4a80578c7a45d29ff08ae5a75e08af4796610e75499cf3d",
+      "delivery_sha256": "f0ee0f69aa27e97ab4a80578c7a45d29ff08ae5a75e08af4796610e75499cf3d",
+      "change": "byte-identical"
+    },
+    {
+      "path": "texture_comparison_cases.cpp",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/tests/texture_comparison_cases.cpp",
+      "source_sha256": "4f7004e0d3eab08f5b0c54a4f37228207443478c83670d92c9936564bdae0394",
+      "delivery_sha256": "4f7004e0d3eab08f5b0c54a4f37228207443478c83670d92c9936564bdae0394",
+      "change": "byte-identical"
+    },
+    {
+      "path": "reference/renderer_material_submission.hpp",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/baseline/engine/northstarcpp/modules/render/vulkan/renderer_material_submission.hpp",
+      "source_sha256": "6fba57dad0695062c590e4f266b8aacecd14e6154f793657a5feb3261d40eb5a",
+      "anchors": [
+        "inline bool stage_material_texture("
+      ],
+      "function_sha256": "c4deb88e08281ab42323ed7b3016e52af610ac49d2b28bb806a4ae4c2efd1840",
+      "rigid_key_helpers_sha256": null,
+      "delivery_sha256": "7fc171a621da3236a7e9d7d29a9925912c589c1bbef77210a62da75cad45d567",
+      "change": "exact extracted function/key fragments; explanatory comment only"
+    },
+    {
+      "path": "reference/systems/materials/renderer_materials.cpp",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/baseline/engine/northstarcpp/modules/render/vulkan/systems/materials/renderer_materials.cpp",
+      "source_sha256": "e612068dcdec46b72512a7a8ab38c3c16ff54e2ae362f2b5cc5d23f21dd3d8cd",
+      "anchors": [
+        "void Renderer::stage_material_batches("
+      ],
+      "function_sha256": "f63cda6f3547543a7423001e4d1d409a28841d98a6b6acc97b82e8f6028b70e0",
+      "rigid_key_helpers_sha256": null,
+      "delivery_sha256": "1e6f1c92ba64a5081537781ba80da1b1a62cfebb0125600b16a9d183704ce7cd",
+      "change": "exact extracted function/key fragments; explanatory comment only"
+    },
+    {
+      "path": "reference/systems/materials/renderer_rigid_instances.cpp",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/baseline/engine/northstarcpp/modules/render/vulkan/systems/materials/renderer_rigid_instances.cpp",
+      "source_sha256": "af4b8b5f9010d8e5e532056a31ebd1df2752f5838e1dc3024f4f1e84e026ed52",
+      "anchors": [
+        "void Renderer::set_rigid_instances(",
+        "struct RigidMaterialKey { ... } // namespace"
+      ],
+      "function_sha256": "8d2cf384852be6ea74ff87fb741e63046f10721c2b231ee29875428067d1355f",
+      "rigid_key_helpers_sha256": "9f93418a88a214baf1284bd6101fc59427c2325cd4ba553b132205aacec42bab",
+      "delivery_sha256": "47d626478f7dfb577bacfee098a074da775ba11638fdbdbb429fc9b7c004c2fc",
+      "change": "exact extracted function/key fragments; explanatory comment only"
+    },
+    {
+      "path": "reference/systems/materials/renderer_skin.cpp",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/baseline/engine/northstarcpp/modules/render/vulkan/systems/materials/renderer_skin.cpp",
+      "source_sha256": "dbce3b739b5425fb50c69e8d1e6a3318c4a8bd0121c386bd2708be81862cd3fb",
+      "anchors": [
+        "void Renderer::set_skinned_material_batches("
+      ],
+      "function_sha256": "889e7a1e4d1ce7902e0eb4d26b491bac564d021adce5f3bb4bbd1c02c0aae97b",
+      "rigid_key_helpers_sha256": null,
+      "delivery_sha256": "6fa4acac3dfc4813db0f4a1624700d43ba0c4c7870d7d65d5b2a08f4a9c41960",
+      "change": "exact extracted function/key fragments; explanatory comment only"
+    },
+    {
+      "path": "run_texture_comparison_tests.py",
+      "source": "world_research/performance_native_sources/texture_dedupe_candidate/tests/run_texture_comparison_tests.py",
+      "source_sha256": "a69d45fdf805003c68a1afa21352b51cadecfa6d1d6c24a9bb097627db8948e8",
+      "delivery_sha256": "6230c231e188821313d432a28d9ae0dd0e2867f7f91e66065fd62b6500296fdd",
+      "change": "source/reference/support path substitutions only; test logic and compiler command unchanged"
+    }
+  ]
+}

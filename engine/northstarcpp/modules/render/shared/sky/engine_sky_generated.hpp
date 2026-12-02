@@ -1,7 +1,7 @@
 // AUTO-GENERATED. DO NOT EDIT. Edit sharedAssets/shaders/sky/ instead.
 #pragma once
 namespace northstarcpp::shaders {
-// atmosphere.hlsl SHA-256 fae4efb2b866b8a4fae255153671a48fbe9fc544d9bb6f46dce307a5853896e9
+// atmosphere.hlsl SHA-256 e8fda060b6c93571562fe8bf256f42cf93085974daa36637cadceb510f85961b
 inline constexpr char sky_atmosphere_hlsl[] = R"NS_SKY_SHADER(// NorthStar Engine Sky (D3D12) вЂ” per-pixel atmospheric single scattering
 // and altitude-bounded 3D volumetric cloud ray marching.
 // Canonical global shader: sharedAssets/shaders/sky/atmosphere.hlsl.
@@ -645,7 +645,7 @@ float4 sky_pixel_main(SkyPixel input) : SV_Target {
     return float4(max(sky*sky_tint.rgb,0.0),1.0);
 }
 )NS_SKY_SHADER";
-// atmosphere.glsl SHA-256 fc3db756470c7edfbf0a138b4249f2ed9cf81c791f2c1aa53dee621844ef0f06
+// atmosphere.glsl SHA-256 d51dbff3c536a53ad964a11e9b2c7943683952adbdd5497c409e365a46e296d8
 inline constexpr char sky_atmosphere_glsl[] = R"NS_SKY_SHADER(// NorthStar Engine Sky (Vulkan) вЂ” canonical global physically based
 // single-scattering atmosphere + height-bounded, 3D volumetric cloud march.
 // Included into NS_GPU_SKY material variant; requires gpu_sky and albedo_sampler.
